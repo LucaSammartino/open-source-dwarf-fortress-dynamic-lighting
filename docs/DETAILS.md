@@ -1,0 +1,225 @@
+# df-lighting
+
+Open-source lighting for Dwarf Fortress, as a DFHack plugin. MIT licence.
+
+Target: Dwarf Fortress 53.17, DFHack 53.17-r1.
+
+## Build and data files
+
+On Windows use MSVC v143 (VS 2022), CMake, and Strawberry Perl. On Linux use
+DFHack's build toolchain and SDL2 headers. The plugin uses the C++ standard
+selected by DFHack 53.17-r1. The standalone solvers and harnesses use C++17.
+
+1. Clone DFHack at tag `53.17-r1` with submodules.
+2. Link this folder to `dfhack/plugins/external/df-lighting` and add
+   `add_subdirectory(df-lighting)` to `dfhack/plugins/external/CMakeLists.txt`.
+3. Configure and build the `dflight` target in Release.
+   If `codegen.pl` crashes with exit code -1073741819 (seen with Strawberry Perl
+   5.42), replace its last line, `exit $errorlevel;`, with
+   `STDOUT->flush(); require POSIX; POSIX::_exit($errorlevel);`.
+4. The install rules place the plugin in `hack/plugins/`, `data/chandelier.png`
+   in `hack/data/dflight/`, and the six PNGs from `data/icons/` in
+   `hack/data/dflight/icons/`. Use the same paths for a manual install.
+5. For craftable torches and fixtures, install `mod/` as a Dwarf Fortress mod
+   and select it when creating a world. The plugin's lighting also works
+   without the fixture mod.
+
+## Use
+
+    enable dflight                   enable and remember
+    disable dflight                  disable and remember
+    dflight                          print settings, active backend and update timings
+    dflight ambient <0-100>           underground light level (default 25)
+    dflight glow                     toggle glow (default on)
+    dflight glow auto                select Direct3D 9 when available, with SDL fallback
+    dflight glow sdl                 force the SDL glow backend
+    dflight glow d3d9                force the Direct3D 9 glow backend on Windows
+    dflight glow on|off              switch glow on or off using the selected backend
+    dflight bounce <0-100>            bounce light with glow (default 50, 0 off)
+    dflight daynight on|off           seasonal day/night lighting (default on)
+    dflight daylength <game days>     cycle length (default 7, fractions allowed)
+    dflight time <0-1|auto>           test phase (0 midnight, 0.5 noon, auto follows time)
+    dflight weather <clear|cloudy|rain|snow|fog|auto>
+                                     preview sky lighting and weather effects
+    dflight rain on|off               rain, splashes, and snow (default on)
+    dflight clouds on|off             drifting cloud shadows (default on)
+    dflight fog on|off                outdoor fog (default on)
+    dflight fireflies on|off          warm-season fireflies (default on)
+    dflight water on|off              water tint, ripples, and shimmer (default on)
+    dflight visitors on|off           visitor torches (default off)
+    dflight burnout on|off|<days>     torch lifetime (default off, on uses 7, 0 off)
+    dflight fixtures                 count fixtures by status
+    dflight test                     toggle the alignment test pattern
+    dflight testlight stand <x> <y> <z>
+                            light a tile as a fixture would, without the mod
+                            (stand, wall_n, wall_s, wall_e, wall_w, chandelier)
+    dflight testlight clear remove the test lights (they are never saved)
+
+The plugin starts enabled with automatic glow on a first install. It saves
+the enable state, lighting settings, and effect switches in `dfhack-config/dflight.conf`. The
+time and weather overrides, alignment pattern, and test fixtures last for
+the current session. Test fixtures are cleared when the map unloads.
+
+The test pattern is a checkerboard on world tiles with a magenta tile every 10
+tiles. It should stay stuck to the terrain while scrolling and zooming.
+
+## What is lit
+
+- Outdoor light follows a seasonal cycle. The sun rises in the east, sets in
+  the west, and casts shadows from walls and trees. Clouds, rain, snow, and
+  fog affect outdoor color and direct sunlight. Daylight spills about six
+  tiles indoors. Turning day/night off restores full outdoor light.
+- Magma (also seen through open space up to three levels down), fires, fire
+  creatures, and working furnaces and forges cast light. Water, smoke, steam,
+  and mist absorb light as it passes through them.
+- Walls are lit on their open faces, fading out within the tile, and cast shadows.
+- Undiscovered tiles never emit or pass light.
+- Carved and constructed fortifications (stone or ice) are walls that light
+  passes through.
+- Closed doors, closed floodgates and the wall of a raised bridge stop direct,
+  glow and bounce light. Open doors, windows, grates and bars pass it. A closed
+  hatch or a lowered bridge hides the magma below it.
+
+## Weather and water
+
+Rain, splashes, snow, drifting cloud shadows, fog, and fireflies appear on
+discovered outdoor tiles. Fog thins near lights that reach it, including when
+glow is off. Fireflies favor grass, plants, and water on clear, warm nights.
+`dflight weather auto` follows the embark, and the other weather modes preview
+the chosen conditions with the effect switches applied. Weather overlays can
+run with day/night lighting off. Fireflies use the day/night cycle.
+
+Water gains a blue depth tint, moving ripples, and shimmer from the sky and
+nearby lights. The effect softens over creatures and items. Water can appear
+indoors or outdoors and includes brooks and water visible one level down.
+
+These SDL2 effects are anchored to world tiles and keep moving while the game
+is paused. They are clipped to the main map viewport. Tile lighting draws
+first, followed by water, sun shadows, cloud shadows, fog, glow, chandeliers,
+and particles.
+
+## Sun shadows
+
+Walls cast straight-edged shadows from their bases. Tree trunks connect the
+base to a canopy projected from the branches, twigs and leaf cells above.
+The shadows point west in the morning, are shorter and point north at noon,
+and point east in the evening. The penumbra widens with distance from the
+caster. Cloud cover softens and fades the shadows, and they disappear under
+overcast skies, rain or fog. Wall tops and underground tiles are excluded.
+
+The plugin rasterizes shadows on the core thread at eight samples per tile
+along each axis. It reuses the result until the view, geometry, or quantized
+sun or weather changes. Casters can reach 32 tiles, and tree and wall geometry
+is scanned up to eight levels above the viewed one. SDL2 composites the result
+with linear filtering before the glow pass. It works with either glow backend
+and with glow off. The tile solver still supplies sky colour and interior light.
+
+## Light between levels
+
+Status: unit tests only, not yet checked in game.
+
+Light passes up and down through open space, channelled holes, down and up/down
+stairs and the open tops of ramps, up to 3 levels each way, keeping three
+quarters of its strength per level. It then spreads out from the opening. Solid
+floors, closed hatches and lowered bridges stop it, as do undiscovered tiles.
+Daylight that DF does not already mark as outside (the spill at an indoor
+stairwell, say) travels the same way. Magma seen from above is drawn as before;
+no second light is added on those tiles.
+
+`vertical.h` solves the neighbouring levels and puts a dimmer emitter at each
+opening on the viewed one. Light from above is only carried down and light from
+below only up, so it does not go down one hole and come back up another. Levels
+are only read where there are openings. In the tests, for a 200 x 120 view with
+torches on all seven levels, solving them takes 5 to 7 ms; reading the map in
+game is not measured. `dflight` prints the time of the last and worst map update.
+
+## Fixtures
+
+The `mod` folder adds buildings (custom workshops) that the plugin lights once
+they are fully built on a discovered tile. The Carpenter's **make torches**
+reaction makes two torch items from one log. A standing or wall torch uses
+one torch item. A chandelier uses one wood log. Wall torches require a wall
+on the indicated side. Each fixture has an icon under **Build > Workshops**.
+North is the top of the screen.
+
+| Building | Light | Radius |
+| --- | --- | --- |
+| `DFL_STAND_TORCH` | warm, flickering | 7 |
+| `DFL_WALL_TORCH_N`, `_S`, `_E`, `_W` (wall on that side) | warm, flickering | 6 |
+| `DFL_CHANDELIER` | pale, soft, steady | 8 |
+
+Fixtures cast no shadows themselves. The flicker, and a wall torch's glow
+sitting towards its wall, need `dflight glow`; the tile lighting is steady and
+centred on the tile.
+
+With visitor torches enabled, eligible non-dwarven visitors cast torchlight if
+the fort has a spare torch and they are underground in darkness or outdoors
+during the lighting cycle's night. With burnout enabled, standing and wall
+torches go dark when their lifetime expires. After at least one game day a
+fixture can relight by consuming a spare torch from fort stock. Torch ages are
+stored with the fortress site. Chandeliers burn indefinitely.
+
+A chandelier hangs above dwarves and items, so the plugin draws it itself, over
+2 x 2 tiles, from `hack/data/dflight/chandelier.png`; the building's own graphic
+is only a faint floor shadow. `mod/make_art.py` generates all the art.
+
+## Glow
+
+`dflight glow` adds soft shadows and glow over the tile lighting, with brighter
+magma and flames and gentle flicker. Outdoor glow becomes stronger at night.
+Undiscovered tiles receive no glow. Magma and fire
+are merged into one light per 3 x 3 tiles; each fixture is its own light. The
+map is drawn in squares of 8 x 8 world tiles, each with the lights that can
+reach it (at most 64, fixtures first), so there is no limit for the whole view
+and a magma lake looks the same wherever it is on screen. While lights are in
+view the map is redrawn up to 20 times a second for flicker. Automatic mode
+uses the Direct3D 9 shader pass where available and switches to the SDL2 glow
+if the active renderer or shader cannot support it.
+
+`glow.h` prepares the occluder map and lights. `glow_d3d9.cpp` runs the HLSL
+pass. `glow_sdl.cpp` rasterizes at two samples per tile per axis and composites
+through streaming textures. SDL software renderers use additive bounce fill.
+
+## Bounce light
+
+Status: works in game on Windows (checked 2026-12-07 in a test corridor; 50 FPS while scrolling). Daylight at entrances is checked in the harness only.
+
+While the glow is on, light from magma, fire and daylight also spills round
+corners and through doorways as a warm fill, mostly where direct light does not
+reach. It passes only between neighbouring open tiles (diagonally only if both
+tiles beside the step are open), so sealed rooms and the far side of walls get
+none. Undiscovered tiles take no part. Daylit tiles are not filled, and the fill
+fades in with distance from daylight, so an entrance has no bright edge.
+
+It fades evenly with the length of the path and ends after 20 to 44 tiles,
+depending on the strength (32 at the default 50). Strengths below 50 are also
+dimmer. The shader first brightens the map art by it, then adds a little colour.
+
+`bounce.h` works it out on the CPU, one value per tile, reading as far beyond the
+view as the light can travel, and only again when those tiles change (scrolling
+counts). For a 200 x 120 view the solver takes about 2 ms on the development PC;
+reading the extra tiles is not measured.
+
+## Layout
+
+    src/            plugin entry point and shared headers
+    src/light/      tile light, bounce light, z-levels
+    src/glow/       glow and soft shadows (Direct3D 9 and SDL)
+    src/sky/        day/night cycle and sun shadows
+    src/weather/    rain, snow, fireflies, clouds, fog, water
+    src/game/       torches, burnout, visitors, build-menu icons
+    tests/          standalone tests and the glow harness
+    data/           images the plugin loads at run time
+    mod/            the Dwarf Fortress mod with the buildable fixtures
+
+## Tests
+
+From a VS x64 command prompt:
+
+    tests\run.bat
+
+This builds and runs the standalone tests, then `glow_harness`, which compiles
+the shaders and renders test scenes on a real Direct3D 9 device. Run a single
+test with, for example, `tests\run.bat test_light`. Output goes to
+`build-tests\`, including the `.bmp` previews that `test_sky` and the harness
+write.

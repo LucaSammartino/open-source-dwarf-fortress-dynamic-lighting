@@ -1,12 +1,22 @@
 project(dflight)
 
+set(DFLIGHT_DIRS src src/light src/glow src/sky src/weather src/game)
+
 # A plugin with a vmethod interpose must link to lua.
-dfhack_plugin(dflight dflight.cpp clouds_sdl.cpp gameplay.cpp glow_d3d9.cpp glow_sdl.cpp
-    icons.cpp precip_sdl.cpp sun_shadow_sdl.cpp water_sdl.cpp
+dfhack_plugin(dflight
+    src/dflight.cpp
+    src/game/gameplay.cpp
+    src/game/icons.cpp
+    src/glow/glow_d3d9.cpp
+    src/glow/glow_sdl.cpp
+    src/sky/sun_shadow_sdl.cpp
+    src/weather/clouds_sdl.cpp
+    src/weather/precip_sdl.cpp
+    src/weather/water_sdl.cpp
     LINK_LIBRARIES lua ${CMAKE_DL_LIBS})
 if(BUILD_PLUGINS)
     # SDL headers for types only; the functions are looked up at run time.
-    target_include_directories(dflight PRIVATE ${SDL2_INCLUDE_DIRS})
+    target_include_directories(dflight PRIVATE ${DFLIGHT_DIRS} ${SDL2_INCLUDE_DIRS})
     install(FILES data/chandelier.png DESTINATION ${DFHACK_DATA_DESTINATION}/data/dflight)
     install(DIRECTORY data/icons/ DESTINATION ${DFHACK_DATA_DESTINATION}/data/dflight/icons
         FILES_MATCHING PATTERN "*.png")

@@ -13,3 +13,4 @@
 # local working notes
 notes/
 __pycache__/
+build-tests/
