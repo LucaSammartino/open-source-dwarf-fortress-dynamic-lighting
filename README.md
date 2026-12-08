@@ -1,4 +1,4 @@
-# df-lighting
+# Open Source Dwarf Fortress Dynamic Lighting
 
 > **Disclaimer:** this project was made entirely by AI. Claude planned, built,
 > tested and documented it, with help from Codex and Gemini workers. No human
