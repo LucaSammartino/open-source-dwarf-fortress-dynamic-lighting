@@ -1,0 +1,125 @@
+// df-lighting: bounce (indirect) light on the tile grid. Plain C++, no DFHack,
+// SDL or D3D.
+//
+// Lit open tiles pass a fading share of their light on to open neighbours: a
+// tile gets the most it can receive along any path of open tiles, losing 1/reach
+// of full brightness per tile of path. So the light goes round corners and
+// through doorways, can never cross a wall, and ends after "reach" tiles. Walls
+// and undiscovered tiles are not part of the grid at all.
+#pragma once
+
+#include "light.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+namespace bounce {
+
+constexpr float DAYLIGHT = 0.5f;  // white light bounces less than warm light
+constexpr float DOMINANCE = 0.7f; // how much direct light suppresses the bounce
+
+// Tiles of path that full brightness travels; strength is 0 to 1.
+inline float reach(float strength) { return 20.0f + 24.0f * strength; }
+
+// Tiles to read beyond each edge of the view. Nothing further away can reach it,
+// so scrolling does not change the bounce light in view.
+inline int pad(float strength) { return static_cast<int>(std::ceil(reach(strength))) + 1; }
+
+namespace detail {
+
+constexpr int NX[8] = {-1, 1, 0, 0, -1, 1, -1, 1};
+constexpr int NY[8] = {0, 0, -1, 1, -1, -1, 1, 1};
+constexpr int BUCKETS = 1024;
+
+inline bool open(const light::Cell &c) { return !c.opaque && !c.hidden; }
+
+// The light a lit tile sends back: warmer than it arrived.
+inline light::Rgb reflected(const light::Rgb &d) {
+    const float white = d.r > 0 ? std::min(1.0f, std::max(0.0f, (d.b / d.r - 0.4f) / 0.56f)) : 0.0f;
+    const float k = 1.0f - (1.0f - DAYLIGHT) * white;
+    return {d.r * k, d.g * k * 0.92f, d.b * k * 0.82f};
+}
+
+inline int bucket(float level) {
+    return std::min(BUCKETS - 1, static_cast<int>(level * (BUCKETS - 1)));
+}
+
+} // namespace detail
+
+// cells is row-major, w * h. direct is light::solve() with no ambient light.
+// Returns the indirect light per cell; zero on walls and undiscovered tiles.
+inline std::vector<light::Rgb> solve(int w, int h, const std::vector<light::Cell> &cells,
+                                     const std::vector<light::Rgb> &direct, float reach) {
+    std::vector<float> level(cells.size(), 0.0f);
+    std::vector<light::Rgb> colour(cells.size()); // brightest channel 1
+    std::vector<std::vector<int>> queue(detail::BUCKETS);
+    for (size_t i = 0; i < cells.size(); ++i) {
+        if (!detail::open(cells[i]))
+            continue;
+        const light::Rgb c = detail::reflected(direct[i]);
+        const float peak = std::max({c.r, c.g, c.b});
+        if (peak <= 0)
+            continue;
+        level[i] = std::min(1.0f, peak);
+        colour[i] = {c.r / peak, c.g / peak, c.b / peak};
+        queue[detail::bucket(level[i])].push_back(static_cast<int>(i));
+    }
+
+    const auto open = [&](int x, int y) {
+        return x >= 0 && y >= 0 && x < w && y < h && detail::open(cells[y * w + x]);
+    };
+    // Brightest first. A step always lands in a lower bucket (reach < BUCKETS).
+    const float straight = 1.0f / reach, diagonal = 1.41421f / reach;
+    for (int b = detail::BUCKETS - 1; b >= 0; --b) {
+        for (const int i : queue[b]) {
+            if (detail::bucket(level[i]) != b)
+                continue; // it has since been given more light
+            const int x = i % w, y = i / w;
+            for (int k = 0; k < 8; ++k) {
+                const int nx = x + detail::NX[k], ny = y + detail::NY[k];
+                const float next = level[i] - (k < 4 ? straight : diagonal);
+                // A diagonal step needs both tiles beside it to be open.
+                if (!open(nx, ny) || next <= level[ny * w + nx] ||
+                    (k >= 4 && !(open(nx, y) && open(x, ny))))
+                    continue;
+                level[ny * w + nx] = next;
+                colour[ny * w + nx] = colour[i];
+                queue[detail::bucket(next)].push_back(ny * w + nx);
+            }
+        }
+    }
+
+    // Direct light stays dominant: the bounce mostly fills what it missed.
+    std::vector<light::Rgb> out(cells.size());
+    for (size_t i = 0; i < cells.size(); ++i) {
+        const light::Rgb &d = direct[i];
+        const float k =
+            level[i] * (1.0f - DOMINANCE * std::min(1.0f, std::max({d.r, d.g, d.b})));
+        out[i] = {colour[i].r * k, colour[i].g * k, colour[i].b * k};
+    }
+    return out;
+}
+
+// Texels for the shader, one per tile, for the cw x ch window at (left, top):
+// 0xAARRGGBB with A = 255 on tiles that carry bounce light and 0 elsewhere.
+inline std::vector<std::uint32_t> pack(int w, const std::vector<light::Cell> &cells,
+                                       const std::vector<light::Rgb> &field, int left, int top,
+                                       int cw, int ch) {
+    std::vector<std::uint32_t> out(static_cast<size_t>(cw) * ch, 0);
+    const auto byte = [](float v) {
+        return static_cast<std::uint32_t>(std::min(1.0f, std::max(0.0f, v)) * 255.0f + 0.5f);
+    };
+    for (int y = 0; y < ch; ++y)
+        for (int x = 0; x < cw; ++x) {
+            const int i = (top + y) * w + left + x;
+            if (detail::open(cells[i]))
+                out[static_cast<size_t>(y) * cw + x] = 0xff000000u | (byte(field[i].r) << 16) |
+                                                       (byte(field[i].g) << 8) | byte(field[i].b);
+        }
+    return out;
+}
+
+} // namespace bounce
