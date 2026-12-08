@@ -1,4 +1,4 @@
-# df-lighting
+# Open Source Dwarf Fortress Dynamic Lighting
 
 Open-source lighting for Dwarf Fortress, as a DFHack plugin. MIT licence.
 
