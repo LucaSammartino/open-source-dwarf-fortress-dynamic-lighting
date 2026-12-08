@@ -36,6 +36,7 @@ struct Layer {
     std::shared_ptr<const clouds::Scene> scene;
     clouds::Rect region{};
     std::int64_t step = 0;
+    int samples = 1; // texels per tile (clouds only)
     bool valid = false;
     std::vector<std::uint32_t> pixels;
 };
@@ -143,7 +144,8 @@ bool ensure_texture(SDL_Renderer *renderer, Layer &layer, int need_w, int need_h
 }
 
 void draw_mask(SDL_Renderer *renderer, const Layer &layer, const std::vector<clouds::Rect> &mask,
-               const clouds::Rect &map, const clouds::Rect &sub, int px, int py, int tile_px) {
+               const clouds::Rect &map, const clouds::Rect &sub, int px, int py, int tile_px,
+               int samples) {
     res.vertices.clear();
     res.indices.clear();
     const float inv_w = 1.0f / static_cast<float>(layer.tex_w);
@@ -155,7 +157,8 @@ void draw_mask(SDL_Renderer *renderer, const Layer &layer, const std::vector<clo
         const auto r = clouds::intersect(rect, sub);
         if (r.w <= 0 || r.h <= 0)
             continue;
-        const SDL_Rect src{1 + r.x - sub.x, 1 + r.y - sub.y, r.w, r.h};
+        const SDL_Rect src{(1 + r.x - sub.x) * samples, (1 + r.y - sub.y) * samples,
+                           r.w * samples, r.h * samples};
         const SDL_Rect dst{px + (r.x - map.x) * tile_px, py + (r.y - map.y) * tile_px,
                            r.w * tile_px, r.h * tile_px};
         if (res.software) {
@@ -182,20 +185,24 @@ void draw_mask(SDL_Renderer *renderer, const Layer &layer, const std::vector<clo
 
 void draw_cloud_subrect(SDL_Renderer *renderer, const std::shared_ptr<const clouds::Scene> &scene,
                         const clouds::Rect &map, const clouds::Rect &sub, int px, int py,
-                        int tile_px, std::int64_t step, double step_sec) {
+                        int tile_px, std::int64_t step, double step_sec, int samples) {
     // 1-tile world-aligned border on each side keeps linear filtering seamless
     // at viewport edges when scrolling.
     const clouds::Rect region{sub.x - 1, sub.y - 1, sub.w + 2, sub.h + 2};
     bool recreated = false;
-    if (!ensure_texture(renderer, res.clouds, region.w, region.h, SDL_BLENDMODE_MOD, recreated))
+    if (!ensure_texture(renderer, res.clouds, region.w * samples, region.h * samples,
+                        SDL_BLENDMODE_MOD, recreated))
         return;
 
-    const bool dirty = !res.clouds.valid || recreated || res.clouds.scene != scene ||
+    // A change of sample rate resizes the texture or changes the region.
+    const bool dirty = !res.clouds.valid || recreated || res.clouds.samples != samples ||
+                       res.clouds.scene != scene ||
                        !(res.clouds.region == region) || res.clouds.step != step;
     if (dirty) {
-        clouds::rasterize_clouds(*scene, region, step_sec, res.clouds.pixels);
-        const SDL_Rect upload_rect{0, 0, region.w, region.h};
-        const int pitch = static_cast<int>(static_cast<std::size_t>(region.w) * sizeof(std::uint32_t));
+        clouds::rasterize_clouds(*scene, region, step_sec, res.clouds.pixels, samples);
+        const SDL_Rect upload_rect{0, 0, region.w * samples, region.h * samples};
+        const int pitch = static_cast<int>(static_cast<std::size_t>(upload_rect.w) *
+                                           sizeof(std::uint32_t));
         if (fn.upload(res.clouds.tex, &upload_rect, res.clouds.pixels.data(), pitch) != 0) {
             destroy_layer(renderer, res.clouds);
             return;
@@ -203,10 +210,11 @@ void draw_cloud_subrect(SDL_Renderer *renderer, const std::shared_ptr<const clou
         res.clouds.scene = scene;
         res.clouds.region = region;
         res.clouds.step = step;
+        res.clouds.samples = samples;
         res.clouds.valid = true;
     }
 
-    draw_mask(renderer, res.clouds, scene->cloud_rects, map, sub, px, py, tile_px);
+    draw_mask(renderer, res.clouds, scene->cloud_rects, map, sub, px, py, tile_px, samples);
 }
 
 void draw_fog_subrect(SDL_Renderer *renderer, const std::shared_ptr<const clouds::Scene> &scene,
@@ -242,7 +250,7 @@ void draw_fog_subrect(SDL_Renderer *renderer, const std::shared_ptr<const clouds
         res.fog.valid = true;
     }
 
-    draw_mask(renderer, res.fog, scene->fog_rects, map, sub, px, py, tile_px);
+    draw_mask(renderer, res.fog, scene->fog_rects, map, sub, px, py, tile_px, 1);
 }
 
 } // namespace
@@ -288,14 +296,15 @@ void draw_clouds(SDL_Renderer *renderer, const std::shared_ptr<const clouds::Sce
     const std::int64_t step = static_cast<std::int64_t>(std::floor(safe_sec * clouds::ANIM_HZ));
     const double step_sec = static_cast<double>(step) / clouds::ANIM_HZ;
 
-    const int page_w = std::max(1, res.max_tex_w - 2);
-    const int page_h = std::max(1, res.max_tex_h - 2);
+    const int samples = clouds::cloud_samples(map.w, map.h);
+    const int page_w = std::max(1, res.max_tex_w / samples - 2);
+    const int page_h = std::max(1, res.max_tex_h / samples - 2);
     for (int y = 0; y < map.h; y += page_h) {
         const int h = std::min(page_h, map.h - y);
         for (int x = 0; x < map.w; x += page_w) {
             const int w = std::min(page_w, map.w - x);
             draw_cloud_subrect(renderer, scene, map, {map.x + x, map.y + y, w, h}, px, py,
-                               tile_px, step, step_sec);
+                               tile_px, step, step_sec, samples);
         }
     }
 }

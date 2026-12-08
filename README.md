@@ -11,6 +11,11 @@ Dynamic lighting for Dwarf Fortress, as a DFHack plugin (53.17-r1). MIT licence.
 - Buildable wall torches, stand torches and a ceiling chandelier
 - Day/night cycle with seasons and sun shadows
 - Rain, snow, fog, cloud shadows, fireflies and animated water
+- Faintly glowing fungiwood in the caverns
+
+**Too dark?** In the DFHack console, `dflight ambient 50` brightens underground
+and indoor areas (default 25), and `dflight night 60` brightens nights outdoors
+(default 38). Both take 0 to 100.
 
 [Install, commands and technical details](docs/DETAILS.md)
 

@@ -27,6 +27,8 @@
 #include "df/map_block.h"
 #include "df/map_block_column.h"
 #include "df/plant.h"
+#include "df/plant_growth.h"
+#include "df/plant_raw.h"
 #include "df/plant_tree_info.h"
 #include "df/plant_tree_tile.h"
 #include "df/region_map_entry.h"
@@ -38,6 +40,7 @@
 #include "bounce.h"
 #include "clouds_sdl.h"
 #include "fixtures.h"
+#include "fungi.h"
 #include "gameplay.h"
 #include "glow.h"
 #include "glow_d3d9.h"
@@ -594,7 +597,44 @@ bool shadow_wall(df::tiletype tile) {
     return material != df::tiletype_material::TREE && material != df::tiletype_material::MUSHROOM;
 }
 
-// Each visible tree above ground becomes one rounded crown, sized from the
+// A tree's silhouette, from its condition and what its species' raws say.
+sun_shadow::Habit shadow_habit(const df::plant &plant, int year_tick) {
+    using sun_shadow::Habit;
+    const df::tiletype *trunk = Maps::getTileType(plant.pos);
+    if (plant.damage_flags.bits.dead ||
+        (trunk && tileSpecial(*trunk) == df::tiletype_special::DEAD))
+        return Habit::Bare;
+    const auto *raw = df::plant_raw::find(plant.material);
+    if (!raw)
+        return Habit::Broad;
+    if (raw->flags.is_set(df::plant_raw_flags::TREE_HAS_MUSHROOM_CAP))
+        return Habit::Mushroom;
+    bool leaves = false, cones = false;
+    for (const auto *growth : raw->growths) {
+        if (!growth)
+            continue;
+        cones |= growth->id.find("CONE") != std::string::npos;
+        if (growth->id != "LEAVES")
+            continue;
+        leaves = true;
+        // Deciduous species (larches included) stand bare out of leaf season.
+        if (growth->timing_1 >= 0 && growth->timing_2 > growth->timing_1 &&
+            (year_tick < growth->timing_1 || year_tick > growth->timing_2))
+            return Habit::Bare;
+    }
+    if (cones)
+        return Habit::Conifer;
+    if (leaves && raw->light_branch_density == 0 && raw->heavy_branch_density == 0)
+        return Habit::Palm;
+    if (raw->heavy_branch_density == 0 && raw->trunk_branching == 0)
+        return Habit::Columnar;
+    // The raws give most broadleaf trees the same numbers, so name the wide ones.
+    static const std::set<std::string> wide{"ACACIA", "CHESTNUT", "MAHOGANY", "MANGO",
+        "MANGROVE", "OAK", "PECAN", "WALNUT", "WILLOW"};
+    return raw->max_trunk_diameter > 1 || wide.count(raw->id) ? Habit::Spreading : Habit::Broad;
+}
+
+// Each visible tree above ground becomes one soft crown, sized from the
 // plant's own branch and leaf layout.
 void read_shadow_trees(sun_shadow::Geometry &scene, const sun_shadow::Rect &bounds, int z) {
     if (!world->map.column_index)
@@ -606,6 +646,7 @@ void read_shadow_trees(sun_shadow::Geometry &scene, const sun_shadow::Rect &boun
         df::plant_tree_tile::mask_branch_e | df::plant_tree_tile::mask_branch_w |
         df::plant_tree_tile::mask_leaves;
     std::vector<std::uint8_t> covered;
+    const int year_tick = DF_GLOBAL_VALUE(cur_year_tick, 0);
     for (int cy = bounds.y / region_tile * region_tile; cy < bounds.y + bounds.h; cy += region_tile) {
         for (int cx = bounds.x / region_tile * region_tile; cx < bounds.x + bounds.w; cx += region_tile) {
             const auto *column = Maps::getBlockColumn(cx / 16, cy / 16);
@@ -640,7 +681,8 @@ void read_shadow_trees(sun_shadow::Geometry &scene, const sun_shadow::Rect &boun
                 // Saplings and bare trunks still get a small shadow.
                 const float radius = std::max(0.7f, std::min(2.6f,
                     0.5f * std::sqrt(static_cast<float>(area) / 3.14159f) + 0.3f));
-                scene.trees.push_back({x, y, radius, std::min(base + top, sun_shadow::MAX_LEVELS)});
+                scene.trees.push_back({x, y, radius, std::min(base + top, sun_shadow::MAX_LEVELS),
+                                       shadow_habit(*plant, year_tick)});
             }
         }
     }
@@ -1077,6 +1119,64 @@ void build_effects(Snapshot &s, const std::vector<light::Cell> &inner,
                                water::from_sky(sun, config.daynight), ambient);
 }
 
+// Marks the discovered tiles of living fungiwoods, saplings included. Empty when
+// there are none.
+std::vector<char> read_fungi(const Snapshot &s, const std::vector<light::Cell> &inner) {
+    std::vector<char> mask;
+    if (!world->map.column_index)
+        return mask;
+    const auto mark = [&](int x, int y, bool sapling) {
+        const int dx = x - s.x0, dy = y - s.y0;
+        if (dx < 0 || dy < 0 || dx >= s.w || dy >= s.h || inner[dy * s.w + dx].hidden)
+            return;
+        const df::tiletype *tt = Maps::getTileType(x, y, s.z);
+        if (!tt || tileSpecial(*tt) == df::tiletype_special::DEAD)
+            return;
+        const auto material = tileMaterial(*tt);
+        if (sapling ? tileShape(*tt) != df::tiletype_shape::SAPLING :
+                      material != df::tiletype_material::TREE &&
+                      material != df::tiletype_material::MUSHROOM)
+            return;
+        if (mask.empty())
+            mask.resize(inner.size());
+        mask[dy * s.w + dx] = 1;
+    };
+    // DF stores plants on the first block column of each 48x48 region tile, and
+    // trees never cross its edges.
+    const int x1 = std::min<int>(world->map.x_count, s.x0 + s.w);
+    const int y1 = std::min<int>(world->map.y_count, s.y0 + s.h);
+    for (int cy = std::max(0, s.y0) / 48 * 48; cy < y1; cy += 48) {
+        for (int cx = std::max(0, s.x0) / 48 * 48; cx < x1; cx += 48) {
+            const auto *column = Maps::getBlockColumn(cx / 16, cy / 16);
+            if (!column)
+                continue;
+            for (const auto *plant : column->plants) {
+                if (!plant || plant->damage_flags.bits.dead)
+                    continue;
+                const auto *raw = df::plant_raw::find(plant->material);
+                if (!raw || raw->id != "FUNGIWOOD")
+                    continue;
+                const auto *tree = plant->tree_info;
+                const int level = s.z - plant->pos.z;
+                if (!tree) {
+                    if (level == 0)
+                        mark(plant->pos.x, plant->pos.y, true);
+                    continue;
+                }
+                if (!tree->body || level < 0 || level >= tree->body_height || !tree->body[level])
+                    continue;
+                for (int i = 0; i < tree->dim_x * tree->dim_y; ++i) {
+                    const auto tile = tree->body[level][i];
+                    if ((tile.whole & 0x7F) && !tile.bits.blocked)
+                        mark(plant->pos.x - tree->dim_x / 2 + i % tree->dim_x,
+                             plant->pos.y - tree->dim_y / 2 + i / tree->dim_x, false);
+                }
+            }
+        }
+    }
+    return mask;
+}
+
 std::shared_ptr<Snapshot> build_snapshot(const View &view) {
     auto s = std::make_shared<Snapshot>();
     s->x0 = view.x - MARGIN;
@@ -1093,7 +1193,8 @@ std::shared_ptr<Snapshot> build_snapshot(const View &view) {
     const auto *region = embark_region(region_pos);
     const auto weather = weather_override ? *weather_override : read_weather(region, region_pos);
     auto sun = sky::sample(tick, weather, config.daylength,
-                           config.daynight ? time_override : std::optional<double>{0.5});
+                           config.daynight ? time_override : std::optional<double>{0.5},
+                           config.night / 100.0f);
     if (!config.daynight)
         sun.shadow_strength = 0;
     s->shadows = update_shadows(view, sun);
@@ -1172,6 +1273,12 @@ std::shared_ptr<Snapshot> build_snapshot(const View &view) {
         particle_conditions(tick, sun, weather, region, outdoor_temperature(*s)) :
         precip::Conditions{};
     build_effects(*s, inner, covers, sun, weather, conditions, ambient, water_enabled);
+    const auto fungus = config.fungi ? read_fungi(*s, inner) : std::vector<char>{};
+    const auto add_fungi = [&] { // after the tile light and glow scene are made
+        if (!fungus.empty())
+            fungi::apply(s->w, s->h, inner, fungus, s->x0, s->y0, s->light,
+                         glowing ? &s->glow : nullptr);
+    };
 
     if (!bouncing) {
         bounce_cache = {};
@@ -1182,6 +1289,7 @@ std::shared_ptr<Snapshot> build_snapshot(const View &view) {
             if (config.daynight)
                 s->glow.sky_dimming = 1.0f - 0.7f * sun.strength;
         }
+        add_fungi();
         return s;
     }
 
@@ -1213,6 +1321,7 @@ std::shared_ptr<Snapshot> build_snapshot(const View &view) {
     if (!s->glow.texels.empty())
         s->glow.bounce =
             bounce::pack(area.w, cells, bounce_cache.field, pad, pad, s->w, s->h);
+    add_fungi();
     return s;
 }
 
@@ -1780,8 +1889,8 @@ command_result change_setting(color_ostream &out, const std::string &name, const
             out.printerr("dflight: {} glow backend unavailable\n", settings::backend_name(next.backend));
             return CR_FAILURE;
         }
-    } else if (name == "ambient" || name == "bounce") {
-        int &percent = name == "ambient" ? next.ambient : next.bounce;
+    } else if (name == "ambient" || name == "night" || name == "bounce") {
+        int &percent = name == "ambient" ? next.ambient : name == "night" ? next.night : next.bounce;
         if (!parse_number(arg, percent) || percent < 0 || percent > 100)
             return CR_WRONG_USAGE;
     } else if (name == "daynight") {
@@ -1795,6 +1904,9 @@ command_result change_setting(color_ostream &out, const std::string &name, const
             return CR_WRONG_USAGE;
     } else if (name == "daylength") {
         if (!parse_number(arg, next.daylength) || !settings::valid_daylength(next.daylength))
+            return CR_WRONG_USAGE;
+    } else if (name == "fungi") {
+        if (!parse_switch(arg, next.fungi))
             return CR_WRONG_USAGE;
     } else if (name == "visitors") {
         if (!parse_switch(arg, next.visitors))
@@ -1851,7 +1963,7 @@ command_result dflight(color_ostream &out, std::vector<std::string> &params) {
         const auto &arg = params[1];
         if (arg == "auto") weather_override.reset();
         else if (arg == "clear") weather_override = sky::Weather{Kind::Clear};
-        else if (arg == "cloudy") weather_override = sky::Weather{Kind::Cloudy, 1};
+        else if (arg == "cloudy") weather_override = sky::Weather{Kind::Cloudy, 0.5f};
         else if (arg == "rain") weather_override = sky::Weather{Kind::Rain};
         else if (arg == "snow") weather_override = sky::Weather{Kind::Snow};
         else if (arg == "fog") weather_override = sky::Weather{Kind::Fog};
@@ -1872,6 +1984,7 @@ command_result dflight(color_ostream &out, std::vector<std::string> &params) {
               !config.glow ? "off" : glow_failed ? "unavailable" : "on",
               settings::backend_name(config.backend),
               active == GlowBackend::Auto ? "none" : settings::backend_name(active), config.bounce);
+    out.print("night {}%, glowing fungiwood {}\n", config.night, config.fungi ? "on" : "off");
     out.print("day/night {}, cycle {} game days, visitors {}, burnout {} game days (0 off)\n",
               config.daynight ? "on" : "off", config.daylength, config.visitors ? "on" : "off",
               config.burnout);
@@ -1898,7 +2011,7 @@ DFhackCExport command_result plugin_init(color_ostream &out, std::vector<PluginC
     commands.push_back(PluginCommand(
         "dflight",
         "Map lighting. Usage: enable dflight; disable dflight; dflight ambient <0-100>; "
-        "dflight test; dflight glow [auto|d3d9|sdl|on|off]; dflight bounce <0-100>; "
+        "dflight night <0-100>; dflight fungi <on|off>; dflight test; dflight glow [auto|d3d9|sdl|on|off]; dflight bounce <0-100>; "
         "dflight daynight <on|off>; dflight daylength <game days>; dflight time <0-1|auto>; "
         "dflight weather <clear|cloudy|rain|snow|fog|auto>; dflight visitors <on|off>; "
         "dflight <rain|clouds|fog|fireflies|water> <on|off>; "
@@ -1965,7 +2078,9 @@ DFhackCExport command_result plugin_onupdate(color_ostream &out) {
             const bool particles = s->particles.active();
             const bool animating = particles || (s->atmosphere && s->atmosphere->active()) ||
                                    (s->water.has_water && !water_failed) ||
-                                   (glow_on && !glow_failed && !s->glow.lights.empty());
+                                   (glow_on && !glow_failed &&
+                                    std::any_of(s->glow.lights.begin(), s->glow.lights.end(),
+                                                [](const auto &l) { return !l.fungus; }));
             const auto interval = particles ? PARTICLE_INTERVAL : ANIMATION_INTERVAL;
             if (animating && now - last_animation >= interval) {
                 last_animation = now;

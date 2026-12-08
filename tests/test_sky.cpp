@@ -1,5 +1,6 @@
 // Standalone sky and sun-shadow tests.
 // cl /nologo /std:c++17 /EHsc /W4 /WX /O2 test_sky.cpp
+#include "settings.h"
 #include "sun_shadow.h"
 
 #include <algorithm>
@@ -51,6 +52,27 @@ void cycle() {
     CHECK(std::abs(before_new_year.elevation - new_year.elevation) < 0.005f);
     CHECK(std::abs(before_new_year.sun_x - new_year.sun_x) < 0.005f);
     CHECK(std::abs(sky::sample(-1).sun_x - midnight.sun_x) < 0.005f);
+}
+
+void night_light() {
+    const auto at = [](std::int64_t tick, float moon, sky::Weather weather = {}) {
+        return sky::sample(tick, weather, sky::DEFAULT_CYCLE_DAYS, std::nullopt, moon).strength;
+    };
+    const int noon = 7 * sky::TICKS_PER_DAY / 2;
+    CHECK(settings::Values{}.night / 100.0f == sky::DEFAULT_MOONLIGHT);
+    CHECK(sky::sample(0).strength == sky::DEFAULT_MOONLIGHT);
+    CHECK(at(0, 0) == 0);
+    CHECK(near(at(0, 0.6f), 0.6f) && near(at(0, 0.6f, {sky::WeatherKind::Rain}), 0.6f));
+    CHECK(at(noon, 0) == at(noon, sky::DEFAULT_MOONLIGHT));
+    CHECK(at(noon, 0.8f, {sky::WeatherKind::Rain}) >= 0.8f - 0.00001f);
+
+    const std::filesystem::path path = "test_settings.conf";
+    settings::Values saved, loaded;
+    saved.night = 70;
+    saved.fungi = false;
+    CHECK(settings::save(path, saved) && settings::load(path, loaded));
+    CHECK(loaded.night == 70 && !loaded.fungi);
+    std::filesystem::remove(path);
 }
 
 void seasons() {
@@ -194,6 +216,111 @@ void canopy_and_weather() {
                                 sky::sample(summer, {sky::WeatherKind::Rain}, 7, 0.5),
                                 sky::sample(summer, {sky::WeatherKind::Fog}, 7, 0.5)})
         CHECK(rasterize(scene, quantize(missing)).pixels.empty());
+}
+
+constexpr std::array<Habit, 7> habits{Habit::Broad, Habit::Columnar, Habit::Conifer,
+    Habit::Spreading, Habit::Palm, Habit::Bare, Habit::Mushroom};
+
+void tree_habits() {
+    const Rect view{0, 0, 24, 24};
+    const auto step = quantize(sun(1, 0, 1));
+    const auto cast = [&](Tree tree, const Rect &area) {
+        return rasterize({area, {}, {area}, {tree}}, step);
+    };
+    const auto dark = [](const Image &image) {
+        return std::count_if(image.pixels.begin(), image.pixels.end(),
+                             [](std::uint32_t p) { return (p & 255) < 220; });
+    };
+    std::vector<Image> images;
+    for (const Habit habit : habits) {
+        const Tree tree{12, 12, 2, 3, habit};
+        images.push_back(cast(tree, view));
+        const auto &image = images.back();
+        CHECK(dark(image) > 100);
+        CHECK(image.pixels == cast(tree, view).pixels);
+        // Soft edged, short, and never darker than a crown or trunk should be.
+        for (int y = 0; y < view.h * SAMPLES; ++y)
+            for (int x = 0; x < view.w * SAMPLES; ++x) {
+                const float wx = (x + 0.5f) / SAMPLES, wy = (y + 0.5f) / SAMPLES;
+                const int level = shade(image, wx, wy);
+                CHECK(level >= 255 - static_cast<int>(0.65f * step.opacity));
+                if (std::hypot(wx - 12.5f, wy - 12.5f) > 10)
+                    CHECK(level == 255);
+            }
+        // Scrolling must not change the shape, even with the tree off screen.
+        const Rect crop{9, 7, 11, 13};
+        const auto cropped = cast(tree, crop);
+        for (int y = crop.y * SAMPLES; y < (crop.y + crop.h) * SAMPLES; ++y)
+            for (int x = crop.x * SAMPLES; x < (crop.x + crop.w) * SAMPLES; ++x) {
+                const float wx = (x + 0.5f) / SAMPLES, wy = (y + 0.5f) / SAMPLES;
+                CHECK(shade(image, wx, wy) == shade(cropped, wx, wy));
+            }
+        // Neighbouring trees of one species differ.
+        const auto other = cast({13, 12, 2, 3, habit}, {1, 0, 24, 24});
+        CHECK(image.pixels != other.pixels);
+    }
+    for (std::size_t i = 0; i < images.size(); ++i)
+        for (std::size_t j = i + 1; j < images.size(); ++j)
+            CHECK(images[i].pixels != images[j].pixels);
+    CHECK(dark(images[5]) < dark(images[0]) / 2 + dark(images[0]) / 8); // bare is sparse
+    CHECK(dark(images[1]) < dark(images[0]));                           // columnar is narrow
+    CHECK(!(Tree{1, 1, 1, 1, Habit::Bare} == Tree{1, 1, 1, 1})); // leaf fall redraws
+}
+
+void tree_timing() {
+    constexpr Rect view{0, 0, 200, 120};
+    for (const bool mixed : {false, true}) {
+        Geometry scene{view, {}, {view}};
+        for (int y = 2; y < view.h; y += 5)
+            for (int x = 2; x < view.w; x += 5)
+                scene.trees.push_back({x, y, 1.6f, 3,
+                    mixed ? habits[(x / 5 + y / 5 * 3) % habits.size()] : Habit::Broad});
+        std::array<double, 21> ms{};
+        for (double &elapsed : ms) {
+            const auto start = std::chrono::steady_clock::now();
+            const auto image = rasterize(scene, quantize(sun(1, 0.54f, 2)));
+            elapsed = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - start).count();
+            CHECK(!image.pixels.empty());
+        }
+        std::sort(ms.begin(), ms.end());
+        std::printf("%zu %s trees: %.3f ms median\n", scene.trees.size(),
+                    mixed ? "mixed" : "broad", ms[ms.size() / 2]);
+    }
+}
+
+// One column per habit, three trees of each, under a morning sun.
+void tree_preview() {
+    constexpr Rect map{0, 0, 56, 24};
+    Geometry scene{map, {}, {map}};
+    for (std::size_t i = 0; i < habits.size(); ++i)
+        for (int row = 0; row < 3; ++row)
+            scene.trees.push_back({static_cast<int>(i) * 8 + 2, row * 8 + 3, 2.2f, 3, habits[i]});
+    const auto image = rasterize(scene, quantize(sun(-1, -0.4f, 1.2f)));
+    constexpr int zoom = 3, width = map.w * SAMPLES * zoom, height = map.h * SAMPLES * zoom;
+    constexpr int stride = (3 * width + 3) & ~3;
+    std::vector<unsigned char> bytes(54 + stride * height, 0);
+    const auto field = [&](int index, unsigned value) {
+        for (int i = 0; i < 4; ++i)
+            bytes[index + i] = static_cast<unsigned char>(value >> (8 * i));
+    };
+    bytes[0] = 'B'; bytes[1] = 'M';
+    field(2, static_cast<unsigned>(bytes.size()));
+    field(10, 54); field(14, 40); field(18, width); field(22, height);
+    bytes[26] = 1; bytes[28] = 24;
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x) {
+            const int level = shade(image, (x + 0.5f) / (SAMPLES * zoom), (y + 0.5f) / (SAMPLES * zoom));
+            const int i = 54 + (height - 1 - y) * stride + 3 * x;
+            const bool line = x % (8 * SAMPLES * zoom) == 0;
+            bytes[i] = static_cast<unsigned char>(line ? 0 : 110 * level / 255);
+            bytes[i + 1] = static_cast<unsigned char>(line ? 0 : 170 * level / 255);
+            bytes[i + 2] = static_cast<unsigned char>(line ? 0 : 140 * level / 255);
+        }
+    std::ofstream bmp("tree_shapes.bmp", std::ios::binary);
+    bmp.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    bmp.close();
+    CHECK(bmp.good());
 }
 
 void add_tree(Geometry &scene, int x, int y, int height, bool broad) {
@@ -343,13 +470,17 @@ void preview() {
 } // namespace
 
 int main() {
+    night_light();
     cycle();
     seasons();
     weather_and_spill();
     shadow_shapes();
     canopy_and_weather();
+    tree_habits();
     timing();
+    tree_timing();
     preview();
+    tree_preview();
     if (failures)
         std::printf("%d check(s) failed\n", failures);
     else

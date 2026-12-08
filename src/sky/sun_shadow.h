@@ -66,13 +66,17 @@ struct Caster {
     }
 };
 
-// A whole tree, cast as one soft rounded crown rather than tile by tile.
+// The silhouette a tree throws, chosen from its species and condition.
+enum class Habit : std::uint8_t { Broad, Columnar, Conifer, Spreading, Palm, Bare, Mushroom };
+
+// A whole tree, cast as one soft crown rather than tile by tile.
 struct Tree {
     int x, y;     // trunk tile
     float radius; // crown radius in tiles
     int levels;   // height of the crown above the viewed level
+    Habit habit = Habit::Broad;
     bool operator==(const Tree &o) const {
-        return x == o.x && y == o.y && radius == o.radius && levels == o.levels;
+        return x == o.x && y == o.y && radius == o.radius && levels == o.levels && habit == o.habit;
     }
 };
 
@@ -80,7 +84,8 @@ struct Geometry {
     Rect view;
     std::vector<Caster> casters;
     std::vector<Rect> receivers; // outdoor ground, in world tiles
-    std::vector<Tree> trees{};    bool operator==(const Geometry &o) const {
+    std::vector<Tree> trees{};
+    bool operator==(const Geometry &o) const {
         return view == o.view && casters == o.casters && receivers == o.receivers &&
                trees == o.trees;
     }
@@ -232,9 +237,129 @@ inline float noise(float x, float y) {
     return top + (bottom - top) * v;
 }
 
-// A crown is an oval thrown a short way from the trunk, slightly stretched
-// along the sun, with a lumpy edge, flecks of light and a short trunk shadow.
-// All noise is anchored to world tiles, so nothing crawls when scrolling.
+// A crown is a union of tapered capsules (a circle when both ends meet), in
+// tiles from the crown centre: u runs away from the sun, v across it.
+struct Limb {
+    float u, v, du, dv;      // start, and the vector to the end
+    float r0, dr;            // radius at the start, and its change to the end
+    float scale, limit;      // 1 / length squared; squared reach of the soft edge
+    float reach;             // distance from the centre that it can darken
+};
+struct Crown {
+    std::array<Limb, 12> limbs;
+    int count = 0;
+    float bound = 0;                // radius around the centre that holds every limb
+    float ragged = 0, soft = 0.5f;  // edge noise and blur, in tiles
+    float shade = 0.58f, flecks = 0.6f;
+};
+
+// A shape depends only on the tree's own tile, so it holds still while the
+// view scrolls. (dx, dy) points away from the sun: lobes and branches stay put
+// in the world, while pointed and narrow crowns lie along the shadow.
+inline Crown crown_shape(const Tree &tree, float dx, float dy) {
+    constexpr float PI = static_cast<float>(sky::detail::PI);
+    std::uint32_t state = static_cast<std::uint32_t>(tree.x) * 73856093u ^
+                          static_cast<std::uint32_t>(tree.y) * 19349663u;
+    const auto random = [&state](float low, float high) {
+        state = state * 1664525u + 1013904223u;
+        return low + (high - low) * static_cast<float>(state >> 16) / 65535.0f;
+    };
+    random(0, 1); // neighbouring seeds differ only after a step
+    const float size = tree.radius * random(0.86f, 1.14f);
+    const float turn = random(0, 2 * PI);
+
+    Crown crown;
+    switch (tree.habit) {
+    case Habit::Columnar: crown.ragged = 0.25f * size; break;
+    case Habit::Conifer: crown.ragged = 0.14f * size; crown.soft = 0.35f; crown.flecks = 0.3f; break;
+    case Habit::Spreading: crown.ragged = 0.2f * size; crown.soft = 0.4f; break;
+    case Habit::Palm: crown.ragged = 0.1f * size; crown.soft = 0.3f; crown.flecks = 0.2f; break;
+    case Habit::Bare: crown.ragged = 0.06f; crown.soft = 0.25f; crown.shade = 0.5f; crown.flecks = 0; break;
+    case Habit::Mushroom: crown.ragged = 0.06f; crown.soft = 0.4f; crown.shade = 0.64f; crown.flecks = 0; break;
+    default: crown.ragged = 0.32f * size; break;
+    }
+    const float margin = 0.5f * (crown.ragged + crown.soft);
+    const auto limb = [&](float u0, float v0, float u1, float v1, float r0, float r1) {
+        const float du = u1 - u0, dv = v1 - v0, length = du * du + dv * dv;
+        const float widest = std::max(r0, r1) + margin;
+        const float reach = std::sqrt(std::max(u0 * u0 + v0 * v0, u1 * u1 + v1 * v1)) + widest;
+        crown.limbs[crown.count++] = {u0, v0, du, dv, r0, r1 - r0, length > 0 ? 1 / length : 0,
+                                      widest * widest, reach};
+        crown.bound = std::max(crown.bound, reach);
+    };
+    // A limb between two points given as world angle and distance.
+    const auto spoke = [&](float from_angle, float from, float angle, float to, float r0, float r1) {
+        const float x0 = std::cos(from_angle) * from, y0 = std::sin(from_angle) * from;
+        const float x1 = std::cos(angle) * to, y1 = std::sin(angle) * to;
+        limb(x0 * dx + y0 * dy, y0 * dx - x0 * dy, x1 * dx + y1 * dy, y1 * dx - x1 * dy, r0, r1);
+    };
+    const auto around = [&](int i, int n, float jitter) {
+        return turn + (i + random(-jitter, jitter)) * 2 * PI / n;
+    };
+
+    switch (tree.habit) {
+    case Habit::Broad: { // one full body with a few unequal lumps
+        spoke(0, 0, 0, 0, 0.72f * size, 0.72f * size);
+        const int n = 3 + static_cast<int>(random(0, 2.99f));
+        for (int i = 0; i < n; ++i) {
+            const float angle = around(i, n, 0.3f), out = random(0.45f, 0.65f) * size;
+            const float r = random(0.32f, 0.52f) * size;
+            spoke(angle, out, angle, out, r, r);
+        }
+        break;
+    }
+    case Habit::Columnar: // a slim upright oval
+        limb(-0.5f * size, 0, random(0.55f, 0.85f) * size, random(-0.15f, 0.15f) * size,
+             random(0.48f, 0.58f) * size, random(0.34f, 0.5f) * size);
+        break;
+    case Habit::Conifer: { // a pointed spine with three tiers of boughs
+        limb(-0.35f * size, 0, random(1.5f, 1.8f) * size, 0, 0.42f * size, 0.02f);
+        for (int tier = 0; tier < 3; ++tier) {
+            const float base = (-0.55f + 0.55f * tier) * size;
+            for (const float side : {-1.0f, 1.0f})
+                limb(base + 0.5f * size, 0, base + random(-0.1f, 0.1f) * size,
+                     side * (0.95f - 0.22f * tier) * random(0.85f, 1.15f) * size,
+                     (0.28f - 0.04f * tier) * size, 0.02f);
+        }
+        break;
+    }
+    case Habit::Spreading: { // separate clumps on their own boughs
+        spoke(0, 0, 0, 0, 0.45f * size, 0.45f * size);
+        const int n = 3 + static_cast<int>(random(0, 2.99f));
+        for (int i = 0; i < n; ++i)
+            spoke(0, 0, around(i, n, 0.2f), random(0.8f, 1.1f) * size, 0.16f * size,
+                  random(0.36f, 0.52f) * size);
+        break;
+    }
+    case Habit::Palm: { // a star of narrow fronds
+        spoke(0, 0, 0, 0, 0.22f * size, 0.22f * size);
+        const int n = 5 + static_cast<int>(random(0, 2.99f));
+        for (int i = 0; i < n; ++i)
+            spoke(0, 0, around(i, n, 0.2f), random(1.05f, 1.4f) * size, 0.2f * size, 0.03f);
+        break;
+    }
+    case Habit::Bare: { // crooked boughs, each with one twig
+        const int n = 4 + static_cast<int>(random(0, 2.99f));
+        for (int i = 0; i < n; ++i) {
+            const float angle = around(i, n, 0.3f), length = random(0.85f, 1.35f) * size;
+            const float fork = angle + random(-0.25f, 0.25f), mid = 0.6f * length;
+            spoke(0, 0, fork, mid, 0.17f, 0.11f);
+            spoke(fork, mid, angle + (i % 2 ? 0.4f : -0.4f), length, 0.11f, 0.05f);
+        }
+        break;
+    }
+    case Habit::Mushroom: { // a smooth, slightly oval cap
+        const float r = 0.9f * size, shift = random(0.1f, 0.3f) * size;
+        spoke(turn, shift, turn + PI, shift, r, r);
+        break;
+    }
+    }
+    return crown;
+}
+
+// The crown is thrown a short way from the trunk, slightly stretched along the
+// sun, with a soft edge, flecks of light and a short trunk shadow. All noise is
+// anchored to world tiles, so nothing crawls when scrolling.
 inline void paint_tree(const Tree &tree, const Rect &view, float dx, float dy, float run,
                        int opacity, int w, int h, std::uint8_t *pixels) {
     const float reach = std::min(0.6f * tree.radius + 0.18f * run * tree.levels, 3.5f) *
@@ -242,33 +367,62 @@ inline void paint_tree(const Tree &tree, const Rect &view, float dx, float dy, f
     const float stretch = 1 + std::min(0.45f, 0.18f * run);
     const float tx = tree.x + 0.5f, ty = tree.y + 0.5f;
     const float cx = tx + dx * reach, cy = ty + dy * reach;
-    const float extent = tree.radius * stretch * 1.3f + reach + 1;
-    const int x0 = std::max(0, static_cast<int>((tx - extent - view.x) * SAMPLES));
-    const int x1 = std::min(w, static_cast<int>((tx + extent - view.x) * SAMPLES) + 1);
-    const int y0 = std::max(0, static_cast<int>((ty - extent - view.y) * SAMPLES));
-    const int y1 = std::min(h, static_cast<int>((ty + extent - view.y) * SAMPLES) + 1);
+    // Skip building a shape for a tree whose widest crown misses the view.
+    const float most = tree.radius * 2.4f * stretch + reach + 1;
+    if (tx + most <= view.x || tx - most >= view.x + view.w ||
+        ty + most <= view.y || ty - most >= view.y + view.h)
+        return;
+    const Crown shape = crown_shape(tree, dx, dy);
+    const float extent = shape.bound * stretch;
+    const auto texel = [](float tiles, int limit) {
+        return std::max(0, std::min(limit, static_cast<int>(tiles * SAMPLES)));
+    };
+    const int x0 = texel(std::min(tx - 0.5f, cx - extent) - view.x, w);
+    const int x1 = texel(std::max(tx + 0.5f, cx + extent) - view.x + 1.0f / SAMPLES, w);
+    const int y0 = texel(std::min(ty - 0.5f, cy - extent) - view.y, h);
+    const int y1 = texel(std::max(ty + 0.5f, cy + extent) - view.y + 1.0f / SAMPLES, h);
     const auto smooth = [](float t) {
         t = std::max(0.0f, std::min(1.0f, t));
         return t * t * (3 - 2 * t);
     };
+    const float stalk = tree.habit == Habit::Mushroom ? 0.34f : 0.28f;
+    const float inverse_stretch = 1 / stretch, inverse_soft = 1 / shape.soft;
     for (int y = y0; y < y1; ++y) {
         const float wy = view.y + (y + 0.5f) / SAMPLES;
         for (int x = x0; x < x1; ++x) {
             const float wx = view.x + (x + 0.5f) / SAMPLES;
-            const float along = ((wx - cx) * dx + (wy - cy) * dy) / stretch;
-            const float across = (wy - cy) * dx - (wx - cx) * dy;
-            const float distance = std::sqrt(along * along + across * across);
+            const float u = ((wx - cx) * dx + (wy - cy) * dy) * inverse_stretch;
+            const float v = (wy - cy) * dx - (wx - cx) * dy;
             float crown = 0;
-            if (distance < tree.radius * 1.3f + 0.3f) {
-                const float edge = tree.radius * (0.72f + 0.56f * noise(wx * 1.3f, wy * 1.3f));
-                crown = smooth((edge - distance) / 0.5f + 0.5f);
-                crown *= 0.58f * (1 - 0.6f * smooth((noise(wx * 2.6f + 31, wy * 2.6f) - 0.58f) * 5));
+            const float distance = u * u + v * v;
+            if (distance < shape.bound * shape.bound) {
+                float inside = -1e9f; // depth within the nearest limb
+                for (int i = 0; i < shape.count; ++i) {
+                    const Limb &limb = shape.limbs[i];
+                    if (distance >= limb.reach * limb.reach)
+                        continue;
+                    const float pu = u - limb.u, pv = v - limb.v;
+                    const float t = std::max(0.0f, std::min(1.0f,
+                        (pu * limb.du + pv * limb.dv) * limb.scale));
+                    const float ou = pu - limb.du * t, ov = pv - limb.dv * t;
+                    const float square = ou * ou + ov * ov;
+                    if (square < limb.limit)
+                        inside = std::max(inside, limb.r0 + limb.dr * t - std::sqrt(square));
+                }
+                if (inside > -0.5f * (shape.ragged + shape.soft)) {
+                    inside += shape.ragged * (noise(wx * 1.6f, wy * 1.6f) - 0.5f);
+                    crown = shape.shade * smooth(inside * inverse_soft + 0.5f);
+                    if (crown > 0 && shape.flecks > 0)
+                        crown *= 1 - shape.flecks *
+                                     smooth((noise(wx * 2.6f + 31, wy * 2.6f) - 0.58f) * 5);
+                }
             }
             const float t = reach > 0 ? std::max(0.0f, std::min(1.0f,
                 ((wx - tx) * dx + (wy - ty) * dy) / reach)) : 0;
             const float px = wx - tx - dx * reach * t, py = wy - ty - dy * reach * t;
-            const float trunk = 0.62f * smooth((0.28f - 0.1f * t - std::sqrt(px * px + py * py)) /
-                                               0.2f + 0.5f);
+            const float square = px * px + py * py;
+            const float trunk = square < 0.17f ? 0.62f *
+                smooth((stalk - 0.1f * t - std::sqrt(square)) / 0.2f + 0.5f) : 0;
             const float shade = std::max(crown, trunk);
             if (shade <= 0)
                 continue;

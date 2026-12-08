@@ -29,7 +29,9 @@ selected by DFHack 53.17-r1. The standalone solvers and harnesses use C++17.
     enable dflight                   enable and remember
     disable dflight                  disable and remember
     dflight                          print settings, active backend and update timings
-    dflight ambient <0-100>           underground light level (default 25)
+    dflight ambient <0-100>           underground and indoor light level (default 25)
+    dflight night <0-100>             outdoor light level at night (default 38)
+    dflight fungi on|off              glowing fungiwood (default on)
     dflight glow                     toggle glow (default on)
     dflight glow auto                select Direct3D 9 when available, with SDL fallback
     dflight glow sdl                 force the SDL glow backend
@@ -79,6 +81,27 @@ tiles. It should stay stuck to the terrain while scrolling and zooming.
 - Closed doors, closed floodgates and the wall of a raised bridge stop direct,
   glow and bounce light. Open doors, windows, grates and bars pass it. A closed
   hatch or a lowered bridge hides the magma below it.
+
+## Dark areas
+
+Two settings decide how dark the darkest places get; neither ever lowers light
+from a lamp, fire or daylight.
+
+- `ambient` is the floor everywhere without a view of the sky: underground,
+  roofed rooms on the surface, rock and undiscovered tiles, on every z-level.
+- `night` is the strength of the blue moonlight on tiles open to the sky. Bad
+  weather never makes the day darker than this. Water, smoke and mist, cloud
+  shadows and fog still darken what lies under them, in proportion.
+
+## Glowing fungiwood
+
+Living fungiwood (the yellow branching cavern tree) gives off a weak, steady
+yellow-green light: trunks, branches and saplings, on discovered tiles only.
+Every such tile shows the glow; one per 4 x 4 tiles also lights its
+surroundings, 3 tiles far. With `dflight glow` there is one soft light per 6 x 6
+tiles, dropped first where a square has too many lights. The light does not
+bounce and does not pass to other z-levels. Status: unit tests only, not yet
+checked in game.
 
 ## Weather and water
 

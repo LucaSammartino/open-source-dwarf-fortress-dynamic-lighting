@@ -3,10 +3,12 @@
 
 #include "bounce.h"
 #include "fixtures.h"
+#include "fungi.h"
 #include "glow.h"
 #include "light.h"
 #include "vertical.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -617,9 +619,52 @@ void tone_and_dither() {
     CHECK(small > 65536 * 7 / 10); // triangular: three quarters, uniform: a half
 }
 
+void fungus_glow() {
+    // A 12 x 12 grove with a trunk on every third tile and one hidden tile.
+    const int w = 24, h = 24;
+    std::vector<light::Cell> cells(w * h);
+    std::vector<char> mask(w * h, 0);
+    for (int y = 0; y < 12; ++y)
+        for (int x = 0; x < 12; ++x) {
+            mask[y * w + x] = 1;
+            cells[y * w + x].opaque = (x + y) % 3 == 0;
+        }
+    cells[w + 1].hidden = true;
+    std::vector<light::Rgb> out(cells.size(), AMBIENT);
+    glow::Scene scene = glow::build(w, h, cells, 0, 0);
+    fungi::apply(w, h, cells, mask, 0, 0, out, &scene);
+    CHECK(out[0].g > AMBIENT.g && out[0].g > out[0].r); // yellow-green, trunks too
+    CHECK(out[w + 1] == AMBIENT);                       // nothing on undiscovered tiles
+    CHECK(out[20 * w + 20] == AMBIENT);                 // short reach
+    CHECK(!scene.lights.empty() && scene.lights.size() <= 4); // clustered
+    for (const glow::Light &l : scene.lights) {
+        CHECK(l.fungus && l.steady && !l.fixture && l.intensity < 0.3f);
+        const int i = static_cast<int>(l.y) * w + static_cast<int>(l.x);
+        CHECK(!cells[i].opaque && !cells[i].hidden);
+        CHECK(glow::animate(l, 1).intensity == glow::animate(l, 7).intensity);
+    }
+    // Never brightens what is already brighter.
+    std::vector<light::Rgb> bright(cells.size(), {1, 1, 1});
+    fungi::apply(w, h, cells, mask, 0, 0, bright, nullptr);
+    CHECK((bright[0] == light::Rgb{1, 1, 1}));
+
+    // Over the cap, fungi go first, however close they are.
+    std::vector<glow::Light> lights(glow::MAX_LIGHTS + 1);
+    for (glow::Light &l : lights) {
+        l.x = l.y = 6;
+        l.radius = 7;
+    }
+    lights[0].x = lights[0].y = 4;
+    lights[0].fungus = true;
+    const auto chosen = glow::lights_for(lights, 0, 0, 8, 8);
+    CHECK(chosen.size() == glow::MAX_LIGHTS);
+    CHECK(std::find(chosen.begin(), chosen.end(), 0) == chosen.end());
+}
+
 } // namespace
 
 int main() {
+    fungus_glow();
     flicker_bounds();
     contact_shading();
     tone_and_dither();

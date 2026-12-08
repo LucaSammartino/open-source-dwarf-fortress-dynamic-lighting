@@ -14,6 +14,7 @@ constexpr int TICKS_PER_DAY = 1200;
 constexpr int TICKS_PER_SEASON = 100800;
 constexpr int TICKS_PER_YEAR = 4 * TICKS_PER_SEASON;
 constexpr double DEFAULT_CYCLE_DAYS = 7;
+constexpr float DEFAULT_MOONLIGHT = 0.38f; // outdoor light strength at night
 
 enum class WeatherKind { Clear, Cloudy, Rain, Snow, Fog };
 
@@ -52,7 +53,8 @@ inline light::Rgb mix(const light::Rgb &a, const light::Rgb &b, float t) {
 // comes from the tick within the year, independent of the chosen cycle length.
 inline State sample(std::int64_t tick, Weather weather = {},
                     double cycle_days = DEFAULT_CYCLE_DAYS,
-                    std::optional<double> phase_override = std::nullopt) {
+                    std::optional<double> phase_override = std::nullopt,
+                    float moonlight = DEFAULT_MOONLIGHT) {
     double cycle_ticks = cycle_days * TICKS_PER_DAY;
     if (!std::isfinite(cycle_ticks) || cycle_ticks < 1)
         cycle_ticks = DEFAULT_CYCLE_DAYS * TICKS_PER_DAY;
@@ -109,7 +111,7 @@ inline State sample(std::int64_t tick, Weather weather = {},
         break;
     }
 
-    constexpr float moonlight = 0.38f;
+    brightness = std::max(brightness, moonlight); // no weather is darker than the night
     return {static_cast<float>(std::cos(arc)), static_cast<float>(std::sin(arc)), elevation,
             detail::mix({0.40f, 0.59f, 1}, day, detail::smooth(-0.16f, 0.10f, elevation)),
             moonlight + (brightness - moonlight) * detail::smooth(-0.15f, 0.52f, elevation),

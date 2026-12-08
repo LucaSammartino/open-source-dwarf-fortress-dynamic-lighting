@@ -27,6 +27,7 @@ struct Values {
     bool glow = true;
     GlowBackend backend = GlowBackend::Auto;
     int ambient = 25;
+    int night = 38; // percent; sky::DEFAULT_MOONLIGHT
     int bounce = 50;
     bool daynight = true;
     double daylength = sky::DEFAULT_CYCLE_DAYS;
@@ -37,6 +38,7 @@ struct Values {
     bool fog = true;
     bool fireflies = true;
     bool water = true;
+    bool fungi = true;
 };
 
 inline bool valid_daylength(double days) {
@@ -81,6 +83,7 @@ inline bool load(const std::filesystem::path &path, Values &values) {
         if (!parse_number(value, integer))
             continue;
         if (key == "ambient" && integer >= 0 && integer <= 100) values.ambient = integer;
+        if (key == "night" && integer >= 0 && integer <= 100) values.night = integer;
         if (key == "bounce" && integer >= 0 && integer <= 100) values.bounce = integer;
         if (key == "burnout" && integer >= 0) values.burnout = integer;
         if (integer == 0 || integer == 1) {
@@ -93,6 +96,7 @@ inline bool load(const std::filesystem::path &path, Values &values) {
             if (key == "fog") values.fog = integer != 0;
             if (key == "fireflies") values.fireflies = integer != 0;
             if (key == "water") values.water = integer != 0;
+            if (key == "fungi") values.fungi = integer != 0;
         }
     }
     return !input.bad();
@@ -110,7 +114,8 @@ inline bool save(const std::filesystem::path &path, const Values &values) {
            << values.daylength << "\nvisitors " << values.visitors
            << "\nburnout " << values.burnout
            << "\nrain " << values.rain << "\nclouds " << values.clouds << "\nfog " << values.fog
-           << "\nfireflies " << values.fireflies << "\nwater " << values.water << '\n';
+           << "\nfireflies " << values.fireflies << "\nwater " << values.water
+           << "\nnight " << values.night << "\nfungi " << values.fungi << '\n';
     output.close();
     std::error_code ec;
     if (output) {

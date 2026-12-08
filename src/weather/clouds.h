@@ -26,6 +26,17 @@ constexpr float MAX_LIGHT_CLEAR = 0.82f;
 // Peak alpha for dense drifting fog banks (keeps tiles and units readable).
 constexpr float MAX_FOG_ALPHA = 0.44f;
 
+// Cloud shadows are rasterized finer than one sample per tile so their edges
+// stay defined after linear filtering. Very large views drop to half that rate.
+constexpr int CLOUD_SAMPLES = 4;
+constexpr int CLOUD_SAMPLES_LARGE = 2;
+constexpr int CLOUD_LARGE_TILES = 40000; // view area above which the lower rate is used
+
+inline int cloud_samples(int view_w, int view_h) {
+    return static_cast<long long>(view_w) * view_h > CLOUD_LARGE_TILES ? CLOUD_SAMPLES_LARGE
+                                                                      : CLOUD_SAMPLES;
+}
+
 // Per-tile bit flags in Scene::flags (row-major, origin (x0, y0)).
 constexpr std::uint8_t TILE_OUTDOOR = 1u << 0; // visible outdoor ground/open tile
 constexpr std::uint8_t TILE_OPAQUE  = 1u << 1; // solid wall or closed door/gate
@@ -283,17 +294,6 @@ inline float frac_phase(double world_coord, double off, double inv_period) {
     return static_cast<float>(q - std::floor(q));
 }
 
-inline DriftPhase cloud_phase(double seconds, float speed) {
-    const double t = std::isfinite(seconds) ? seconds : 0.0;
-    const double s = std::isfinite(speed) ? static_cast<double>(speed) : 1.0;
-    return {
-        wrap_offset(1.60 * s * t, 128.0),
-        wrap_offset(0.55 * s * t, 128.0),
-        wrap_offset(2.30 * s * t, 73.0),
-        wrap_offset(0.95 * s * t, 73.0)
-    };
-}
-
 inline DriftPhase fog_phase(double seconds) {
     const double t = std::isfinite(seconds) ? seconds : 0.0;
     return {
@@ -304,16 +304,243 @@ inline DriftPhase fog_phase(double seconds) {
     };
 }
 
-inline float eval_cloud_noise(double wx, double wy, const DriftPhase &ph, const NoiseTables &lut) {
-    constexpr double INV_A = 1.0 / 128.0;
-    constexpr double INV_B = 1.0 / 73.0;
-    const float ua = frac_phase(wx, ph.off_ax, INV_A);
-    const float va = frac_phase(wy, ph.off_ay, INV_A);
-    const float ub = frac_phase(wx, ph.off_bx, INV_B);
-    const float vb = frac_phase(wy, ph.off_by, INV_B);
-    const float combined = 0.65f * sample_lut(lut.a.data(), ua, va) +
-                           0.35f * sample_lut(lut.b.data(), ub, vb);
-    return clamp01((combined - 0.5f) * 1.25f + 0.5f);
+// ---- Cloud shapes ----------------------------------------------------------
+//
+// Two seamless maps hold, per sample, the approximate signed distance to the
+// nearest cloud outline (positive inside). Thresholding a distance field after
+// bilinear sampling gives crisp, anti-aliased edges at any output resolution.
+// Layer A carries lumpy banks and small puffs, layer B wind-stretched streaks.
+// They drift at different velocities, so the combined sky keeps changing.
+
+constexpr int CLOUD_TEXELS = 2;         // map samples per world tile
+constexpr float CLOUD_RANGE = 6.0f;     // stored distance reach in tiles
+constexpr int CLOUD_PERIOD_A = 256;     // tiles
+constexpr int CLOUD_PERIOD_B = 192;     // tiles
+constexpr int CLOUD_BINS = 1024;        // histogram resolution for coverage
+constexpr float CLOUD_EDGE = 0.35f;     // half width of the anti-aliased edge, tiles
+constexpr float WIND_X = 0.9456f;       // unit drift direction of layer A
+constexpr float WIND_Y = 0.3250f;
+
+// Deterministic stream of values in [0, 1) used to lay out the clouds.
+struct Random {
+    std::uint32_t state;
+    float next() {
+        state = state * 1664525u + 1013904223u;
+        return static_cast<float>(state >> 8) * (1.0f / 16777216.0f);
+    }
+    float range(float lo, float hi) { return lo + (hi - lo) * next(); }
+};
+
+struct CloudMap {
+    int period = 0; // tiles
+    int size = 0;   // samples per side
+    std::vector<float> value;           // size * size: 0.5 + distance / (2 * CLOUD_RANGE)
+    std::vector<float> above;           // CLOUD_BINS + 1: fraction of samples >= bin
+    std::vector<float> warp_x, warp_y;  // build-time only: outline distortion in tiles
+
+    CloudMap(int period_tiles, std::uint32_t seed, float warp, float rough)
+        : period(period_tiles), size(period_tiles * CLOUD_TEXELS) {
+        const std::size_t n = static_cast<std::size_t>(size) * size;
+        value.assign(n, -CLOUD_RANGE);
+        warp_x.resize(n);
+        warp_y.resize(n);
+        std::vector<float> edge(n);
+        // Noise lattice of period / 32 tiles (6..8) plus finer octaves.
+        const float step = 32.0f / static_cast<float>(size);
+        for (int y = 0; y < size; ++y) {
+            for (int x = 0; x < size; ++x) {
+                const std::size_t i = static_cast<std::size_t>(y) * size + x;
+                const float u = (static_cast<float>(x) + 0.5f) * step;
+                const float v = (static_cast<float>(y) + 0.5f) * step;
+                warp_x[i] = warp * periodic_gradient(u, v, 32, seed + 11u);
+                warp_y[i] = warp * periodic_gradient(u, v, 32, seed + 23u);
+                edge[i] = rough * (periodic_gradient(u * 2.0f, v * 2.0f, 64, seed + 37u) +
+                                   0.5f * periodic_gradient(u * 4.0f, v * 4.0f, 128, seed + 41u));
+            }
+        }
+        layout(seed);
+
+        above.assign(CLOUD_BINS + 1, 0.0f);
+        for (std::size_t i = 0; i < n; ++i) {
+            const float d = value[i] + edge[i];
+            value[i] = clamp01(0.5f + d * (0.5f / CLOUD_RANGE));
+            const int bin = static_cast<int>(value[i] * static_cast<float>(CLOUD_BINS - 1));
+            above[static_cast<std::size_t>(bin)] += 1.0f;
+        }
+        const float inv = 1.0f / static_cast<float>(n);
+        float sum = 0.0f;
+        for (int b = CLOUD_BINS; b >= 0; --b) {
+            sum += above[static_cast<std::size_t>(b)];
+            above[static_cast<std::size_t>(b)] = sum * inv;
+        }
+        warp_x = {};
+        warp_y = {};
+    }
+
+    // Union an elliptical lobe (centre and half axes in tiles) into the map.
+    void stamp(float cx, float cy, float a, float b, float ax, float ay) {
+        const float reach = std::max(a, b) + CLOUD_RANGE + 3.0f;
+        const float texel = 1.0f / static_cast<float>(CLOUD_TEXELS);
+        const int x0 = static_cast<int>(std::floor((cx - reach) * CLOUD_TEXELS));
+        const int x1 = static_cast<int>(std::ceil((cx + reach) * CLOUD_TEXELS));
+        const int y0 = static_cast<int>(std::floor((cy - reach) * CLOUD_TEXELS));
+        const int y1 = static_cast<int>(std::ceil((cy + reach) * CLOUD_TEXELS));
+        const unsigned mask_size = static_cast<unsigned>(size);
+        const float inv_a2 = 1.0f / (a * a);
+        const float inv_b2 = 1.0f / (b * b);
+        for (int y = y0; y <= y1; ++y) {
+            const int wy = static_cast<int>((static_cast<unsigned>(y + size * 4)) % mask_size);
+            for (int x = x0; x <= x1; ++x) {
+                const int wx = static_cast<int>((static_cast<unsigned>(x + size * 4)) % mask_size);
+                const std::size_t i = static_cast<std::size_t>(wy) * size + wx;
+                const float px = (static_cast<float>(x) + 0.5f) * texel + warp_x[i] - cx;
+                const float py = (static_cast<float>(y) + 0.5f) * texel + warp_y[i] - cy;
+                const float u = px * ax + py * ay;
+                const float v = py * ax - px * ay;
+                const float k = std::sqrt(u * u * inv_a2 + v * v * inv_b2);
+                const float g = std::sqrt(u * u * inv_a2 * inv_a2 + v * v * inv_b2 * inv_b2);
+                // First-order distance to the ellipse outline.
+                const float d = g > 1e-6f ? std::min((1.0f - k) * k / g, std::min(a, b))
+                                          : std::min(a, b);
+                value[i] = std::max(value[i], d);
+            }
+        }
+    }
+
+    // One cloud group per jittered 32-tile cell, so clear sky and cloud stay
+    // evenly spread while sizes and shapes differ from neighbour to neighbour.
+    void layout(std::uint32_t seed) {
+        Random rng{seed * 2654435761u + 1u};
+        const int cells = period / 32;
+        const bool streaks = period == CLOUD_PERIOD_B;
+        for (int gy = 0; gy < cells; ++gy) {
+            for (int gx = 0; gx < cells; ++gx) {
+                const float cx = static_cast<float>(gx * 32) + rng.range(4.0f, 28.0f);
+                const float cy = static_cast<float>(gy * 32) + rng.range(4.0f, 28.0f);
+                if (streaks) {
+                    // Long thin bands: a few overlapping slivers along the wind.
+                    const int parts = 2 + static_cast<int>(rng.next() * 2.0f);
+                    float along = 0.0f;
+                    const float len = rng.range(6.0f, 11.0f);
+                    for (int i = 0; i < parts; ++i) {
+                        const float side = rng.range(-1.5f, 1.5f);
+                        stamp(cx + along * WIND_X - side * WIND_Y,
+                              cy + along * WIND_Y + side * WIND_X,
+                              len * rng.range(0.7f, 1.1f), rng.range(1.1f, 2.2f), WIND_X, WIND_Y);
+                        along += len * rng.range(0.8f, 1.2f);
+                    }
+                    continue;
+                }
+                // Alternate banks and puff clusters so both are always in view.
+                if (((gx + gy) & 1) == 0) {
+                    const float scale = rng.range(0.75f, 1.2f);
+                    const int lobes = 6 + static_cast<int>(rng.next() * 4.0f);
+                    for (int i = 0; i < lobes; ++i) {
+                        const float r = scale * rng.range(3.5f, 6.5f);
+                        stamp(cx + scale * rng.range(-10.0f, 10.0f),
+                              cy + scale * rng.range(-5.0f, 5.0f), r, r * rng.range(0.7f, 1.0f),
+                              1.0f, 0.0f);
+                    }
+                    // A stray puff beside the bank.
+                    const float r = rng.range(1.8f, 2.8f);
+                    stamp(cx + rng.range(12.0f, 18.0f), cy + rng.range(-12.0f, 12.0f), r, r,
+                          1.0f, 0.0f);
+                } else {
+                    const int puffs = 4 + static_cast<int>(rng.next() * 4.0f);
+                    for (int i = 0; i < puffs; ++i) {
+                        const float px = cx + rng.range(-14.0f, 14.0f);
+                        const float py = cy + rng.range(-14.0f, 14.0f);
+                        const float r = rng.range(1.6f, 3.4f);
+                        stamp(px, py, r, r * rng.range(0.75f, 1.0f), 1.0f, 0.0f);
+                        stamp(px + r * rng.range(0.5f, 0.9f), py + r * rng.range(-0.5f, 0.5f),
+                              r * 0.7f, r * 0.65f, 1.0f, 0.0f);
+                    }
+                }
+            }
+        }
+    }
+};
+
+struct CloudMaps {
+    CloudMap a{CLOUD_PERIOD_A, 419u, 2.4f, 1.1f};
+    CloudMap b{CLOUD_PERIOD_B, 977u, 1.6f, 0.7f};
+};
+
+inline const CloudMaps &cloud_maps() {
+    static const CloudMaps instance;
+    return instance;
+}
+
+inline DriftPhase cloud_phase(double seconds, float speed) {
+    const double t = std::isfinite(seconds) ? seconds : 0.0;
+    const double s = std::isfinite(speed) ? static_cast<double>(speed) : 1.0;
+    return {
+        wrap_offset(1.60 * s * t, CLOUD_PERIOD_A),
+        wrap_offset(0.55 * s * t, CLOUD_PERIOD_A),
+        wrap_offset(2.30 * s * t, CLOUD_PERIOD_B),
+        wrap_offset(0.95 * s * t, CLOUD_PERIOD_B)
+    };
+}
+
+// The two map samples and weight for one world coordinate along one axis.
+struct Tap {
+    std::size_t i0 = 0, i1 = 0;
+    float t = 0.0f;
+};
+
+inline Tap cloud_tap(double world_coord, double off, const CloudMap &map) {
+    const float u = frac_phase(world_coord, off, 1.0 / map.period);
+    const float g = u * static_cast<float>(map.size) - 0.5f;
+    const float f = std::floor(g);
+    const int i = static_cast<int>(f);
+    const std::size_t n = static_cast<std::size_t>(map.size);
+    const std::size_t i0 = i < 0 ? n - 1 : static_cast<std::size_t>(i) % n;
+    return {i0, i0 + 1 == n ? 0 : i0 + 1, g - f};
+}
+
+inline float cloud_fetch(const CloudMap &map, const Tap &x, const Tap &y) {
+    const float *row0 = map.value.data() + y.i0 * static_cast<std::size_t>(map.size);
+    const float *row1 = map.value.data() + y.i1 * static_cast<std::size_t>(map.size);
+    const float top = row0[x.i0] + x.t * (row0[x.i1] - row0[x.i0]);
+    const float bot = row1[x.i0] + x.t * (row1[x.i1] - row1[x.i0]);
+    return top + y.t * (bot - top);
+}
+
+inline float eval_cloud_field(double wx, double wy, const DriftPhase &ph, const CloudMaps &maps) {
+    return std::max(
+        cloud_fetch(maps.a, cloud_tap(wx, ph.off_ax, maps.a), cloud_tap(wy, ph.off_ay, maps.a)),
+        cloud_fetch(maps.b, cloud_tap(wx, ph.off_bx, maps.b), cloud_tap(wy, ph.off_by, maps.b)));
+}
+
+// Field value of the cloud outline that covers the share of sky wanted for this
+// weather coverage (about 40% at coverage 0.5).
+inline float cloud_threshold(float coverage, const CloudMaps &maps) {
+    const float target = std::clamp(0.8f * coverage, 0.0f, 0.8f);
+    int lo = 0, hi = CLOUD_BINS - 1;
+    while (lo < hi) {
+        const int mid = (lo + hi) / 2;
+        const std::size_t m = static_cast<std::size_t>(mid);
+        const float area = 1.0f - (1.0f - maps.a.above[m]) * (1.0f - maps.b.above[m]);
+        if (area > target)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    return static_cast<float>(lo) / static_cast<float>(CLOUD_BINS - 1);
+}
+
+// Share of params.cloud_depth applied at a field value, given the outline value.
+inline float cloud_mask(float value, float threshold, float overcast) {
+    constexpr float PER_TILE = 0.5f / CLOUD_RANGE;
+    const float edge = CLOUD_EDGE * PER_TILE;
+    const float shape = smooth(threshold - edge, threshold + edge, value);
+    // Slightly thicker toward the middle of a cloud.
+    const float core = smooth(threshold, threshold + 3.0f * PER_TILE, value);
+    const float patch = shape * (0.84f + 0.16f * core);
+    // Overcast: a continuous deck with the same shapes showing as heavier lumps.
+    const float soft = smooth(threshold - 3.0f * PER_TILE, threshold + 3.0f * PER_TILE, value);
+    const float deck = 0.35f + 0.30f * shape + 0.35f * soft;
+    return lerp(patch, deck, overcast);
 }
 
 inline float eval_fog_noise(double wx, double wy, const DriftPhase &ph, const NoiseTables &lut) {
@@ -385,12 +612,11 @@ inline bool line_of_sight(const Scene &scene, int ax, int ay, int bx, int by) {
 
 } // namespace detail
 
-// Seamless 2-layer drifting cloud noise in world coordinates, in [0, 1].
-// Non-commensurate layer periods (128 and 73 tiles) avoid visible tiling while
-// slight velocity shear lets cloud banks gently evolve as they drift.
-inline float sample_cloud_noise(float wx, float wy, double seconds, float speed = 1.0f) {
-    return detail::eval_cloud_noise(static_cast<double>(wx), static_cast<double>(wy),
-                                    detail::cloud_phase(seconds, speed), detail::tables());
+// Drifting cloud shape field in world coordinates, in [0, 1]: higher is deeper
+// inside a cloud. Layer periods of 256 and 192 tiles exceed any usual view.
+inline float sample_cloud_field(float wx, float wy, double seconds, float speed = 1.0f) {
+    return detail::eval_cloud_field(static_cast<double>(wx), static_cast<double>(wy),
+                                    detail::cloud_phase(seconds, speed), detail::cloud_maps());
 }
 
 // Seamless 2-layer swirling fog/mist noise in world coordinates, in [0, 1].
@@ -457,12 +683,9 @@ inline Params derive_params(const sky::Weather &weather, const sky::State &sun) 
 inline float cloud_darkness(float wx, float wy, double seconds, const Params &params) {
     if (!params.has_clouds())
         return 0.0f;
-    const float n = sample_cloud_noise(wx, wy, seconds, params.cloud_speed);
-    const float lo = 0.76f - 0.58f * params.cloud_coverage;
-    const float patch = detail::smooth(lo, lo + 0.26f, n);
-    const float billow = detail::smooth(0.20f, 0.80f, n);
-    const float mask = detail::lerp(patch, billow, params.cloud_overcast);
-    return mask * params.cloud_depth;
+    const float threshold = detail::cloud_threshold(params.cloud_coverage, detail::cloud_maps());
+    const float v = sample_cloud_field(wx, wy, seconds, params.cloud_speed);
+    return detail::cloud_mask(v, threshold, params.cloud_overcast) * params.cloud_depth;
 }
 
 // Multiplicative RGB tint (1,1,1 = unshadowed) for SDL_BLENDMODE_MOD.
@@ -717,24 +940,44 @@ inline void prepare_fog(const Scene &scene, const Rect &region, FogField &out) {
 }
 
 // Rasterize drifting cloud shadows for `region` into ARGB8888 (row-major,
-// region.w * region.h) for SDL_BLENDMODE_MOD (0xffffffff = unshadowed).
+// (region.w * samples) x (region.h * samples)) for SDL_BLENDMODE_MOD
+// (0xffffffff = unshadowed).
 inline void rasterize_clouds(const Scene &scene, const Rect &region, double seconds,
-                             std::vector<std::uint32_t> &pixels) {
-    if (region.w <= 0 || region.h <= 0) {
+                             std::vector<std::uint32_t> &pixels, int samples = 1) {
+    if (region.w <= 0 || region.h <= 0 || samples <= 0) {
         pixels.clear();
         return;
     }
-    const std::size_t count =
-        static_cast<std::size_t>(region.w) * static_cast<std::size_t>(region.h);
+    const std::size_t step = static_cast<std::size_t>(samples);
+    const std::size_t width = static_cast<std::size_t>(region.w) * step;
+    const std::size_t count = width * static_cast<std::size_t>(region.h) * step;
     pixels.assign(count, 0xffffffffu);
     if (!scene.clouds_active())
         return;
 
     const Params &p = scene.params;
     const detail::DriftPhase ph = detail::cloud_phase(seconds, p.cloud_speed);
-    const detail::NoiseTables &lut = detail::tables();
-    const float lo = 0.76f - 0.58f * p.cloud_coverage;
-    const float hi = lo + 0.26f;
+    const detail::CloudMaps &maps = detail::cloud_maps();
+    const float threshold = detail::cloud_threshold(p.cloud_coverage, maps);
+
+    // Field value -> pixel, so the per-sample work is two map lookups.
+    constexpr int SHADES = 2048;
+    std::array<std::uint32_t, SHADES> shade{};
+    for (int i = 0; i < SHADES; ++i) {
+        const float v = static_cast<float>(i) / static_cast<float>(SHADES - 1);
+        const float dark = detail::cloud_mask(v, threshold, p.cloud_overcast) * p.cloud_depth;
+        shade[static_cast<std::size_t>(i)] =
+            dark <= 0.001f ? 0xffffffffu
+                           : 0xff000000u | detail::pack_rgb(cloud_multiplier(dark, p.cloud_cool));
+    }
+
+    const double inv = 1.0 / samples;
+    std::vector<detail::Tap> xa(width), xb(width);
+    for (std::size_t i = 0; i < width; ++i) {
+        const double wx = region.x + (static_cast<double>(i) + 0.5) * inv;
+        xa[i] = detail::cloud_tap(wx, ph.off_ax, maps.a);
+        xb[i] = detail::cloud_tap(wx, ph.off_bx, maps.b);
+    }
 
     for (int ry = 0; ry < region.h; ++ry) {
         const int wy = region.y + ry;
@@ -742,23 +985,26 @@ inline void rasterize_clouds(const Scene &scene, const Rect &region, double seco
         if (sy < 0 || sy >= scene.h)
             continue;
         const std::size_t srow = static_cast<std::size_t>(sy) * scene.w;
-        const std::size_t rrow = static_cast<std::size_t>(ry) * region.w;
-        const double dwy = static_cast<double>(wy) + 0.5;
-        for (int rx = 0; rx < region.w; ++rx) {
-            const int wx = region.x + rx;
-            const int sx = wx - scene.x0;
-            if (sx < 0 || sx >= scene.w)
-                continue;
-            if ((scene.flags[srow + static_cast<std::size_t>(sx)] & TILE_OUTDOOR) == 0u)
-                continue;
-            const float n = detail::eval_cloud_noise(static_cast<double>(wx) + 0.5, dwy, ph, lut);
-            const float patch = detail::smooth(lo, hi, n);
-            const float billow = detail::smooth(0.20f, 0.80f, n);
-            const float dark = detail::lerp(patch, billow, p.cloud_overcast) * p.cloud_depth;
-            if (dark <= 0.001f)
-                continue;
-            const light::Rgb m = cloud_multiplier(dark, p.cloud_cool);
-            pixels[rrow + static_cast<std::size_t>(rx)] = 0xff000000u | detail::pack_rgb(m);
+        for (int j = 0; j < samples; ++j) {
+            const double dwy = wy + (static_cast<double>(j) + 0.5) * inv;
+            const detail::Tap ya = detail::cloud_tap(dwy, ph.off_ay, maps.a);
+            const detail::Tap yb = detail::cloud_tap(dwy, ph.off_by, maps.b);
+            const std::size_t row =
+                (static_cast<std::size_t>(ry) * step + static_cast<std::size_t>(j)) * width;
+            for (int rx = 0; rx < region.w; ++rx) {
+                const int sx = region.x + rx - scene.x0;
+                if (sx < 0 || sx >= scene.w)
+                    continue;
+                if ((scene.flags[srow + static_cast<std::size_t>(sx)] & TILE_OUTDOOR) == 0u)
+                    continue;
+                const std::size_t first = static_cast<std::size_t>(rx) * step;
+                for (std::size_t i = first; i < first + step; ++i) {
+                    const float v = std::max(detail::cloud_fetch(maps.a, xa[i], ya),
+                                             detail::cloud_fetch(maps.b, xb[i], yb));
+                    pixels[row + i] = shade[static_cast<std::size_t>(
+                        v * static_cast<float>(SHADES - 1) + 0.5f)];
+                }
+            }
         }
     }
 }

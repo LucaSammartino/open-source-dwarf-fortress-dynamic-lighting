@@ -29,11 +29,12 @@ struct Light {
     bool fire = false;
     bool candle = false; // pale and steady
     bool fixture = false;
+    bool fungus = false; // weak yellow-green phosphorescence, steady
 
     bool operator==(const Light &o) const {
         return x == o.x && y == o.y && radius == o.radius && intensity == o.intensity &&
                seed == o.seed && steady == o.steady && fire == o.fire && candle == o.candle &&
-               fixture == o.fixture;
+               fixture == o.fixture && fungus == o.fungus;
     }
 };
 
@@ -299,8 +300,8 @@ struct Frame {
 // Used by both backends; depends only on the light and the time.
 inline Frame animate(const Light &l, float seconds) {
     Frame f{l.x, l.y, l.radius, l.intensity,
-            l.candle ? 0.88f : l.fire ? 0.66f : 0.46f,
-            l.candle ? 0.56f : l.fire ? 0.26f : 0.12f};
+            l.fungus ? 1.15f : l.candle ? 0.88f : l.fire ? 0.66f : 0.46f,
+            l.fungus ? 0.35f : l.candle ? 0.56f : l.fire ? 0.26f : 0.12f};
     if (l.steady || (l.candle && !l.fixture))
         return f;
     const float t = seconds * (l.fire || l.candle ? FIRE_HZ : MAGMA_HZ);
@@ -356,7 +357,7 @@ inline Scene build(int w, int h, const std::vector<light::Cell> &cells, int worl
 // The lights that can reach a rectangle of snapshot tiles, as indices into
 // lights. The choice does not depend on the view, so scrolling changes nothing.
 // Should there ever be more than MAX_LIGHTS, fixtures come first, so that magma
-// cannot crowd them out, then the nearest.
+// cannot crowd them out, then the nearest; fungi come last.
 inline std::vector<int> lights_for(const std::vector<Light> &lights, float left, float top,
                                    float right, float bottom) {
     std::vector<int> found;
@@ -377,6 +378,8 @@ inline std::vector<int> lights_for(const std::vector<Light> &lights, float left,
         std::stable_sort(found.begin(), found.end(), [&](int a, int b) {
             if (lights[a].fixture != lights[b].fixture)
                 return lights[a].fixture;
+            if (lights[a].fungus != lights[b].fungus)
+                return lights[b].fungus;
             return distance(a) < distance(b);
         });
         found.resize(MAX_LIGHTS);

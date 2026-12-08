@@ -44,10 +44,10 @@ void noise_seamless_and_drift() {
     }
 
     // Smooth continuity across zero, negative, and period wrap boundaries.
-    constexpr std::array<float, 6> seams{-128.0f, -73.0f, 0.0f, 48.0f, 73.0f, 128.0f};
+    constexpr std::array<float, 8> seams{-256.0f, -192.0f, 0.0f, 48.0f, 73.0f, 128.0f, 192.0f, 256.0f};
     for (float s : seams) {
-        const float c_lo = clouds::sample_cloud_noise(s - 0.05f, 17.5f, 12.3, 1.0f);
-        const float c_hi = clouds::sample_cloud_noise(s + 0.05f, 17.5f, 12.3, 1.0f);
+        const float c_lo = clouds::sample_cloud_field(s - 0.05f, 17.5f, 12.3, 1.0f);
+        const float c_hi = clouds::sample_cloud_field(s + 0.05f, 17.5f, 12.3, 1.0f);
         CHECK(std::abs(c_hi - c_lo) < 0.05f);
         const float f_lo = clouds::sample_fog_noise(19.2f, s - 0.05f, 8.7);
         const float f_hi = clouds::sample_fog_noise(19.2f, s + 0.05f, 8.7);
@@ -58,7 +58,7 @@ void noise_seamless_and_drift() {
     const double nan = std::numeric_limits<double>::quiet_NaN();
     const double inf = std::numeric_limits<double>::infinity();
     for (double t : {nan, inf, -inf, -5000.0, 0.0, 1.0e7}) {
-        const float c = clouds::sample_cloud_noise(-42.5f, 311.5f, t, 1.0f);
+        const float c = clouds::sample_cloud_field(-42.5f, 311.5f, t, 1.0f);
         const float f = clouds::sample_fog_noise(-42.5f, 311.5f, t);
         CHECK(std::isfinite(c) && c >= 0.0f && c <= 1.0f);
         CHECK(std::isfinite(f) && f >= 0.0f && f <= 1.0f);
@@ -70,8 +70,8 @@ void noise_seamless_and_drift() {
     for (int i = 0; i < 64; ++i) {
         const float wx = static_cast<float>(i) * 3.0f;
         const float wy = static_cast<float>(i) * 1.5f;
-        diff_cloud += std::abs(clouds::sample_cloud_noise(wx, wy, 0.0) -
-                               clouds::sample_cloud_noise(wx, wy, 10.0));
+        diff_cloud += std::abs(clouds::sample_cloud_field(wx, wy, 0.0) -
+                               clouds::sample_cloud_field(wx, wy, 10.0));
         diff_fog += std::abs(clouds::sample_fog_noise(wx, wy, 0.0) -
                              clouds::sample_fog_noise(wx, wy, 10.0));
     }
@@ -219,6 +219,98 @@ void cloud_shadows_masking_and_overcast() {
     CHECK(n_min >= 240 && n_min < n_max);
 }
 
+void cloud_shapes() {
+    // An all-outdoor sheet one full layer-A period wide.
+    constexpr int w = 256, h = 256;
+    std::vector<light::Cell> cells(static_cast<std::size_t>(w) * h);
+    for (auto &c : cells)
+        c.sky = true;
+    const int noon = 7 * sky::TICKS_PER_DAY / 2;
+    const sky::Weather partly{sky::WeatherKind::Cloudy, 0.5f};
+    const auto scene = clouds::build(w, h, cells, 0, 0, partly, sky::sample(noon, partly));
+    constexpr int s = clouds::CLOUD_SAMPLES;
+    constexpr std::size_t side = static_cast<std::size_t>(w) * s;
+    const int full = static_cast<int>(
+        clouds::detail::to_byte(1.0f - scene.params.cloud_depth));
+
+    std::vector<std::uint32_t> px;
+    for (double t : {0.0, 137.0, 911.0}) {
+        clouds::rasterize_clouds(scene, {0, 0, w, h}, t, px, s);
+        CHECK(px.size() == side * side);
+        std::size_t covered = 0, edge = 0;
+        int darkest = 255;
+        for (std::uint32_t p : px) {
+            const int g = ch_g(p);
+            darkest = std::min(darkest, g);
+            const float dark = static_cast<float>(255 - g) / static_cast<float>(255 - full);
+            if (dark > 0.5f)
+                ++covered;
+            if (dark > 0.15f && dark < 0.7f)
+                ++edge;
+        }
+        const double n = static_cast<double>(px.size());
+        // About a third to half the sky, never darker than the peak depth,
+        // and defined outlines: little of the area is in between.
+        CHECK(covered > n * 0.30 && covered < n * 0.50);
+        CHECK(darkest >= full - 1);
+        CHECK(edge < n * 0.08);
+    }
+
+    // Anti-aliased: neighbouring samples never jump the whole way.
+    int worst = 0;
+    for (std::size_t y = 0; y < side; ++y)
+        for (std::size_t x = 1; x < side; ++x)
+            worst = std::max(worst, std::abs(ch_g(px[y * side + x]) - ch_g(px[y * side + x - 1])));
+    CHECK(worst > 10 && worst < (255 - full) * 3 / 4);
+
+    // Mix of sizes: count connected shadows by area (in square tiles).
+    clouds::rasterize_clouds(scene, {0, 0, w, h}, 0.0, px, 1);
+    std::vector<std::uint8_t> seen(px.size(), 0u);
+    const int limit = (255 + full) / 2;
+    int small = 0, large = 0;
+    std::vector<int> stack;
+    for (int start = 0; start < w * h; ++start) {
+        if (seen[static_cast<std::size_t>(start)] || ch_g(px[static_cast<std::size_t>(start)]) >= limit)
+            continue;
+        int area = 0;
+        stack.assign(1, start);
+        seen[static_cast<std::size_t>(start)] = 1u;
+        while (!stack.empty()) {
+            const int i = stack.back();
+            stack.pop_back();
+            ++area;
+            const int x = i % w, y = i / w;
+            for (int n : {x > 0 ? i - 1 : i, x < w - 1 ? i + 1 : i, y > 0 ? i - w : i,
+                          y < h - 1 ? i + w : i}) {
+                const std::size_t k = static_cast<std::size_t>(n);
+                if (!seen[k] && ch_g(px[k]) < limit) {
+                    seen[k] = 1u;
+                    stack.push_back(n);
+                }
+            }
+        }
+        if (area >= 4 && area <= 60)
+            ++small;
+        if (area >= 300)
+            ++large;
+    }
+    std::printf("cloud shapes: %d small, %d large per 256x256 tiles\n", small, large);
+    CHECK(small >= 20 && large >= 8);
+
+    // No repeat at view-sized shifts.
+    for (int shift : {80, 128, 192}) {
+        int differing = 0;
+        for (int y = 0; y < 45; ++y)
+            for (int x = 0; x < 80 && x + shift < w; ++x) {
+                const bool a = ch_g(px[static_cast<std::size_t>(y) * w + x]) < limit;
+                const bool b = ch_g(px[static_cast<std::size_t>(y) * w + x + shift]) < limit;
+                differing += a != b;
+            }
+        CHECK(differing > 300);
+    }
+    CHECK(clouds::cloud_samples(80, 45) == s && clouds::cloud_samples(480, 270) < s);
+}
+
 void fog_light_thinning_and_occlusion() {
     constexpr int w = 48, h = 48;
     std::vector<light::Cell> cells(static_cast<std::size_t>(w) * h);
@@ -357,6 +449,15 @@ void scroll_invariance() {
         }
     }
 
+    clouds::rasterize_clouds(c_scene, reg_a, 19.75, ca, 4);
+    clouds::rasterize_clouds(c_scene, reg_b, 19.75, cb, 4);
+    for (int y = common.y * 4; y < (common.y + common.h) * 4; ++y) {
+        for (int x = common.x * 4; x < (common.x + common.w) * 4; ++x) {
+            CHECK(ca[static_cast<std::size_t>(y - reg_a.y * 4) * (reg_a.w * 4) + (x - reg_a.x * 4)] ==
+                  cb[static_cast<std::size_t>(y - reg_b.y * 4) * (reg_b.w * 4) + (x - reg_b.x * 4)]);
+        }
+    }
+
     // Fog with lights & walls: bit-for-bit identical across shifted viewports.
     const sky::Weather fog{sky::WeatherKind::Fog};
     const auto f_scene = clouds::build(w, h, cells, x0, y0, fog, sky::sample(noon, fog));
@@ -401,6 +502,12 @@ void timing() {
     const sky::Weather fog{sky::WeatherKind::Fog};
     const auto f_scene = clouds::build(w, h, cells, 0, 0, fog, sky::sample(noon, fog));
 
+    const auto b0 = std::chrono::steady_clock::now();
+    const clouds::detail::CloudMaps built;
+    const auto b1 = std::chrono::steady_clock::now();
+    std::printf("cloud map build (once): %.1f ms\n",
+                std::chrono::duration<double, std::milli>(b1 - b0).count());
+
     std::vector<std::uint32_t> px;
     clouds::FogField field;
     constexpr std::size_t RUNS = 51;
@@ -408,7 +515,8 @@ void timing() {
     for (std::size_t i = 0; i < RUNS; ++i) {
         const double sec = static_cast<double>(i) * 0.05;
         auto s0 = std::chrono::steady_clock::now();
-        clouds::rasterize_clouds(c_scene, region, sec, px);
+        clouds::rasterize_clouds(c_scene, region, sec, px,
+                                 clouds::cloud_samples(region.w, region.h));
         auto s1 = std::chrono::steady_clock::now();
         clouds::prepare_fog(f_scene, region, field);
         auto s2 = std::chrono::steady_clock::now();
@@ -434,7 +542,7 @@ void timing() {
                 w, h, t_cloud_scene[RUNS / 2], t_cloud_scene.back());
     std::printf("fog scene %dx%d: %.3f ms median, %.3f ms max\n",
                 w, h, t_fog_scene[RUNS / 2], t_fog_scene.back());
-    std::printf("clouds %dx%d: %.3f ms median, %.3f ms max\n",
+    std::printf("clouds %dx%d at 4 samples/tile: %.3f ms median, %.3f ms max\n",
                 region.w, region.h, t_cloud[RUNS / 2], t_cloud.back());
     std::printf("fog prepare %dx%d (20 torches): %.3f ms median, %.3f ms max\n",
                 region.w, region.h, t_prep[RUNS / 2], t_prep.back());
@@ -448,6 +556,7 @@ int main() {
     noise_seamless_and_drift();
     weather_and_daynight();
     cloud_shadows_masking_and_overcast();
+    cloud_shapes();
     fog_light_thinning_and_occlusion();
     local_mist_and_magma_clustering();
     scroll_invariance();
