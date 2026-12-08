@@ -112,6 +112,7 @@ struct Snapshot {
     int x0, y0, z, w, h;
     std::vector<light::Rgb> light;
     std::vector<char> rock; // walls and undiscovered tiles not open to the sky
+    std::vector<char> contact; // for contact shading: 1 wall, 2 floor under a roof
     std::vector<std::pair<int, int>> chandeliers; // world x, y
     glow::Scene glow; // empty while the glow pass is off
     std::shared_ptr<const sun_shadow::Image> shadows;
@@ -121,7 +122,7 @@ struct Snapshot {
 
     bool operator==(const Snapshot &o) const {
         return x0 == o.x0 && y0 == o.y0 && z == o.z && w == o.w && h == o.h && light == o.light &&
-               rock == o.rock && chandeliers == o.chandeliers && glow == o.glow &&
+               rock == o.rock && contact == o.contact && chandeliers == o.chandeliers && glow == o.glow &&
                shadows == o.shadows && atmosphere == o.atmosphere && particles == o.particles &&
                water == o.water;
     }
@@ -817,8 +818,12 @@ std::vector<char> read_holes(const Area &a, const std::set<df::coord> &covers) {
 
 void fill_rock(Snapshot &s, const std::vector<light::Cell> &cells) {
     s.rock.resize(cells.size());
-    for (size_t i = 0; i < cells.size(); ++i)
-        s.rock[i] = (cells[i].opaque || cells[i].hidden) && !cells[i].sky;
+    s.contact.resize(cells.size());
+    for (size_t i = 0; i < cells.size(); ++i) {
+        const light::Cell &c = cells[i];
+        s.rock[i] = (c.opaque || c.hidden) && !c.sky;
+        s.contact[i] = c.hidden ? 0 : c.opaque ? 1 : c.sky ? 0 : 2;
+    }
 }
 
 // Air temperature in DF units (10000 = 0 C) at the first outdoor tile in view.
@@ -1317,6 +1322,13 @@ void draw_lighting(const df::renderer_2d *renderer, const df::graphic_viewportst
         const auto point = [&](int hx, int hy) {
             return light::tile_point(hx, hy, tile_light, rock, ambient);
         };
+        const auto contact = [&](int x, int y) -> int {
+            if (!usable)
+                return 0;
+            const int sx = world_x + x - s->x0, sy = world_y + y - s->y0;
+            return sx >= 0 && sy >= 0 && sx < s->w && sy < s->h ? s->contact[sy * s->w + sx] : 0;
+        };
+        const auto wall = [&](int x, int y) { return contact(x, y) == 1; };
         // One vertex per tile corner.
         for (int y = first_y; y <= last_y + 1; ++y)
             for (int x = first_x; x <= last_x + 1; ++x)
@@ -1331,17 +1343,23 @@ void draw_lighting(const df::renderer_2d *renderer, const df::graphic_viewportst
                     const SDL_Color a = vertex(0, 0, ambient).color;
                     return c.r != a.r || c.g != a.g || c.b != a.b;
                 };
-                // A lit wall is split in four, to fade out by its middle.
-                if (!rock(tx, ty) || !(lit(i) || lit(i + 1) || lit(i + row) || lit(i + row + 1))) {
+                // A lit wall is split in four, to fade out by its middle; a floor
+                // beside a wall, to darken where they meet.
+                const bool shaded = contact(tx, ty) == 2 && light::touches_wall(tx, ty, wall);
+                if (!shaded &&
+                    (!rock(tx, ty) || !(lit(i) || lit(i + 1) || lit(i + row) || lit(i + row + 1)))) {
                     add_quad(indices, i, i + 1, i + row, i + row + 1);
                     continue;
                 }
                 const int base = static_cast<int>(vertices.size());
                 const float half = tile_px * 0.5f;
                 for (int v = 0; v <= 2; ++v)
-                    for (int u = 0; u <= 2; ++u)
+                    for (int u = 0; u <= 2; ++u) {
+                        const int hx = 2 * tx + u, hy = 2 * ty + v;
+                        const float shade = shaded ? light::contact_shade(hx, hy, wall) : 1.0f;
                         vertices.push_back(vertex(screen_x(tx) + u * half, screen_y(ty) + v * half,
-                                                  point(2 * tx + u, 2 * ty + v)));
+                                                  light::scaled(point(hx, hy), shade)));
+                    }
                 for (int v = 0; v < 2; ++v)
                     for (int u = 0; u < 2; ++u) {
                         const int q = base + v * 3 + u;

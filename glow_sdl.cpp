@@ -81,36 +81,6 @@ inline float wall_fade(float d) {
     return 1.0f - smoothstep(0.1f, 0.8f, d);
 }
 
-// 1 - exp(-1.7 * x) on [0, 8]; linear-interpolated LUT accurate to < 1e-4.
-struct ExpLut {
-    static constexpr int N = 512;
-    static constexpr float MAX_X = 8.0f;
-    static constexpr float SCALE = static_cast<float>(N) / MAX_X;
-    float table[N + 1];
-
-    ExpLut() {
-        for (int i = 0; i <= N; ++i) {
-            const float x = static_cast<float>(i) / SCALE;
-            table[i] = 1.0f - std::exp(-1.7f * x);
-        }
-    }
-
-    float eval(float x) const {
-        if (x <= 0.0f)
-            return 0.0f;
-        if (x >= MAX_X)
-            return 1.0f;
-        const float f = x * SCALE;
-        const int i = static_cast<int>(f);
-        return table[i] + (f - static_cast<float>(i)) * (table[i + 1] - table[i]);
-    }
-};
-
-const ExpLut &exp_lut() {
-    static const ExpLut lut;
-    return lut;
-}
-
 // pow(x, 0.7) on [0, 1] for bounce light lift.
 struct Pow07Lut {
     static constexpr int N = 256;
@@ -662,17 +632,11 @@ void compute_glow(const glow::Scene &scene, const SceneData &sd, int world_x0, i
 
     // Light-centric accumulation: each light visits only tiles within its effective circle.
     for (const glow::Light &l : scene.lights) {
-        const float slow = std::sin(t_sec * 2.3f + l.phase);
-        const float mid = std::sin(t_sec * 7.1f + l.phase * 2.7f);
-        const float fast = std::sin(t_sec * 13.3f + l.phase * 4.1f);
-        const float flicker = l.candle ? 1.0f + 0.015f * slow
-                              : l.fire ? 1.0f + 0.09f * mid + 0.06f * fast
-                                       : 1.0f + 0.07f * slow + 0.025f * mid;
-        const float sway = l.candle ? 0.0f : l.fire ? 0.07f : 0.02f;
-        const float lx = l.x + sway * mid;
-        const float ly = l.y + sway * fast;
-        const float radius = l.radius;
-        const float intensity = l.intensity * flicker;
+        const glow::Frame frame = glow::animate(l, t_sec);
+        const float lx = frame.x;
+        const float ly = frame.y;
+        const float radius = frame.radius;
+        const float intensity = frame.intensity;
         if (radius <= 0.001f || intensity <= 0.002f)
             continue;
 
@@ -700,8 +664,8 @@ void compute_glow(const glow::Scene &scene, const SceneData &sd, int world_x0, i
         // When the entire circle lies inside wall-free open space, skip all shadow tests.
         const bool all_open = src_safe_d >= r_eff + 0.75f;
 
-        const float cg = l.candle ? 0.88f : l.fire ? 0.66f : 0.46f;
-        const float cb = l.candle ? 0.56f : l.fire ? 0.26f : 0.12f;
+        const float cg = frame.g;
+        const float cb = frame.b;
 
         const auto count_medium = [&](int x, int y) {
             return sd.medium_count[static_cast<size_t>(y) * (sd.w + 1) + x];
@@ -839,7 +803,6 @@ void compute_glow(const glow::Scene &scene, const SceneData &sd, int world_x0, i
     }
 
     // Tone-map, add bounce tint, self-shine on magma/fire, sky dim, dither and pack.
-    const ExpLut &tone_lut = exp_lut();
     const bool use_bounce =
         bounce_pixels != nullptr && bounce_pixels->size() == total_samples && bounce_add_scale > 0.0f;
     const float bounce_k = bounce_add_scale * (1.0f / 255.0f);
@@ -884,7 +847,7 @@ void compute_glow(const glow::Scene &scene, const SceneData &sd, int world_x0, i
 
                     float r = 0.0f, g = 0.0f, b = 0.0f;
                     if (a.t > 0.0f) {
-                        const float tone = 0.55f * tone_lut.eval(a.t);
+                        const float tone = 0.55f * glow::tone(a.t);
                         const float inv_t = 1.0f / a.t;
                         r = tone;
                         g = a.g * inv_t * tone;
@@ -923,12 +886,13 @@ void compute_glow(const glow::Scene &scene, const SceneData &sd, int world_x0, i
                         b *= scene.sky_dimming;
                     }
 
-                    if (r >= 0.002f) {
-                        const float dither =
-                            (hash2(world_sx0 + sx, world_sy0 + sy) - 0.5f) * (1.0f / 255.0f);
-                        r += dither;
-                        g += dither;
-                        b += dither;
+                    if (std::max({r, g, b}) >= 0.002f) {
+                        const float noise =
+                            glow::dither(static_cast<float>(world_sx0 + sx),
+                                         static_cast<float>(world_sy0 + sy)) * (1.0f / 255.0f);
+                        r += noise;
+                        g += noise;
+                        b += noise;
                     }
 
                     out[idx] = pack_argb(r, g, b);

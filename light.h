@@ -244,4 +244,37 @@ Rgb tile_point(int hx, int hy, const Light &light, const Rock &rock, const Rgb &
     return sum;
 }
 
+// Contact shading: floors darken where they meet walls, in the tile layer.
+// Brightness by the number of walls at a corner; never below the last.
+constexpr float CONTACT_SHADE[4] = {1.0f, 0.91f, 0.82f, 0.72f};
+
+// The factor at a half-tile point (hx, hy) of a floor tile: a corner counts the
+// walls around it (two walls meeting the floor from both sides close it, whether
+// or not the diagonal is one), the middle of an edge is shaded when a wall lies
+// across it, and the middle of the tile never. It depends only on the point, so
+// neighbouring floor tiles agree. wall(x, y) is true for discovered walls.
+template <class Wall>
+float contact_shade(int hx, int hy, const Wall &wall) {
+    if ((hx & 1) && (hy & 1))
+        return 1.0f;
+    const int x0 = (hx - 1) >> 1, x1 = hx >> 1, y0 = (hy - 1) >> 1, y1 = hy >> 1;
+    const bool a = wall(x0, y0), b = wall(x1, y0), c = wall(x0, y1), d = wall(x1, y1);
+    if ((hx & 1) || (hy & 1))
+        return a || b || c || d ? CONTACT_SHADE[2] : 1.0f;
+    int n = a + b + c + d;
+    if (n == 2 && a == d) // diagonally opposite
+        n = 3;
+    return CONTACT_SHADE[std::min(n, 3)];
+}
+
+// Whether any of the eight neighbours of a tile is a wall.
+template <class Wall>
+bool touches_wall(int x, int y, const Wall &wall) {
+    for (int ny = y - 1; ny <= y + 1; ++ny)
+        for (int nx = x - 1; nx <= x + 1; ++nx)
+            if ((nx != x || ny != y) && wall(nx, ny))
+                return true;
+    return false;
+}
+
 } // namespace light

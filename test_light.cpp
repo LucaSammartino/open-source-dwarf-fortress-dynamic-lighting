@@ -528,9 +528,101 @@ void vertical_timing(const char *name, int view_w, int view_h, int spacing) {
     }
 }
 
+void flicker_bounds() {
+    std::vector<light::Cell> cells(4);
+    cells[0].emitter = light::torch(light::STAND_TORCH_RADIUS);
+    const glow::Light torch = glow::build(4, 1, cells, 40, 50).lights.at(0);
+    cells[0].emitter = light::magma();
+    const glow::Light magma = glow::build(4, 1, cells, 40, 50).lights.at(0);
+    cells[0].emitter = light::chandelier();
+    const glow::Light candle = glow::build(4, 1, cells, 40, 50).lights.at(0);
+    // Daylight through an opening, at noon and at sunset.
+    for (const light::Rgb c : {light::Rgb{1, 1, 0.96f}, light::Rgb{1, 0.67f, 0.40f}}) {
+        cells[0].emitter = {c, 5, light::Source::Shaft};
+        const glow::Light day = glow::build(4, 1, cells, 40, 50).lights.at(0);
+        const glow::Frame a = glow::animate(day, 1.0f), b = glow::animate(day, 7.3f);
+        CHECK(a.intensity == day.intensity && b.intensity == day.intensity);
+        CHECK(a.x == day.x && a.radius == day.radius && a.g == b.g);
+    }
+    float low = 2, high = 0, magma_step = 0, torch_step = 0;
+    float last_torch = glow::animate(torch, 0).intensity;
+    float last_magma = glow::animate(magma, 0).intensity;
+    for (int i = 1; i < 20000; ++i) {
+        const float t = i * 0.05f;
+        const glow::Frame f = glow::animate(torch, t), m = glow::animate(magma, t);
+        const float k = f.intensity / torch.intensity;
+        low = std::min(low, k);
+        high = std::max(high, k);
+        CHECK(k >= 0.899f && k <= 1.101f);
+        CHECK(std::fabs(f.radius / torch.radius - 1) <= 0.0301f);
+        CHECK(std::fabs(f.x - torch.x) <= 0.071f && std::fabs(f.y - torch.y) <= 0.071f);
+        // Dips are more orange, flares more yellow.
+        CHECK((f.g - 0.66f) * (k - 1) >= -1e-6f && (f.b - 0.26f) * (k - 1) >= -1e-6f);
+        CHECK(std::fabs(m.intensity / magma.intensity - 1) <= 0.0701f && m.g == 0.46f);
+        CHECK(std::fabs(glow::animate(candle, t).intensity / candle.intensity - 1) <= 0.0151f);
+        torch_step += std::fabs(f.intensity / torch.intensity - last_torch / torch.intensity);
+        magma_step += std::fabs(m.intensity / magma.intensity - last_magma / magma.intensity);
+        last_torch = f.intensity;
+        last_magma = m.intensity;
+    }
+    CHECK(low < 0.94f && high > 1.06f);
+    CHECK(magma_step * 4 < torch_step);
+    // Deterministic, and different from place to place.
+    CHECK(glow::animate(torch, 12.3f).intensity == glow::animate(torch, 12.3f).intensity);
+    glow::Light other = torch;
+    other.seed = glow::detail::seed(41, 50);
+    CHECK(glow::animate(other, 12.3f).intensity != glow::animate(torch, 12.3f).intensity);
+}
+
+void contact_shading() {
+    // A one-tile corridor, an open floor beside a wall, and a lone diagonal wall.
+    const char *rows[] = {"###..", "...#.", "###.."};
+    const auto wall = [&](int x, int y) {
+        return x >= 0 && y >= 0 && x < 5 && y < 3 && rows[y][x] == '#';
+    };
+    CHECK(light::contact_shade(3, 3, wall) == 1.0f); // middle of the corridor
+    CHECK(light::contact_shade(3, 2, wall) == light::CONTACT_SHADE[2]);
+    CHECK(light::contact_shade(2, 2, wall) == light::CONTACT_SHADE[2]);
+    CHECK(light::contact_shade(6, 2, wall) == light::CONTACT_SHADE[3]); // inside corner
+    CHECK(light::contact_shade(8, 4, wall) == light::CONTACT_SHADE[1]);
+    CHECK(light::contact_shade(8, 0, wall) == 1.0f);
+    CHECK(light::touches_wall(4, 0, wall) && !light::touches_wall(6, 1, wall));
+    for (int hy = -1; hy <= 7; ++hy)
+        for (int hx = -1; hx <= 11; ++hx) {
+            const float k = light::contact_shade(hx, hy, wall);
+            CHECK(k >= 0.72f && k <= 1.0f);
+        }
+}
+
+void tone_and_dither() {
+    CHECK(glow::tone(0) == 0);
+    CHECK(std::fabs(glow::tone(0.5f) - (1.0f - std::exp(-0.85f))) < 0.001f);
+    float last = 0;
+    for (int i = 1; i <= 4000; ++i) {
+        const float v = glow::tone(i * 0.005f);
+        CHECK(v >= last && v <= 1.0f);
+        last = v;
+    }
+    CHECK(last == 1.0f);
+    float sum = 0;
+    int small = 0;
+    for (int y = 0; y < 256; ++y)
+        for (int x = 0; x < 256; ++x) {
+            const float d = glow::dither(static_cast<float>(x), static_cast<float>(y));
+            CHECK(d >= -1.0f && d <= 1.0f);
+            sum += d;
+            small += std::fabs(d) < 0.5f;
+        }
+    CHECK(std::fabs(sum / 65536) < 0.02f);
+    CHECK(small > 65536 * 7 / 10); // triangular: three quarters, uniform: a half
+}
+
 } // namespace
 
 int main() {
+    flicker_bounds();
+    contact_shading();
+    tone_and_dither();
     vertical_shapes();
     vertical_downward();
     vertical_shaft();

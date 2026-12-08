@@ -265,15 +265,22 @@ int main() {
                     }
                 }
 #else
-                const bool split = rock(tx, ty);
+                const auto wall = [&](int cx, int cy) {
+                    return cx >= 0 && cy >= 0 && cx < w2 && cy < h2 && lc[cy * w2 + cx].opaque &&
+                           !lc[cy * w2 + cx].hidden;
+                };
+                const bool shaded = !rock(tx, ty) && !lc[ty * w2 + tx].sky;
+                const bool split = rock(tx, ty) || shaded;
                 const int n = split ? 2 : 1, step = split ? 1 : 2;
                 const float gx = static_cast<float>(u * n) / t, gy = static_cast<float>(v * n) / t;
                 const int ix = static_cast<int>(gx), iy = static_cast<int>(gy);
                 light::Rgb m;
                 for (int k = 0; k < 4; ++k) {
-                    const light::Rgb c = light::tile_point(
-                        2 * tx + (ix + (k & 1)) * step, 2 * ty + (iy + (k >> 1)) * step,
-                        tile_light, rock, ambient);
+                    const int hx = 2 * tx + (ix + (k & 1)) * step;
+                    const int hy = 2 * ty + (iy + (k >> 1)) * step;
+                    const light::Rgb c = light::scaled(
+                        light::tile_point(hx, hy, tile_light, rock, ambient),
+                        shaded ? light::contact_shade(hx, hy, wall) : 1.0f);
                     const float f = ((k & 1) ? gx - ix : 1 - (gx - ix)) *
                                     ((k >> 1) ? gy - iy : 1 - (gy - iy));
                     m.r += c.r * f;

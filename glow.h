@@ -24,14 +24,15 @@ struct Light {
     float x = 0, y = 0; // tiles, relative to the snapshot origin
     float radius = 0;
     float intensity = 0;
-    float phase = 0; // flicker phase, fixed to the world position
+    std::uint32_t seed = 0; // flicker seed, fixed to the world position
+    bool steady = false;    // light from another level, perhaps daylight: no flicker
     bool fire = false;
     bool candle = false; // pale and steady
     bool fixture = false;
 
     bool operator==(const Light &o) const {
         return x == o.x && y == o.y && radius == o.radius && intensity == o.intensity &&
-               phase == o.phase && fire == o.fire && candle == o.candle &&
+               seed == o.seed && steady == o.steady && fire == o.fire && candle == o.candle &&
                fixture == o.fixture;
     }
 };
@@ -81,8 +82,35 @@ inline bool alike(const light::Emitter &a, const light::Emitter &b) {
     return a.source == b.source && is_fire(a) == is_fire(b) && is_pale(a) == is_pale(b);
 }
 
-inline float phase(int wx, int wy) {
-    return static_cast<float>(((wx * 73 + wy * 151) % 628 + 628) % 628) / 100.0f;
+inline std::uint32_t mix(std::uint32_t h) {
+    h = (h ^ (h >> 16)) * 0x7feb352du;
+    h = (h ^ (h >> 15)) * 0x846ca68bu;
+    return h ^ (h >> 16);
+}
+
+inline std::uint32_t seed(int wx, int wy) {
+    return mix(mix(static_cast<std::uint32_t>(wx)) + static_cast<std::uint32_t>(wy));
+}
+
+// Smooth value noise over time, -1 to 1.
+inline float noise(std::uint32_t s, float t) {
+    const float cell = std::floor(t);
+    const auto i = static_cast<std::uint32_t>(static_cast<std::int32_t>(cell));
+    const auto value = [s](std::uint32_t k) {
+        return static_cast<float>(mix(s + k * 0x9e3779b9u) >> 8) * (2.0f / 16777215.0f) - 1.0f;
+    };
+    float f = t - cell;
+    f = f * f * (3.0f - 2.0f * f);
+    const float a = value(i);
+    return a + (value(i + 1u) - a) * f;
+}
+
+// Three octaves, each half as strong as the one below (roughly 1/f), with some
+// gain since the sum rarely comes near its extremes. -1 to 1.
+inline float flame(std::uint32_t s, float t) {
+    const float n = (noise(s, t) + 0.5f * noise(s ^ 0x5bd1e995u, t * 2.13f) +
+                     0.25f * noise(s ^ 0x27d4eb2fu, t * 4.41f)) / 1.75f;
+    return std::min(1.0f, std::max(-1.0f, 1.4f * n));
 }
 
 inline std::uint32_t byte(float v) {
@@ -184,7 +212,7 @@ inline std::vector<Light> find_lights(const Map &m, int world_x0, int world_y0) 
             l.radius = static_cast<float>(own.radius);
             l.intensity = l.candle ?
                 0.6f * std::max({own.color.r, own.color.g, own.color.b}) / 0.90f : 0.75f;
-            l.phase = phase(world_x0 + x, world_y0 + y);
+            l.seed = seed(world_x0 + x, world_y0 + y);
             lights.push_back(l);
             continue;
         }
@@ -235,6 +263,7 @@ inline std::vector<Light> find_lights(const Map &m, int world_x0, int world_y0) 
         l.radius = (fire ? FIRE_REACH : MAGMA_REACH) * (0.4f + 0.6f * strength);
         l.intensity = strength * (0.55f + 0.15f * std::min<int>(3, static_cast<int>(group.size())));
         if (shaft) { // quieter than a source on this level
+            l.steady = true;
             l.candle = pale;
             float radius = 0;
             for (int j : group)
@@ -243,13 +272,72 @@ inline std::vector<Light> find_lights(const Map &m, int world_x0, int world_y0) 
             l.intensity = strength * 0.55f;
         }
         const int wx = world_x0 + best % m.w, wy = world_y0 + best / m.w;
-        l.phase = phase(wx, wy);
+        l.seed = seed(wx, wy);
         lights.push_back(l);
     }
     return lights;
 }
 
 } // namespace detail
+
+// Flicker: the largest relative change of a flame, and how fast it moves.
+constexpr float FIRE_HZ = 2.5f;
+constexpr float MAGMA_HZ = 0.25f;
+constexpr float FIRE_FLICKER = 0.10f;   // intensity
+constexpr float MAGMA_FLICKER = 0.07f;
+constexpr float CANDLE_FLICKER = 0.015f;
+constexpr float FIRE_BREATH = 0.03f;    // radius
+constexpr float MAGMA_BREATH = 0.015f;
+constexpr float WARMTH_GREEN = 0.06f;   // dips are more orange, flares more yellow
+constexpr float WARMTH_BLUE = 0.12f;
+
+// A light as it looks at one moment. Its red is always 1.
+struct Frame {
+    float x, y, radius, intensity, g, b;
+};
+
+// Used by both backends; depends only on the light and the time.
+inline Frame animate(const Light &l, float seconds) {
+    Frame f{l.x, l.y, l.radius, l.intensity,
+            l.candle ? 0.88f : l.fire ? 0.66f : 0.46f,
+            l.candle ? 0.56f : l.fire ? 0.26f : 0.12f};
+    if (l.steady || (l.candle && !l.fixture))
+        return f;
+    const float t = seconds * (l.fire || l.candle ? FIRE_HZ : MAGMA_HZ);
+    const float n = detail::flame(l.seed, t);
+    if (l.candle) {
+        f.intensity *= 1.0f + CANDLE_FLICKER * n;
+        return f;
+    }
+    f.intensity *= 1.0f + (l.fire ? FIRE_FLICKER : MAGMA_FLICKER) * n;
+    f.radius *= 1.0f + (l.fire ? FIRE_BREATH : MAGMA_BREATH) * n;
+    if (l.fire) {
+        f.g *= 1.0f + WARMTH_GREEN * n;
+        f.b *= 1.0f + WARMTH_BLUE * n;
+    }
+    const float sway = l.fire ? 0.07f : 0.02f; // makes shadow edges breathe
+    f.x += sway * detail::flame(l.seed ^ 0x68bc21ebu, t);
+    f.y += sway * detail::flame(l.seed ^ 0x02e5be93u, t);
+    return f;
+}
+
+// Brightness of overlapping lights of summed strength "total": the ACES filmic
+// fit by Krzysztof Narkowicz (CC0). TONE_SCALE keeps the value at 0.5 equal to
+// that of 1 - exp(-1.7 x). The shader has the same constants.
+constexpr float TONE_SCALE = 0.8771f;
+inline float tone(float total) {
+    const float x = std::max(0.0f, total) * TONE_SCALE;
+    return std::min(1.0f, (x * (2.51f * x + 0.03f)) / (x * (2.43f * x + 0.59f) + 0.14f));
+}
+
+// Interleaved gradient noise reshaped to a triangular distribution, -1 to 1,
+// in units of one colour step. The shader does the same.
+inline float dither(float x, float y) {
+    const auto frac = [](float v) { return v - std::floor(v); };
+    const float v = 2.0f * frac(52.9829189f * frac(x * 0.06711056f + y * 0.00583715f)) - 1.0f;
+    const float tri = 1.0f - std::sqrt(std::max(0.0f, 1.0f - std::fabs(v)));
+    return v < 0.0f ? -tri : tri;
+}
 
 // cells is row-major, w * h, with its corner at world tile (world_x0, world_y0).
 inline Scene build(int w, int h, const std::vector<light::Cell> &cells, int world_x0,
@@ -276,7 +364,8 @@ inline std::vector<int> lights_for(const std::vector<Light> &lights, float left,
         const Light &l = lights[i];
         const float dx = std::max({left - l.x, 0.0f, l.x - right});
         const float dy = std::max({top - l.y, 0.0f, l.y - bottom});
-        const float reach = l.radius + 0.1f; // the flicker moves it a little
+        // The flicker moves and widens it a little.
+        const float reach = l.radius * (1.0f + FIRE_BREATH) + 0.1f;
         if (dx * dx + dy * dy < reach * reach)
             found.push_back(static_cast<int>(i));
     }

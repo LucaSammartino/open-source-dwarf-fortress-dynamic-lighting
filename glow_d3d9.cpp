@@ -233,14 +233,14 @@ std::vector<Region> split(const Scene &s, int world_x0, int world_y0, const Quad
     return regions;
 }
 
-// Flicker is applied here, so the shader stays free of it.
+// Flicker (glow::animate) is applied here, so the shader stays free of it.
 bool upload_lights(const Scene &s, const std::vector<Region> &regions, float seconds,
                    std::string &error) {
     const int rows = power_of_two(static_cast<int>(regions.size()));
     if (!res.lights || rows > res.light_rows) {
         drop(res.lights);
         res.light_rows = 0;
-        if (failed(res.device->CreateTexture(MAX_LIGHTS, rows, 1, res.texture_usage,
+        if (failed(res.device->CreateTexture(2 * MAX_LIGHTS, rows, 1, res.texture_usage,
                                              D3DFMT_A32B32G32R32F, res.texture_pool,
                                              &res.lights, nullptr),
                    "CreateTexture (lights)", error))
@@ -254,19 +254,16 @@ bool upload_lights(const Scene &s, const std::vector<Region> &regions, float sec
     float *out = reinterpret_cast<float *>(static_cast<char *>(locked.pBits) +
                                            row * locked.Pitch);
     for (size_t i = 0; i < regions[row].lights.size(); ++i) {
-        const Light &l = s.lights[regions[row].lights[i]];
-        const float slow = std::sin(seconds * 2.3f + l.phase);
-        const float mid = std::sin(seconds * 7.1f + l.phase * 2.7f);
-        const float fast = std::sin(seconds * 13.3f + l.phase * 4.1f);
-        const float flicker = l.candle ? 1.0f + 0.015f * slow
-                              : l.fire ? 1.0f + 0.09f * mid + 0.06f * fast
-                                       : 1.0f + 0.07f * slow + 0.025f * mid;
-        // makes shadow edges breathe
-        const float sway = l.candle ? 0.0f : l.fire ? 0.07f : 0.02f;
-        out[i * 4 + 0] = l.x + sway * mid;
-        out[i * 4 + 1] = l.y + sway * fast;
-        out[i * 4 + 2] = (l.candle ? -1.0f : 1.0f) * l.radius;
-        out[i * 4 + 3] = (l.fire ? -1.0f : 1.0f) * l.intensity * flicker;
+        const Frame f = animate(s.lights[regions[row].lights[i]], seconds);
+        out[i * 4 + 0] = f.x;
+        out[i * 4 + 1] = f.y;
+        out[i * 4 + 2] = f.radius;
+        out[i * 4 + 3] = f.intensity;
+        float *color = out + (MAX_LIGHTS + i) * 4;
+        color[0] = 1.0f;
+        color[1] = f.g;
+        color[2] = f.b;
+        color[3] = 0.0f;
     }
     }
     res.lights->UnlockRect(0);

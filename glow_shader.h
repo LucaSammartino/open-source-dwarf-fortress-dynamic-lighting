@@ -22,7 +22,7 @@ Vertex vs_main(float2 pos : POSITION, float2 tile : TEXCOORD0) {
 }
 
 sampler2D Map : register(s0);    // see glow::Scene
-// x, y, radius (negative: candle), intensity (negative: fire)
+// Per light, x, y, radius, intensity; MAX_LIGHTS texels further on, its colour.
 sampler2D Lights : register(s1);
 
 sampler2D Bounce : register(s2); // one texel per tile, see bounce::pack
@@ -38,9 +38,7 @@ static const int MAX_LIGHTS = 64;
 static const int STEPS = 28;
 static const float SUB = 4.0;
 static const float SOURCE = 0.5; // light source radius in tiles: penumbra width
-static const float3 MAGMA = float3(1.0, 0.46, 0.12);
-static const float3 FIRE = float3(1.0, 0.66, 0.26);
-static const float3 CANDLE = float3(1.0, 0.88, 0.56);
+static const float TONE_SCALE = 0.8771; // see glow::tone
 
 float4 fetch(float2 p) { return tex2Dlod(Map, float4(p * SUB * MapInfo.zw, 0, 0)); }
 
@@ -74,6 +72,18 @@ float noise(float2 p) {
     f = f * f * (3.0 - 2.0 * f);
     return lerp(lerp(hash(i), hash(i + float2(1, 0)), f.x),
                 lerp(hash(i + float2(0, 1)), hash(i + float2(1, 1)), f.x), f.y);
+}
+
+// ACES filmic fit by Krzysztof Narkowicz (CC0), as glow::tone.
+float tone(float total) {
+    float x = total * TONE_SCALE;
+    return saturate((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14));
+}
+
+// As glow::dither.
+float dither(float2 pixel) {
+    float v = 2.0 * frac(52.9829189 * frac(dot(pixel, float2(0.06711056, 0.00583715)))) - 1.0;
+    return (v < 0.0 ? -1.0 : 1.0) * (1.0 - sqrt(saturate(1.0 - abs(v))));
 }
 
 // 1 = the light at distance len along dir is fully visible from p.
@@ -176,7 +186,7 @@ float3 bounce_light(float2 p, float2 tile, bool wall) {
     return b / peak * saturate(pow(peak, 0.7) * BounceInfo.x);
 }
 
-float4 ps_main(float2 p : TEXCOORD0) : COLOR0 {
+float4 ps_main(float2 p : TEXCOORD0, float2 pixel : VPOS) : COLOR0 {
     if (any(p < 0.0) || any(p >= MapInfo.xy))
         return float4(0, 0, 0, 0);
     float4 flags = fetch((floor(p * SUB) + 0.5) / SUB);
@@ -200,10 +210,10 @@ float4 ps_main(float2 p : TEXCOORD0) : COLOR0 {
     [loop] for (int i = 0; i < MAX_LIGHTS; ++i) {
         if (i >= Scene.x)
             break;
-        float4 l = tex2Dlod(Lights, float4((i + 0.5) / MAX_LIGHTS, LightRow.x, 0, 0));
+        float4 l = tex2Dlod(Lights, float4((i + 0.5) / (2 * MAX_LIGHTS), LightRow.x, 0, 0));
         float len = max(length(l.xy - p), 0.001);
-        float fall = saturate(1.0 - len / abs(l.z));
-        float strength = fall * fall * abs(l.w);
+        float fall = saturate(1.0 - len / l.z);
+        float strength = fall * fall * l.w;
         // Nested "if" rather than "continue": fxc turned an early continue
         // here into skipping the remaining lights as well.
         if (strength > 0.002) {
@@ -218,13 +228,14 @@ float4 ps_main(float2 p : TEXCOORD0) : COLOR0 {
                 strength *= visibility(p, to / far, far, 0.03);
             if (LightRow.y > 0.0 && strength > 0.002)
                 strength *= medium(floor(source), tile);
-            color += (l.z < 0.0 ? CANDLE : l.w < 0.0 ? FIRE : MAGMA) * strength;
+            color += tex2Dlod(Lights, float4((i + MAX_LIGHTS + 0.5) / (2 * MAX_LIGHTS),
+                                              LightRow.x, 0, 0)).rgb * strength;
             total += strength;
         }
     }
 
     // Overlapping lights saturate softly instead of clipping to white.
-    float3 add = color / max(total, 0.0001) * 0.55 * (1.0 - exp(-1.7 * total));
+    float3 add = color / max(total, 0.0001) * 0.55 * tone(total);
     if (wall)
         add *= 0.85;
 
@@ -245,7 +256,7 @@ float4 ps_main(float2 p : TEXCOORD0) : COLOR0 {
     if (sky)
         add *= LightRow.z;
     // Dither away banding in the long falloff.
-    add += (hash(p * 91.7) - 0.5) / 255.0 * step(0.002, add.r);
+    add += dither(pixel) / 255.0 * step(0.002, max(add.r, max(add.g, add.b)));
     return float4(saturate(add), 1.0);
 }
 )hlsl";
