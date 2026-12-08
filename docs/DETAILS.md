@@ -223,3 +223,7 @@ the shaders and renders test scenes on a real Direct3D 9 device. Run a single
 test with, for example, `tests\run.bat test_light`. Output goes to
 `build-tests\`, including the `.bmp` previews that `test_sky` and the harness
 write.
+
+## Research
+
+See [docs/research](research/README.md).
