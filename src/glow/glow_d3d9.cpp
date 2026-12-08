@@ -260,7 +260,7 @@ bool upload_lights(const Scene &s, const std::vector<Region> &regions, float sec
         out[i * 4 + 2] = f.radius;
         out[i * 4 + 3] = f.intensity;
         float *color = out + (MAX_LIGHTS + i) * 4;
-        color[0] = 1.0f;
+        color[0] = f.r;
         color[1] = f.g;
         color[2] = f.b;
         color[3] = 0.0f;

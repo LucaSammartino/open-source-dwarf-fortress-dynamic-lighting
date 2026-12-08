@@ -22,6 +22,7 @@ namespace {
 
 constexpr float FLICKER_HZ = 20.0f;
 constexpr float FLICKER_STEP_SEC = 1.0f / FLICKER_HZ;
+constexpr float PULSE_HZ = 6.0f; // enough when only slowly breathing plants move
 constexpr float SOURCE_RADIUS = 0.5f; // light source radius in tiles: penumbra width
 constexpr int MAX_MARCH_STEPS = 28;
 
@@ -134,10 +135,10 @@ inline float value_noise(float x, float y) {
     return top + uy * (bot - top);
 }
 
-// Per-sample light accumulator. Since MAGMA, FIRE and CANDLE all have R = 1.0,
-// accumulated red is identically equal to total strength.
+// Per-sample light accumulator.
 struct Accum {
-    float t; // total strength (also accumulated red)
+    float t; // total strength
+    float r; // accumulated red
     float g; // accumulated green
     float b; // accumulated blue
 };
@@ -501,7 +502,7 @@ void compute_bounce(const glow::Scene &scene, const SceneData &sd, int tx0, int 
 
 void add_wall_light(const SceneData &sd, int tx, int ty, int tx0, int ty0, int sw, float lx,
                     float ly, float src_x, float src_y, float r_eff2, float inv_radius,
-                    float intensity, float cg, float cb, std::vector<Accum> &acc) {
+                    float intensity, float cr, float cg, float cb, std::vector<Accum> &acc) {
     const int tw_x = (src_x >= static_cast<float>(tx) + 0.5f) ? 1 : -1;
     const int tw_y = (src_y >= static_cast<float>(ty) + 0.5f) ? 1 : -1;
     const bool open_x = sd.is_open_tile(tx + tw_x, ty);
@@ -610,6 +611,7 @@ void add_wall_light(const SceneData &sd, int tx, int ty, int tx0, int ty0, int s
             if (best > 0.0f) {
                 const float s = base_str[sy][sx] * best;
                 row[sx].t += s;
+                row[sx].r += s * cr;
                 row[sx].g += s * cg;
                 row[sx].b += s * cb;
             }
@@ -664,6 +666,7 @@ void compute_glow(const glow::Scene &scene, const SceneData &sd, int world_x0, i
         // When the entire circle lies inside wall-free open space, skip all shadow tests.
         const bool all_open = src_safe_d >= r_eff + 0.75f;
 
+        const float cr = frame.r;
         const float cg = frame.g;
         const float cb = frame.b;
 
@@ -705,6 +708,7 @@ void compute_glow(const glow::Scene &scene, const SceneData &sd, int world_x0, i
                     const float fall = 1.0f - len * inv_radius;
                     const float s = fall * fall * intensity;
                     row[sx].t += s;
+                    row[sx].r += s * cr;
                     row[sx].g += s * cg;
                     row[sx].b += s * cb;
                 }
@@ -749,7 +753,7 @@ void compute_glow(const glow::Scene &scene, const SceneData &sd, int world_x0, i
                 if ((f & FLAG_WALL) != 0u) {
                     if ((f & FLAG_HAS_OPEN_NB) != 0u) {
                         add_wall_light(sd, tx, ty, tx0, ty0, sw, lx, ly, src_x, src_y, r_eff2,
-                                       inv_radius, filtered, cg, cb, acc);
+                                       inv_radius, filtered, cr, cg, cb, acc);
                     }
                     continue;
                 }
@@ -794,6 +798,7 @@ void compute_glow(const glow::Scene &scene, const SceneData &sd, int world_x0, i
                                 continue;
                         }
                         row[sx].t += s;
+                        row[sx].r += s * cr;
                         row[sx].g += s * cg;
                         row[sx].b += s * cb;
                     }
@@ -849,7 +854,7 @@ void compute_glow(const glow::Scene &scene, const SceneData &sd, int world_x0, i
                     if (a.t > 0.0f) {
                         const float tone = 0.55f * glow::tone(a.t);
                         const float inv_t = 1.0f / a.t;
-                        r = tone;
+                        r = a.r * inv_t * tone;
                         g = a.g * inv_t * tone;
                         b = a.b * inv_t * tone;
                         if (wall) {
@@ -1221,7 +1226,11 @@ bool draw(SDL_Renderer *renderer, const glow::Scene &scene, int world_x0, int wo
     const bool glow_rect_changed = tx0 != res.cached_glow_tx0 || ty0 != res.cached_glow_ty0 ||
                                    tx1 != res.cached_glow_tx1 || ty1 != res.cached_glow_ty1;
     const bool animated = !scene.lights.empty() || res.scene_data.has_shine;
-    const int flicker_step = animated ? static_cast<int>(std::floor(seconds * FLICKER_HZ)) : 0;
+    const bool flickering = res.scene_data.has_shine ||
+        std::any_of(scene.lights.begin(), scene.lights.end(),
+                    [](const glow::Light &l) { return !l.fungus; });
+    const float rate = flickering ? FLICKER_HZ : PULSE_HZ;
+    const int flicker_step = animated ? static_cast<int>(std::floor(seconds * rate)) : 0;
     const bool glow_cpu_dirty =
         !res.has_cached_glow || scene_changed || glow_rect_changed || bounce_cpu_dirty ||
         world_x0 != res.cached_world_x0 || world_y0 != res.cached_world_y0 ||
@@ -1233,7 +1242,7 @@ bool draw(SDL_Renderer *renderer, const glow::Scene &scene, int world_x0, int wo
         // When custom brighten blending is unavailable (e.g. software renderer), boost the
         // additive fill slightly so bounce light still illuminates dark corridors.
         const float add_scale = !bouncing ? 0.0f : (use_bounce_pass ? 0.11f : 0.22f);
-        const float t_sec = static_cast<float>(flicker_step) * FLICKER_STEP_SEC;
+        const float t_sec = static_cast<float>(flicker_step) / rate;
         compute_glow(scene, res.scene_data, world_x0, world_y0, tx0, ty0, tx1, ty1, t_sec,
                      bouncing ? &res.bounce_pixels : nullptr, add_scale, res.acc, res.glow_pixels);
         res.cached_lights = scene.lights;

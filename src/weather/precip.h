@@ -17,12 +17,15 @@ constexpr std::uint8_t TILE_OUTDOOR = 1u << 0; // open to sky, discovered, above
 constexpr std::uint8_t TILE_GROUND  = 1u << 1; // outdoor tile with floor/ramp/liquid for splashes
 constexpr std::uint8_t TILE_HABITAT = 1u << 2; // outdoor grass, plant, tree, or water for fireflies
 
+constexpr std::uint8_t TILE_SEEN    = 1u << 3; // discovered open tile, where spores may drift
+
 // Hard particle caps to keep CPU and SDL geometry cost bounded at any zoom.
 constexpr int MAX_RAIN_STREAKS  = 900;
 constexpr int MAX_RAIN_SPLASHES = 260;
 constexpr int MAX_SNOW_FLAKES   = 700;
 constexpr int MAX_FIREFLIES     = 160;
 constexpr int MAX_PARTICLES     = 1200;
+constexpr int MAX_MOTES         = 90; // spores of glowing cavern plants
 
 // Procedural sprite atlas dimensions (each sprite occupies one 64x64 cell).
 constexpr int SPRITE_SIZE   = 64;
@@ -54,6 +57,17 @@ struct Conditions {
     }
 };
 
+// A place that gives off glowing spores, in the colour of its plant.
+struct Mote {
+    float x = 0, y = 0; // world tiles
+    float r = 1, g = 1, b = 1;
+    std::uint32_t seed = 0;
+
+    bool operator==(const Mote &o) const {
+        return x == o.x && y == o.y && r == o.r && g == o.g && b == o.b && seed == o.seed;
+    }
+};
+
 struct Field {
     int x0 = 0;
     int y0 = 0;
@@ -64,11 +78,12 @@ struct Field {
     Conditions conditions{};
     bool any_outdoor = false;
     bool any_habitat = false;
+    std::vector<Mote> motes;
 
     bool operator==(const Field &o) const {
         return x0 == o.x0 && y0 == o.y0 && z == o.z && w == o.w && h == o.h &&
                any_outdoor == o.any_outdoor && any_habitat == o.any_habitat &&
-               conditions == o.conditions && tiles == o.tiles;
+               conditions == o.conditions && tiles == o.tiles && motes == o.motes;
     }
 
     bool valid() const {
@@ -76,7 +91,9 @@ struct Field {
                tiles.size() == static_cast<std::size_t>(w) * static_cast<std::size_t>(h);
     }
 
-    bool active() const {
+    bool active() const { return valid() && (!motes.empty() || weather_active()); }
+
+    bool weather_active() const {
         if (!valid() || !any_outdoor)
             return false;
         if ((conditions.weather == sky::WeatherKind::Rain ||
@@ -127,7 +144,9 @@ enum class Kind : std::uint8_t {
     RainSplash,
     SnowFlake,
     FireflyGlow,
-    FireflyCore
+    FireflyCore,
+    MoteGlow, // drawn like the fireflies, but under a roof
+    MoteCore
 };
 
 struct Particle {
@@ -599,6 +618,50 @@ inline void generate_fireflies(const Field &field, const ViewRect &view, double 
     }
 }
 
+// Slow spores: each rises and sways for a few seconds, fading in and out.
+inline void generate_motes(const Field &field, const ViewRect &view, double seconds,
+                           std::vector<Particle> &out) {
+    int near = 0;
+    for (const Mote &m : field.motes)
+        near += in_view_padded(m.x, m.y, view, 1.0f);
+    if (near == 0)
+        return;
+    // Over the cap, thin evenly across the view.
+    const float keep = std::min(1.0f, static_cast<float>(MAX_MOTES) / static_cast<float>(near));
+    int count = 0;
+    for (const Mote &m : field.motes) {
+        if (count >= MAX_MOTES || static_cast<int>(out.size()) + 2 > MAX_PARTICLES)
+            return;
+        if (!in_view_padded(m.x, m.y, view, 1.0f) ||
+            hash_unit(hash_u32(m.seed ^ 0x2545f491u)) >= keep)
+            continue;
+        const float u1 = hash_unit(hash_u32(m.seed ^ 0x1b873593u));
+        const float u2 = hash_unit(hash_u32(m.seed ^ 0x85ebca6bu));
+        const double period = 7.0 + 6.0 * u1;
+        const double cycle = seconds / period + u2;
+        const float age = static_cast<float>(cycle - std::floor(cycle));
+        // A new path each time.
+        const std::uint32_t path = hash_u32(
+            m.seed + static_cast<std::uint32_t>(static_cast<std::int64_t>(std::floor(cycle))) *
+                         0x9e3779b9u);
+        const float start = hash_unit(path), side = hash_unit(hash_u32(path ^ 0x27d4eb2du));
+        const float wx = m.x + (start - 0.5f) * 1.2f + (side - 0.5f) * age +
+                         0.18f * std::sin(6.2831853f * (1.5f * age + start));
+        const float wy = m.y + 0.4f - (0.9f + 0.7f * side) * age;
+        if ((field.at(tile_floor(wx), tile_floor(wy)) & TILE_SEEN) == 0u)
+            continue;
+        const float fade = std::sin(PI_F * age);
+        const float alpha = fade * fade;
+        if (alpha < 0.02f)
+            continue;
+        out.push_back({Kind::MoteGlow, wx, wy, 0.55f, 0.55f, 0.0f, 1.0f, m.r, m.g, m.b,
+                       0.28f * alpha});
+        out.push_back({Kind::MoteCore, wx, wy, 0.14f, 0.14f, 0.0f, 1.0f, 0.4f + 0.6f * m.r,
+                       0.4f + 0.6f * m.g, 0.4f + 0.6f * m.b, 0.75f * alpha});
+        ++count;
+    }
+}
+
 } // namespace detail
 
 // Convert DF weather/cloud/rainfall fields into precipitation intensity in [0, 1].
@@ -686,6 +749,9 @@ inline void generate(const Field &field, const ViewRect &view, double seconds,
         return;
 
     const double t = std::isfinite(seconds) ? seconds : 0.0;
+    detail::generate_motes(field, view, t, out);
+    if (!field.weather_active())
+        return;
     switch (field.conditions.weather) {
     case sky::WeatherKind::Rain:
         detail::generate_rain(field, view, t, out);

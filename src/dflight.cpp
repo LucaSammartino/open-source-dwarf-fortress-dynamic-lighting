@@ -24,6 +24,7 @@
 #include "df/global_objects.h"
 #include "df/graphic.h"
 #include "df/graphic_viewportst.h"
+#include "df/block_square_event_grassst.h"
 #include "df/map_block.h"
 #include "df/map_block_column.h"
 #include "df/plant.h"
@@ -1119,34 +1120,66 @@ void build_effects(Snapshot &s, const std::vector<light::Cell> &inner,
                                water::from_sky(sun, config.daynight), ambient);
 }
 
-// Marks the discovered tiles of living fungiwoods, saplings included. Empty when
-// there are none.
-std::vector<char> read_fungi(const Snapshot &s, const std::vector<light::Cell> &inner) {
-    std::vector<char> mask;
+// The glow of discovered cavern plants: trees, saplings, shrubs and floor
+// growth. Empty when there is none.
+std::vector<fungi::Tile> read_fungi(const Snapshot &s, const std::vector<light::Cell> &inner) {
+    std::vector<fungi::Tile> glowing;
     if (!world->map.column_index)
-        return mask;
-    const auto mark = [&](int x, int y, bool sapling) {
+        return glowing;
+    const auto mark = [&](int x, int y, const fungi::Tile &tile) {
+        if (glowing.empty())
+            glowing.resize(inner.size());
+        glowing[(y - s.y0) * s.w + (x - s.x0)] = tile;
+    };
+    // The tile's type, if it is in the snapshot, discovered and alive.
+    const auto living = [&](int x, int y) -> const df::tiletype * {
         const int dx = x - s.x0, dy = y - s.y0;
         if (dx < 0 || dy < 0 || dx >= s.w || dy >= s.h || inner[dy * s.w + dx].hidden)
-            return;
+            return nullptr;
         const df::tiletype *tt = Maps::getTileType(x, y, s.z);
-        if (!tt || tileSpecial(*tt) == df::tiletype_special::DEAD)
-            return;
-        const auto material = tileMaterial(*tt);
-        if (sapling ? tileShape(*tt) != df::tiletype_shape::SAPLING :
-                      material != df::tiletype_material::TREE &&
-                      material != df::tiletype_material::MUSHROOM)
-            return;
-        if (mask.empty())
-            mask.resize(inner.size());
-        mask[dy * s.w + dx] = 1;
+        return tt && tileSpecial(*tt) != df::tiletype_special::DEAD ? tt : nullptr;
     };
-    // DF stores plants on the first block column of each 48x48 region tile, and
-    // trees never cross its edges.
+    const int x0 = std::max(0, s.x0), y0 = std::max(0, s.y0);
     const int x1 = std::min<int>(world->map.x_count, s.x0 + s.w);
     const int y1 = std::min<int>(world->map.y_count, s.y0 + s.h);
-    for (int cy = std::max(0, s.y0) / 48 * 48; cy < y1; cy += 48) {
-        for (int cx = std::max(0, s.x0) / 48 * 48; cx < x1; cx += 48) {
+
+    // Floor growth first, so that plants standing on it win.
+    for (int by = y0 & ~15; by < y1; by += 16) {
+        for (int bx = x0 & ~15; bx < x1; bx += 16) {
+            auto *block = Maps::getTileBlock(bx, by, s.z);
+            if (!block)
+                continue;
+            for (auto *event : block->block_events) {
+                const auto *grass = virtual_cast<df::block_square_event_grassst>(event);
+                if (!grass)
+                    continue;
+                const auto *raw = df::plant_raw::find(grass->plant_index);
+                const auto *species = raw ? fungi::find(raw->id.c_str()) : nullptr;
+                if (!species)
+                    continue;
+                for (int y = std::max(by, y0); y < std::min(by + 16, y1); ++y)
+                    for (int x = std::max(bx, x0); x < std::min(bx + 16, x1); ++x) {
+                        if (!grass->amount[x & 15][y & 15])
+                            continue;
+                        const df::tiletype *tt = living(x, y);
+                        if (!tt)
+                            continue;
+                        const auto material = tileMaterial(*tt);
+                        if (material != df::tiletype_material::GRASS_LIGHT &&
+                            material != df::tiletype_material::GRASS_DARK)
+                            continue;
+                        const auto tile = fungi::individual(*species, x, y, s.z);
+                        if (tile.level > 0)
+                            mark(x, y, tile);
+                    }
+            }
+        }
+    }
+
+    // DF stores plants on the first block column of each 48x48 region tile, and
+    // trees never cross its edges.
+    for (int cy = y0 / 48 * 48; cy < y1; cy += 48) {
+        for (int cx = x0 / 48 * 48; cx < x1; cx += 48) {
             const auto *column = Maps::getBlockColumn(cx / 16, cy / 16);
             if (!column)
                 continue;
@@ -1154,27 +1187,42 @@ std::vector<char> read_fungi(const Snapshot &s, const std::vector<light::Cell> &
                 if (!plant || plant->damage_flags.bits.dead)
                     continue;
                 const auto *raw = df::plant_raw::find(plant->material);
-                if (!raw || raw->id != "FUNGIWOOD")
+                const auto *species = raw ? fungi::find(raw->id.c_str()) : nullptr;
+                if (!species)
                     continue;
                 const auto *tree = plant->tree_info;
                 const int level = s.z - plant->pos.z;
-                if (!tree) {
-                    if (level == 0)
-                        mark(plant->pos.x, plant->pos.y, true);
+                // The whole plant shares one brightness and shade.
+                const auto tile = fungi::individual(*species, plant->pos.x, plant->pos.y,
+                                                    plant->pos.z);
+                if (tile.level <= 0)
+                    continue;
+                if (!tree) { // sapling or shrub
+                    if (level != 0)
+                        continue;
+                    const df::tiletype *tt = living(plant->pos.x, plant->pos.y);
+                    if (tt && (tileShape(*tt) == df::tiletype_shape::SAPLING ||
+                               tileShape(*tt) == df::tiletype_shape::SHRUB))
+                        mark(plant->pos.x, plant->pos.y, tile);
                     continue;
                 }
                 if (!tree->body || level < 0 || level >= tree->body_height || !tree->body[level])
                     continue;
                 for (int i = 0; i < tree->dim_x * tree->dim_y; ++i) {
-                    const auto tile = tree->body[level][i];
-                    if ((tile.whole & 0x7F) && !tile.bits.blocked)
-                        mark(plant->pos.x - tree->dim_x / 2 + i % tree->dim_x,
-                             plant->pos.y - tree->dim_y / 2 + i / tree->dim_x, false);
+                    const auto part = tree->body[level][i];
+                    if (!(part.whole & 0x7F) || part.bits.blocked)
+                        continue;
+                    const int x = plant->pos.x - tree->dim_x / 2 + i % tree->dim_x;
+                    const int y = plant->pos.y - tree->dim_y / 2 + i / tree->dim_x;
+                    const df::tiletype *tt = living(x, y);
+                    if (tt && (tileMaterial(*tt) == df::tiletype_material::TREE ||
+                               tileMaterial(*tt) == df::tiletype_material::MUSHROOM))
+                        mark(x, y, tile);
                 }
             }
         }
     }
-    return mask;
+    return glowing;
 }
 
 std::shared_ptr<Snapshot> build_snapshot(const View &view) {
@@ -1273,11 +1321,25 @@ std::shared_ptr<Snapshot> build_snapshot(const View &view) {
         particle_conditions(tick, sun, weather, region, outdoor_temperature(*s)) :
         precip::Conditions{};
     build_effects(*s, inner, covers, sun, weather, conditions, ambient, water_enabled);
-    const auto fungus = config.fungi ? read_fungi(*s, inner) : std::vector<char>{};
+    const auto fungus = config.fungi ? read_fungi(*s, inner) : std::vector<fungi::Tile>{};
     const auto add_fungi = [&] { // after the tile light and glow scene are made
-        if (!fungus.empty())
-            fungi::apply(s->w, s->h, inner, fungus, s->x0, s->y0, s->light,
-                         glowing ? &s->glow : nullptr);
+        if (fungus.empty())
+            return;
+        fungi::apply(s->w, s->h, inner, fungus, s->x0, s->y0, s->light,
+                     glowing ? &s->glow : nullptr,
+                     sdl_precip_ready ? &s->particles.motes : nullptr);
+        if (s->particles.motes.empty())
+            return;
+        auto &field = s->particles;
+        field.x0 = s->x0;
+        field.y0 = s->y0;
+        field.z = s->z;
+        field.w = s->w;
+        field.h = s->h;
+        field.tiles.resize(inner.size());
+        for (size_t i = 0; i < inner.size(); ++i)
+            if (!inner[i].hidden && !inner[i].opaque)
+                field.tiles[i] |= precip::TILE_SEEN;
     };
 
     if (!bouncing) {
@@ -1984,7 +2046,7 @@ command_result dflight(color_ostream &out, std::vector<std::string> &params) {
               !config.glow ? "off" : glow_failed ? "unavailable" : "on",
               settings::backend_name(config.backend),
               active == GlowBackend::Auto ? "none" : settings::backend_name(active), config.bounce);
-    out.print("night {}%, glowing fungiwood {}\n", config.night, config.fungi ? "on" : "off");
+    out.print("night {}%, cavern glow {}\n", config.night, config.fungi ? "on" : "off");
     out.print("day/night {}, cycle {} game days, visitors {}, burnout {} game days (0 off)\n",
               config.daynight ? "on" : "off", config.daylength, config.visitors ? "on" : "off",
               config.burnout);
@@ -2075,12 +2137,11 @@ DFhackCExport command_result plugin_onupdate(color_ostream &out) {
         const auto now = std::chrono::steady_clock::now();
         const auto s = current_snapshot();
         if (s && s->z == *window_z) {
-            const bool particles = s->particles.active();
-            const bool animating = particles || (s->atmosphere && s->atmosphere->active()) ||
+            // Spores and breathing plants move slowly, so they need fewer frames.
+            const bool particles = s->particles.weather_active();
+            const bool animating = !s->particles.motes.empty() || particles || (s->atmosphere && s->atmosphere->active()) ||
                                    (s->water.has_water && !water_failed) ||
-                                   (glow_on && !glow_failed &&
-                                    std::any_of(s->glow.lights.begin(), s->glow.lights.end(),
-                                                [](const auto &l) { return !l.fungus; }));
+                                   (glow_on && !glow_failed && !s->glow.lights.empty());
             const auto interval = particles ? PARTICLE_INTERVAL : ANIMATION_INTERVAL;
             if (animating && now - last_animation >= interval) {
                 last_animation = now;

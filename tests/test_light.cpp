@@ -620,33 +620,104 @@ void tone_and_dither() {
 }
 
 void fungus_glow() {
+    const fungi::Species *wood = fungi::find("FUNGIWOOD");
+    CHECK(wood && !fungi::find("OAK") && fungi::find("CAVE MOSS"));
+    // Every tree species has a hue of its own.
+    const char *trees[] = {"FUNGIWOOD", "TOWER_CAP", "TUNNEL_TUBE", "BLACK_CAP", "SPORE_TREE",
+                           "BLOOD_THORN", "GOBLIN_CAP", "NETHER_CAP"};
+    for (const char *a : trees)
+        for (const char *b : trees)
+            CHECK(a == b || !(fungi::find(a)->hue == fungi::find(b)->hue));
+
+    // Individuals differ, some are dark, and the world position decides.
+    int dark = 0, bright = 0;
+    for (int x = 0; x < 400; ++x) {
+        const fungi::Tile t = fungi::individual(*wood, x, 7, 3);
+        dark += t.level == 0;
+        bright += t.level == 1;
+        CHECK(t.level == fungi::individual(*wood, x, 7, 3).level);
+        CHECK(std::max({t.hue.r, t.hue.g, t.hue.b}) == 1.0f && t.hue.g > t.hue.b);
+    }
+    CHECK(dark > 30 && dark < 130 && bright > 30 && bright < 130);
+
     // A 12 x 12 grove with a trunk on every third tile and one hidden tile.
-    const int w = 24, h = 24;
+    const int w = 32, h = 32;
     std::vector<light::Cell> cells(w * h);
-    std::vector<char> mask(w * h, 0);
+    std::vector<fungi::Tile> tiles(w * h);
     for (int y = 0; y < 12; ++y)
         for (int x = 0; x < 12; ++x) {
-            mask[y * w + x] = 1;
+            fungi::Tile &t = tiles[y * w + x];
+            t.hue = {1.0f, 0.1f, 0.2f};
+            t.level = 1;
+            t.seed = fungi::seed(x, y, 0);
+            t.tree = true;
             cells[y * w + x].opaque = (x + y) % 3 == 0;
         }
     cells[w + 1].hidden = true;
     std::vector<light::Rgb> out(cells.size(), AMBIENT);
     glow::Scene scene = glow::build(w, h, cells, 0, 0);
-    fungi::apply(w, h, cells, mask, 0, 0, out, &scene);
-    CHECK(out[0].g > AMBIENT.g && out[0].g > out[0].r); // yellow-green, trunks too
-    CHECK(out[w + 1] == AMBIENT);                       // nothing on undiscovered tiles
-    CHECK(out[20 * w + 20] == AMBIENT);                 // short reach
+    std::vector<precip::Mote> motes;
+    fungi::apply(w, h, cells, tiles, 0, 0, out, &scene, &motes);
+    CHECK(out[0].r > AMBIENT.r && out[0].r < 0.9f);   // its colour, weak, trunks too
+    CHECK(out[w + 1] == AMBIENT);                     // nothing on undiscovered tiles
+    float beyond = 0; // a halo beyond the grove, where no trunk shades it
+    for (int y = 0; y < 12; ++y)
+        beyond = std::max(beyond, out[y * w + 12].r);
+    CHECK(beyond > AMBIENT.r + 0.02f);
+    CHECK(out[28 * w + 28] == AMBIENT);               // which ends
     CHECK(!scene.lights.empty() && scene.lights.size() <= 4); // clustered
     for (const glow::Light &l : scene.lights) {
-        CHECK(l.fungus && l.steady && !l.fixture && l.intensity < 0.3f);
+        CHECK(l.fungus && !l.fixture && l.intensity < 0.45f);
         const int i = static_cast<int>(l.y) * w + static_cast<int>(l.x);
         CHECK(!cells[i].opaque && !cells[i].hidden);
-        CHECK(glow::animate(l, 1).intensity == glow::animate(l, 7).intensity);
+        // A slow breath: coloured, bounded, and smooth from frame to frame.
+        float low = 9, high = 0;
+        for (int k = 0; k < 400; ++k) {
+            const glow::Frame f = glow::animate(l, k * 0.05f);
+            const glow::Frame next = glow::animate(l, k * 0.05f + 0.05f);
+            CHECK(f.r == 1.0f && f.g == l.tint.g);
+            CHECK(std::fabs(next.intensity - f.intensity) < 0.03f * l.intensity);
+            low = std::min(low, f.intensity);
+            high = std::max(high, f.intensity);
+        }
+        CHECK(high > 1.2f * l.intensity && low < 0.8f * l.intensity);
+        CHECK(std::fabs(glow::animate(l, 0).intensity -
+                        glow::animate(l, glow::FUNGUS_WRAP).intensity) < 0.002f);
     }
     // Never brightens what is already brighter.
-    std::vector<light::Rgb> bright(cells.size(), {1, 1, 1});
-    fungi::apply(w, h, cells, mask, 0, 0, bright, nullptr);
-    CHECK((bright[0] == light::Rgb{1, 1, 1}));
+    std::vector<light::Rgb> bright_out(cells.size(), {1, 1, 1});
+    fungi::apply(w, h, cells, tiles, 0, 0, bright_out, nullptr, nullptr);
+    CHECK((bright_out[0] == light::Rgb{1, 1, 1}));
+    std::vector<light::Rgb> lamp(cells.size(), {0.9f, 0.7f, 0.4f});
+    fungi::apply(w, h, cells, tiles, 0, 0, lamp, nullptr, nullptr);
+    CHECK(lamp[0].r < 0.98f && lamp[0].g < 0.85f); // only a slight tint beside a lamp
+
+    // Spores drift under a roof, only over discovered open tiles.
+    CHECK(!motes.empty() && motes.size() <= 9);
+    precip::Field field;
+    field.w = w;
+    field.h = h;
+    field.tiles.assign(cells.size(), 0);
+    for (size_t i = 0; i < cells.size(); ++i)
+        if (!cells[i].opaque && !cells[i].hidden)
+            field.tiles[i] = precip::TILE_SEEN;
+    field.motes = motes;
+    CHECK(field.active() && !field.weather_active());
+    std::vector<precip::Particle> particles;
+    size_t seen = 0;
+    for (int k = 0; k < 100; ++k) {
+        precip::generate(field, {0, 0, w, h}, k * 0.37, particles);
+        seen += particles.size();
+        for (const precip::Particle &p : particles)
+            CHECK((field.at(static_cast<int>(p.wx), static_cast<int>(p.wy)) & precip::TILE_SEEN) &&
+                  p.a <= 0.76f);
+    }
+    CHECK(seen > 0);
+    field.motes.assign(2000, motes[0]);
+    for (size_t i = 0; i < field.motes.size(); ++i)
+        field.motes[i].seed = fungi::seed(static_cast<int>(i), 0, 0);
+    precip::generate(field, {0, 0, w, h}, 1.0, particles);
+    CHECK(particles.size() <= 2 * precip::MAX_MOTES);
 
     // Over the cap, fungi go first, however close they are.
     std::vector<glow::Light> lights(glow::MAX_LIGHTS + 1);

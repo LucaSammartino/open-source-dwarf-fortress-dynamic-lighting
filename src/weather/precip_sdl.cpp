@@ -35,7 +35,6 @@ struct Resources {
     SDL_Texture *blend_tex = nullptr;
     SDL_Texture *add_tex = nullptr;
     bool failed = false;
-    bool fireflies = false;
 
     std::vector<precip::Particle> particles;
     std::vector<SDL_Vertex> blend_verts;
@@ -69,7 +68,8 @@ SDL_Texture *create_atlas(SDL_Renderer *renderer, int w, int h,
     return tex;
 }
 
-bool ensure_texture(SDL_Renderer *renderer, bool fireflies) {
+// Makes the atlases the frame needs: weather uses one, spores also the additive.
+bool ensure_textures(SDL_Renderer *renderer, bool blend, bool add) {
     if (res.owner != renderer) {
         // Former renderer went away along with its textures.
         res.owner = renderer;
@@ -77,32 +77,21 @@ bool ensure_texture(SDL_Renderer *renderer, bool fireflies) {
         res.add_tex = nullptr;
         res.failed = false;
     }
-    auto *&unused = fireflies ? res.blend_tex : res.add_tex;
-    if (unused) {
-        sdl.destroy_texture(unused);
-        unused = nullptr;
-    }
-    if (res.fireflies != fireflies) {
-        res.fireflies = fireflies;
-        res.failed = false;
-    }
     if (res.failed)
         return false;
-    auto *&atlas = fireflies ? res.add_tex : res.blend_tex;
-    if (atlas)
-        return true;
-
     std::vector<std::uint32_t> pixels;
-    if (fireflies) {
-        precip::build_add_atlas(pixels);
-        atlas = create_atlas(renderer, precip::ADD_ATLAS_W, precip::ADD_ATLAS_H, pixels,
-                             SDL_BLENDMODE_ADD);
-    } else {
+    if (blend && !res.blend_tex) {
         precip::build_blend_atlas(pixels);
-        atlas = create_atlas(renderer, precip::BLEND_ATLAS_W, precip::BLEND_ATLAS_H, pixels,
-                             SDL_BLENDMODE_BLEND);
+        res.blend_tex = create_atlas(renderer, precip::BLEND_ATLAS_W, precip::BLEND_ATLAS_H,
+                                     pixels, SDL_BLENDMODE_BLEND);
+        res.failed = res.blend_tex == nullptr;
     }
-    res.failed = atlas == nullptr;
+    if (add && !res.add_tex) {
+        precip::build_add_atlas(pixels);
+        res.add_tex = create_atlas(renderer, precip::ADD_ATLAS_W, precip::ADD_ATLAS_H, pixels,
+                                   SDL_BLENDMODE_ADD);
+        res.failed |= res.add_tex == nullptr;
+    }
     return !res.failed;
 }
 
@@ -152,7 +141,10 @@ void draw(SDL_Renderer *renderer, const precip::Field &field, const Viewport &vp
         vp.h <= 0 || vp.tile_px <= 0)
         return;
 
-    if (!ensure_texture(renderer, field.conditions.weather == sky::WeatherKind::Clear))
+    const bool weather = field.weather_active();
+    const bool fireflies = field.conditions.weather == sky::WeatherKind::Clear;
+    if (!ensure_textures(renderer, weather && !fireflies,
+                         (weather && fireflies) || !field.motes.empty()))
         return;
 
     precip::generate(field, {vp.world_x, vp.world_y, vp.w, vp.h}, seconds, res.particles);
@@ -188,7 +180,7 @@ void draw(SDL_Renderer *renderer, const precip::Field &field, const Viewport &vp
     const auto add_quad = [&](std::vector<SDL_Vertex> &verts, std::vector<int> &idx,
                               float x0, float y0, float x1, float y1, float x2, float y2,
                               float x3, float y3, float u0, float v0, float u1, float v1,
-                              const SDL_Color &col) {
+                              const SDL_Color &col, bool spore = false) {
         const int left = std::max(0, static_cast<int>(std::floor(
             (std::min({x0, x1, x2, x3}) - ox) / tile_f)));
         const int top = std::max(0, static_cast<int>(std::floor(
@@ -201,15 +193,17 @@ void draw(SDL_Renderer *renderer, const precip::Field &field, const Viewport &vp
         // into a roofed tile, including the halo and minimum pixel sizes.
         for (int y = top; y < bottom; ++y)
             for (int x = left; x < right; ++x)
-                if (!field.is_outdoor(vp.world_x + x, vp.world_y + y))
+                if (spore ? !(field.at(vp.world_x + x, vp.world_y + y) & precip::TILE_SEEN)
+                          : !field.is_outdoor(vp.world_x + x, vp.world_y + y))
                     return;
         push_quad(verts, idx, x0, y0, x1, y1, x2, y2, x3, y3, u0, v0, u1, v1, col);
     };
     const auto add_axis_quad = [&](std::vector<SDL_Vertex> &verts, std::vector<int> &idx,
                                    float cx, float cy, float half_w, float half_h,
-                                   float u0, float v0, float u1, float v1, const SDL_Color &col) {
+                                   float u0, float v0, float u1, float v1, const SDL_Color &col,
+                                   bool spore = false) {
         add_quad(verts, idx, cx - half_w, cy - half_h, cx + half_w, cy - half_h,
-                 cx - half_w, cy + half_h, cx + half_w, cy + half_h, u0, v0, u1, v1, col);
+                 cx - half_w, cy + half_h, cx + half_w, cy + half_h, u0, v0, u1, v1, col, spore);
     };
 
     constexpr float b_eps_u = 0.5f / static_cast<float>(precip::BLEND_ATLAS_W);
@@ -251,6 +245,15 @@ void draw(SDL_Renderer *renderer, const precip::Field &field, const Viewport &vp
             const float half_h = std::max(1.10f, p.height * tile_f * 0.5f);
             add_axis_quad(res.blend_verts, res.blend_idx, cx, cy, half_w, half_h,
                            2.0f * b_cell + b_eps_u, b_eps_v, 1.0f - b_eps_u, 1.0f - b_eps_v, col);
+            break;
+        }
+        case precip::Kind::MoteGlow:
+        case precip::Kind::MoteCore: {
+            const bool core = p.kind == precip::Kind::MoteCore;
+            const float half = std::max(core ? 1.0f : 2.0f, p.width * tile_f * 0.5f);
+            const float left = core ? a_cell : 0.0f;
+            add_axis_quad(res.add_verts, res.add_idx, cx, cy, half, half, left + a_eps_u, a_eps_v,
+                          left + a_cell - a_eps_u, 1.0f - a_eps_v, col, true);
             break;
         }
         case precip::Kind::FireflyGlow: {

@@ -31,7 +31,7 @@ selected by DFHack 53.17-r1. The standalone solvers and harnesses use C++17.
     dflight                          print settings, active backend and update timings
     dflight ambient <0-100>           underground and indoor light level (default 25)
     dflight night <0-100>             outdoor light level at night (default 38)
-    dflight fungi on|off              glowing fungiwood (default on)
+    dflight fungi on|off              glowing cavern plants (default on)
     dflight glow                     toggle glow (default on)
     dflight glow auto                select Direct3D 9 when available, with SDL fallback
     dflight glow sdl                 force the SDL glow backend
@@ -93,15 +93,29 @@ from a lamp, fire or daylight.
   weather never makes the day darker than this. Water, smoke and mist, cloud
   shadows and fog still darken what lies under them, in proportion.
 
-## Glowing fungiwood
+## Glowing caverns
 
-Living fungiwood (the yellow branching cavern tree) gives off a weak, steady
-yellow-green light: trunks, branches and saplings, on discovered tiles only.
-Every such tile shows the glow; one per 4 x 4 tiles also lights its
-surroundings, 3 tiles far. With `dflight glow` there is one soft light per 6 x 6
-tiles, dropped first where a square has too many lights. The light does not
-bounce and does not pass to other z-levels. Status: unit tests only, not yet
-checked in game.
+Living cavern plants give off a weak coloured light, on discovered tiles only.
+
+| Plant | Colour | Plant | Colour |
+| --- | --- | --- | --- |
+| fungiwood | yellow-green | spore tree | teal |
+| tower-cap | pale cyan | blood thorn | crimson |
+| tunnel tube | violet | goblin-cap | rose |
+| black-cap | deep indigo | nether-cap | cold blue |
+
+Shrubs (plump helmet, dimple cup, pig tail, cave wheat, sweet pod, quarry bush)
+and floor growth (cave moss, floor fungi, underlichen) show only a faint colour
+on their own tile.
+
+Each plant is bright, medium, dim or dark and has its own shade, fixed by where
+it grows. The brighter trees and saplings cast a soft halo, 5 tiles far, and
+some shed slow drifting spores. With `dflight glow` they also have glow lights
+that breathe over 6 to 12 seconds, out of step with each other. Neighbours share
+halos (per species, 4 x 4 tiles) and glow lights (8 x 8 tiles, the brightest
+plant's colour); glow lights are dropped first where a square has too many. The light does not bounce and does not pass to
+other z-levels. Without glow the colours and spores remain but nothing pulses.
+Status: unit tests and an offline preview only, not yet checked in game.
 
 ## Weather and water
 
