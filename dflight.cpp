@@ -444,6 +444,18 @@ float lower_transmission(const df::map_block *block, int x, int y, FlowFactors &
     return water * factors[(y & 15) * 16 + (x & 15)];
 }
 
+// DF flags trees, and the ground under them, as not outside, yet no roof is there.
+bool open_sky(df::tile_designation des, df::tiletype tt, int x, int y, int z) {
+    if (des.bits.outside)
+        return true;
+    if (des.bits.subterranean)
+        return false;
+    if (tileMaterial(tt) == df::tiletype_material::TREE)
+        return true;
+    const df::tiletype *above = Maps::getTileType(x, y, z + 1);
+    return above && tileMaterial(*above) == df::tiletype_material::TREE;
+}
+
 light::Cell read_cell(int x, int y, int z, const std::set<df::coord> &covers,
                       FlowFactors *below_factors) {
     light::Cell cell;
@@ -460,9 +472,7 @@ light::Cell read_cell(int x, int y, int z, const std::set<df::coord> &covers,
 
     const auto shape = shape_of(tt);
     cell.opaque = vertical::opaque(shape);
-    // Tree trunks above ground are not flagged outside, but the sky lights them.
-    cell.sky = des.bits.outside ||
-               (!des.bits.subterranean && tileMaterial(tt) == df::tiletype_material::TREE);
+    cell.sky = open_sky(des, tt, x, y, z);
     cell.transmission = gameplay::water_transmission(des);
     const auto material = tileMaterial(tt);
     if (material == df::tiletype_material::FIRE || material == df::tiletype_material::CAMPFIRE) {
@@ -664,7 +674,7 @@ sun_shadow::Geometry read_shadow_geometry(const View &view) {
             const auto tt = block->tiletype[x & 15][y & 15];
             // Trunks take shadows too, or they show as bright squares inside them.
             const bool tree = tileMaterial(tt) == df::tiletype_material::TREE;
-            if ((des.bits.outside || tree) && !des.bits.hidden && !des.bits.subterranean) {
+            if (open_sky(des, tt, x, y, view.z) && !des.bits.hidden && !des.bits.subterranean) {
                 const auto shape = tileShape(tt);
                 receiver_at(x, y) = tree || tileShapeBasic(shape) != df::tiletype_shape_basic::Wall ||
                                     shape == df::tiletype_shape::FORTIFICATION;
@@ -1016,7 +1026,8 @@ void build_effects(Snapshot &s, const std::vector<light::Cell> &inner,
                             }
                             continue;
                         }
-                        if ((particles || atmosphere) && des.bits.outside && !des.bits.subterranean) {
+                        if ((particles || atmosphere) && !des.bits.subterranean &&
+                            open_sky(des, tt, x, y, s.z)) {
                             if (outdoor.empty())
                                 outdoor.resize(inner.size());
                             std::uint8_t flags = precip::TILE_OUTDOOR;
