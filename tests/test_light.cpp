@@ -658,7 +658,7 @@ void fungus_glow() {
     glow::Scene scene = glow::build(w, h, cells, 0, 0);
     std::vector<precip::Mote> motes;
     fungi::apply(w, h, cells, tiles, 0, 0, out, &scene, &motes);
-    CHECK(out[0].r > AMBIENT.r && out[0].r < 0.9f);   // its colour, weak, trunks too
+    CHECK(out[0].r > AMBIENT.r && out[0].r < 1.0f);   // its colour, weak, trunks too
     CHECK(out[w + 1] == AMBIENT);                     // nothing on undiscovered tiles
     float beyond = 0; // a halo beyond the grove, where no trunk shades it
     for (int y = 0; y < 12; ++y)
@@ -667,7 +667,7 @@ void fungus_glow() {
     CHECK(out[28 * w + 28] == AMBIENT);               // which ends
     CHECK(!scene.lights.empty() && scene.lights.size() <= 4); // clustered
     for (const glow::Light &l : scene.lights) {
-        CHECK(l.fungus && !l.fixture && l.intensity < 0.45f);
+        CHECK(l.fungus && !l.fixture && l.intensity < 0.65f);
         const int i = static_cast<int>(l.y) * w + static_cast<int>(l.x);
         CHECK(!cells[i].opaque && !cells[i].hidden);
         // A slow breath: coloured, bounded, and smooth from frame to frame.
@@ -690,7 +690,7 @@ void fungus_glow() {
     CHECK((bright_out[0] == light::Rgb{1, 1, 1}));
     std::vector<light::Rgb> lamp(cells.size(), {0.9f, 0.7f, 0.4f});
     fungi::apply(w, h, cells, tiles, 0, 0, lamp, nullptr, nullptr);
-    CHECK(lamp[0].r < 0.98f && lamp[0].g < 0.85f); // only a slight tint beside a lamp
+    CHECK(lamp[0].r < 1.0f && lamp[0].g < 0.92f); // only a slight tint beside a lamp
 
     // Spores drift under a roof, only over discovered open tiles.
     CHECK(!motes.empty() && motes.size() <= 9);

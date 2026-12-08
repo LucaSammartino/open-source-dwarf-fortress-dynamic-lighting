@@ -24,7 +24,7 @@ constexpr int RADIUS = 5;       // its reach
 constexpr int GLOW_SPACING = 8; // one glow light per square of world tiles
 constexpr float GLOW_RADIUS = 7.0f; // the brightest; dimmer plants reach less far
 constexpr float HALO_LEVEL = 0.5f;  // dimmer plants light only their own tile
-constexpr float TILE_PEAK = 0.78f;  // strength of the brightest plant's tile (torches: 1)
+constexpr float TILE_PEAK = 0.95f;  // strength of the brightest plant's tile (torches: 1)
 
 enum class Form { Tree, Shrub, Moss };
 
@@ -206,7 +206,7 @@ inline void apply(int w, int h, const std::vector<light::Cell> &cells,
         l.x = i % w + 0.5f;
         l.y = i / w + 0.5f;
         l.radius = GLOW_RADIUS * (0.55f + 0.45f * t.level);
-        l.intensity = t.level * (0.24f + 0.028f * std::min(5, entry.second.count));
+        l.intensity = t.level * (0.36f + 0.040f * std::min(5, entry.second.count));
         l.seed = t.seed;
         l.fungus = true;
         l.tint = t.hue;
