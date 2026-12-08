@@ -22,7 +22,8 @@ Vertex vs_main(float2 pos : POSITION, float2 tile : TEXCOORD0) {
 }
 
 sampler2D Map : register(s0);    // see glow::Scene
-sampler2D Lights : register(s1); // x, y, radius, intensity (negative: fire)
+// x, y, radius (negative: candle), intensity (negative: fire)
+sampler2D Lights : register(s1);
 
 sampler2D Bounce : register(s2); // one texel per tile, see bounce::pack
 
@@ -30,15 +31,41 @@ float4 MapInfo : register(c0);   // xy = size in tiles, zw = 1 / texture size
 float4 Scene : register(c1);     // x = light count, y = seconds, zw = world origin
 // x = strength (0: off), yz = 1 / texture size, w = 1 in the brightening pass
 float4 BounceInfo : register(c2);
+// x = row of Lights, y = medium present, z = outdoor glow multiplier
+float4 LightRow : register(c3);
 
-static const int MAX_LIGHTS = 32;
+static const int MAX_LIGHTS = 64;
 static const int STEPS = 28;
 static const float SUB = 4.0;
 static const float SOURCE = 0.5; // light source radius in tiles: penumbra width
 static const float3 MAGMA = float3(1.0, 0.46, 0.12);
 static const float3 FIRE = float3(1.0, 0.66, 0.26);
+static const float3 CANDLE = float3(1.0, 0.88, 0.56);
 
 float4 fetch(float2 p) { return tex2Dlod(Map, float4(p * SUB * MapInfo.zw, 0, 0)); }
+
+float medium(float2 from, float2 to) {
+    float2 delta = abs(to - from);
+    float2 dir = sign(to - from);
+    float err = delta.x - delta.y;
+    float factor = 1.0;
+    [loop] for (int i = 0; i < 12; ++i) {
+        float packed = floor(fetch(from + 0.5).g * 255.0 + 0.5);
+        factor *= fmod(packed, 64.0) / 63.0;
+        if (all(from == to) || factor <= 0.002)
+            break;
+        float e2 = 2.0 * err;
+        if (e2 >= -delta.y) {
+            err -= delta.y;
+            from.x += dir.x;
+        }
+        if (e2 <= delta.x) {
+            err += delta.x;
+            from.y += dir.y;
+        }
+    }
+    return factor;
+}
 
 float hash(float2 p) { return frac(sin(dot(p, float2(12.9898, 78.233))) * 43758.5453); }
 
@@ -153,9 +180,10 @@ float4 ps_main(float2 p : TEXCOORD0) : COLOR0 {
     if (any(p < 0.0) || any(p >= MapInfo.xy))
         return float4(0, 0, 0, 0);
     float4 flags = fetch((floor(p * SUB) + 0.5) / SUB);
-    if (flags.g > 0.75) // undiscovered: reveal nothing
+    float packed = floor(flags.g * 255.0 + 0.5);
+    if (packed >= 128.0) // undiscovered: reveal nothing
         return float4(0, 0, 0, 0);
-    bool sky = flags.g > 0.25;
+    bool sky = packed >= 64.0;
     bool wall = flags.b > 0.75;
     float2 tile = floor(p);
     // Daylit tiles need no fill light.
@@ -172,20 +200,25 @@ float4 ps_main(float2 p : TEXCOORD0) : COLOR0 {
     [loop] for (int i = 0; i < MAX_LIGHTS; ++i) {
         if (i >= Scene.x)
             break;
-        float4 l = tex2Dlod(Lights, float4((i + 0.5) / MAX_LIGHTS, 0.5, 0, 0));
-        float2 to = l.xy - p;
-        float len = max(length(to), 0.001);
-        float fall = saturate(1.0 - len / l.z);
+        float4 l = tex2Dlod(Lights, float4((i + 0.5) / MAX_LIGHTS, LightRow.x, 0, 0));
+        float len = max(length(l.xy - p), 0.001);
+        float fall = saturate(1.0 - len / abs(l.z));
         float strength = fall * fall * abs(l.w);
         // Nested "if" rather than "continue": fxc turned an early continue
         // here into skipping the remaining lights as well.
         if (strength > 0.002) {
-            float2 dir = to / len;
+            // Shadows are cast from near the middle of the light's tile: a wall
+            // torch sits close to its wall, which would otherwise shade it.
+            float2 source = floor(l.xy) + clamp(frac(l.xy), 0.4, 0.6);
+            float2 to = source - p;
+            float far = max(length(to), 0.001);
             if (wall)
-                strength *= wall_visibility(p, tile, l.xy);
+                strength *= wall_visibility(p, tile, source);
             else
-                strength *= visibility(p, dir, len, 0.03);
-            color += (l.w < 0.0 ? FIRE : MAGMA) * strength;
+                strength *= visibility(p, to / far, far, 0.03);
+            if (LightRow.y > 0.0 && strength > 0.002)
+                strength *= medium(floor(source), tile);
+            color += (l.z < 0.0 ? CANDLE : l.w < 0.0 ? FIRE : MAGMA) * strength;
             total += strength;
         }
     }
@@ -210,7 +243,7 @@ float4 ps_main(float2 p : TEXCOORD0) : COLOR0 {
     }
 
     if (sky)
-        add *= 0.3;
+        add *= LightRow.z;
     // Dither away banding in the long falloff.
     add += (hash(p * 91.7) - 0.5) / 255.0 * step(0.002, add.r);
     return float4(saturate(add), 1.0);

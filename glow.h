@@ -12,7 +12,8 @@
 namespace glow {
 
 constexpr int SUB = 4;            // occluder texels per tile, each way
-constexpr int MAX_LIGHTS = 32;    // must match the shader
+constexpr int MAX_LIGHTS = 64;    // per region; must match the shader
+constexpr int REGION = 8;         // the glow is drawn in squares of this many world tiles
 constexpr int CLUSTER = 3;        // emitters are merged within 3x3 world tiles
 constexpr int MAX_TEXTURE = 2048; // snapshots wider than this get no glow
 
@@ -25,16 +26,19 @@ struct Light {
     float intensity = 0;
     float phase = 0; // flicker phase, fixed to the world position
     bool fire = false;
+    bool candle = false; // pale and steady
+    bool fixture = false;
 
     bool operator==(const Light &o) const {
         return x == o.x && y == o.y && radius == o.radius && intensity == o.intensity &&
-               phase == o.phase && fire == o.fire;
+               phase == o.phase && fire == o.fire && candle == o.candle &&
+               fixture == o.fixture;
     }
 };
 
 // One texel is 0xAARRGGBB:
 //   R  signed distance to the nearest occluder edge, 0.5 + 0.5 * tiles
-//   G  0 indoors, 128 open to the sky, 255 undiscovered
+//   G  flags (64 = outdoors, 128 = undiscovered) and 6 bits of transmission
 //   B  255 wall, 128 fire, 0 anything else
 //   A  how strongly the tile itself shines
 struct Scene {
@@ -42,10 +46,12 @@ struct Scene {
     std::vector<std::uint32_t> texels; // (w * SUB) x (h * SUB)
     std::vector<Light> lights;
     std::vector<std::uint32_t> bounce; // w x h from bounce::pack, or empty
+    bool has_medium = false;
+    float sky_dimming = 0.3f; // glow multiplier outdoors
 
     bool operator==(const Scene &o) const {
         return w == o.w && h == o.h && texels == o.texels && lights == o.lights &&
-               bounce == o.bounce;
+               bounce == o.bounce && has_medium == o.has_medium && sky_dimming == o.sky_dimming;
     }
 };
 
@@ -54,6 +60,30 @@ namespace detail {
 inline bool emits(const light::Cell &c) { return !c.hidden && c.emitter.radius > 0; }
 
 inline bool is_fire(const light::Emitter &e) { return e.color.g > 0.65f * e.color.r; }
+
+// Magma and fire, as opposed to fixtures: they shine and are clustered.
+inline bool natural(const light::Cell &c) {
+    return emits(c) && c.emitter.source == light::Source::Natural;
+}
+
+// Light from another level is clustered like magma and fire but does not shine.
+inline bool clustered(const light::Cell &c) {
+    return natural(c) || (emits(c) && c.emitter.source == light::Source::Shaft);
+}
+
+// Pale light: daylight and candles.
+inline bool is_pale(const light::Emitter &e) {
+    return e.source == light::Source::Shaft && e.color.b > 0.55f * e.color.r;
+}
+
+// Emitters that may share a light.
+inline bool alike(const light::Emitter &a, const light::Emitter &b) {
+    return a.source == b.source && is_fire(a) == is_fire(b) && is_pale(a) == is_pale(b);
+}
+
+inline float phase(int wx, int wy) {
+    return static_cast<float>(((wx * 73 + wy * 151) % 628 + 628) % 628) / 100.0f;
+}
 
 inline std::uint32_t byte(float v) {
     return static_cast<std::uint32_t>(std::min(1.0f, std::max(0.0f, v)) * 255.0f + 0.5f);
@@ -82,13 +112,15 @@ inline void fill_texels(const Map &m, Scene &s) {
                 for (int nx = x - 1; nx <= x + 1; ++nx)
                     edge = edge || m.solid(nx, ny) != solid;
 
-            const std::uint32_t g = c.hidden ? 255u : c.sky ? 128u : 0u;
+            const auto transmission = static_cast<std::uint32_t>(std::lround(63 * c.transmission));
+            s.has_medium |= !c.hidden && transmission < 63u;
+            const std::uint32_t g = (c.hidden ? 128u : c.sky ? 64u : 0u) | transmission;
             std::uint32_t b = 0, a = 0;
             if (!c.hidden && c.opaque)
                 b = 255u;
-            if (emits(c)) {
+            if (natural(c)) { // a fixture's tile keeps its own art
                 b = is_fire(c.emitter) ? 128u : b;
-                a = byte(c.emitter.color.r);
+                a = byte(c.emitter.color.r * c.transmission);
             }
             const std::uint32_t flags = (a << 24) | (g << 8) | b;
 
@@ -120,7 +152,7 @@ inline void fill_texels(const Map &m, Scene &s) {
 inline bool interior(const Map &m, int x, int y) {
     for (int ny = y - 1; ny <= y + 1; ++ny)
         for (int nx = x - 1; nx <= x + 1; ++nx)
-            if (nx < 0 || ny < 0 || nx >= m.w || ny >= m.h || !emits(m.at(nx, ny)))
+            if (nx < 0 || ny < 0 || nx >= m.w || ny >= m.h || !natural(m.at(nx, ny)))
                 return false;
     return true;
 }
@@ -138,9 +170,29 @@ inline std::vector<Light> find_lights(const Map &m, int world_x0, int world_y0) 
 
     for (int i = 0; i < m.w * m.h; ++i) {
         const int x = i % m.w, y = i / m.w;
-        if (used[i] || !emits(m.at(x, y)) || interior(m, x, y))
+        if (used[i] || !emits(m.at(x, y)))
             continue;
-        const bool fire = is_fire(m.at(x, y).emitter);
+        const light::Emitter &own = m.at(x, y).emitter;
+        if (own.source == light::Source::Torch ||
+            own.source == light::Source::Candle) { // each fixture is its own light
+            Light l;
+            l.x = x + 0.5f + own.dx;
+            l.y = y + 0.5f + own.dy;
+            l.candle = own.source == light::Source::Candle;
+            l.fire = !l.candle;
+            l.fixture = true;
+            l.radius = static_cast<float>(own.radius);
+            l.intensity = l.candle ?
+                0.6f * std::max({own.color.r, own.color.g, own.color.b}) / 0.90f : 0.75f;
+            l.phase = phase(world_x0 + x, world_y0 + y);
+            lights.push_back(l);
+            continue;
+        }
+        const bool shaft = own.source == light::Source::Shaft;
+        if (!shaft && interior(m, x, y))
+            continue;
+        const bool pale = is_pale(own);
+        const bool fire = !pale && is_fire(own);
         group.assign(1, i);
         used[i] = 1;
         for (size_t n = 0; n < group.size(); ++n) {
@@ -149,8 +201,8 @@ inline std::vector<Light> find_lights(const Map &m, int world_x0, int world_y0) 
                 for (int nx = std::max(0, cx - 1); nx <= std::min(m.w - 1, cx + 1); ++nx) {
                     const int j = ny * m.w + nx;
                     if (used[j] || bucket_x(nx) != bucket_x(x) || bucket_y(ny) != bucket_y(y) ||
-                        !emits(m.at(nx, ny)) || is_fire(m.at(nx, ny).emitter) != fire ||
-                        interior(m, nx, ny))
+                        !clustered(m.at(nx, ny)) || !alike(m.at(nx, ny).emitter, own) ||
+                        (!shaft && interior(m, nx, ny)))
                         continue;
                     used[j] = 1;
                     group.push_back(j);
@@ -182,8 +234,16 @@ inline std::vector<Light> find_lights(const Map &m, int world_x0, int world_y0) 
         l.fire = fire;
         l.radius = (fire ? FIRE_REACH : MAGMA_REACH) * (0.4f + 0.6f * strength);
         l.intensity = strength * (0.55f + 0.15f * std::min<int>(3, static_cast<int>(group.size())));
+        if (shaft) { // quieter than a source on this level
+            l.candle = pale;
+            float radius = 0;
+            for (int j : group)
+                radius = std::max(radius, static_cast<float>(m.cells[j].emitter.radius));
+            l.radius = radius;
+            l.intensity = strength * 0.55f;
+        }
         const int wx = world_x0 + best % m.w, wy = world_y0 + best / m.w;
-        l.phase = static_cast<float>(((wx * 73 + wy * 151) % 628 + 628) % 628) / 100.0f;
+        l.phase = phase(wx, wy);
         lights.push_back(l);
     }
     return lights;
@@ -192,10 +252,8 @@ inline std::vector<Light> find_lights(const Map &m, int world_x0, int world_y0) 
 } // namespace detail
 
 // cells is row-major, w * h, with its corner at world tile (world_x0, world_y0).
-// (center_x, center_y) is the middle of the view, relative to that corner; the
-// lights nearest to it are kept.
 inline Scene build(int w, int h, const std::vector<light::Cell> &cells, int world_x0,
-                   int world_y0, float center_x, float center_y) {
+                   int world_y0) {
     Scene s;
     if (w <= 0 || h <= 0 || w * SUB > MAX_TEXTURE || h * SUB > MAX_TEXTURE)
         return s;
@@ -204,15 +262,37 @@ inline Scene build(int w, int h, const std::vector<light::Cell> &cells, int worl
     const detail::Map m{w, h, cells};
     detail::fill_texels(m, s);
     s.lights = detail::find_lights(m, world_x0, world_y0);
-    if (s.lights.size() > MAX_LIGHTS) {
-        const auto distance = [&](const Light &l) {
-            return (l.x - center_x) * (l.x - center_x) + (l.y - center_y) * (l.y - center_y);
-        };
-        std::stable_sort(s.lights.begin(), s.lights.end(),
-                         [&](const Light &a, const Light &b) { return distance(a) < distance(b); });
-        s.lights.resize(MAX_LIGHTS);
-    }
     return s;
+}
+
+// The lights that can reach a rectangle of snapshot tiles, as indices into
+// lights. The choice does not depend on the view, so scrolling changes nothing.
+// Should there ever be more than MAX_LIGHTS, fixtures come first, so that magma
+// cannot crowd them out, then the nearest.
+inline std::vector<int> lights_for(const std::vector<Light> &lights, float left, float top,
+                                   float right, float bottom) {
+    std::vector<int> found;
+    for (size_t i = 0; i < lights.size(); ++i) {
+        const Light &l = lights[i];
+        const float dx = std::max({left - l.x, 0.0f, l.x - right});
+        const float dy = std::max({top - l.y, 0.0f, l.y - bottom});
+        const float reach = l.radius + 0.1f; // the flicker moves it a little
+        if (dx * dx + dy * dy < reach * reach)
+            found.push_back(static_cast<int>(i));
+    }
+    if (found.size() > MAX_LIGHTS) {
+        const float cx = (left + right) * 0.5f, cy = (top + bottom) * 0.5f;
+        const auto distance = [&](int i) {
+            return (lights[i].x - cx) * (lights[i].x - cx) + (lights[i].y - cy) * (lights[i].y - cy);
+        };
+        std::stable_sort(found.begin(), found.end(), [&](int a, int b) {
+            if (lights[a].fixture != lights[b].fixture)
+                return lights[a].fixture;
+            return distance(a) < distance(b);
+        });
+        found.resize(MAX_LIGHTS);
+    }
+    return found;
 }
 
 } // namespace glow

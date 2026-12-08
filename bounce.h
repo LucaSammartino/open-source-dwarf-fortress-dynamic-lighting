@@ -43,6 +43,14 @@ inline light::Rgb reflected(const light::Rgb &d) {
     return {d.r * k, d.g * k * 0.92f, d.b * k * 0.82f};
 }
 
+// How much of a tile's direct light is daylight, 0 to 1. Only near-white light
+// counts: lamps and candles are yellower.
+inline float daylit(const light::Rgb &d) {
+    if (d.r <= 0)
+        return 0.0f;
+    return std::min(1.0f, d.r) * std::min(1.0f, std::max(0.0f, (d.b / d.r - 0.8f) / 0.16f));
+}
+
 inline int bucket(float level) {
     return std::min(BUCKETS - 1, static_cast<int>(level * (BUCKETS - 1)));
 }
@@ -80,24 +88,30 @@ inline std::vector<light::Rgb> solve(int w, int h, const std::vector<light::Cell
             const int x = i % w, y = i / w;
             for (int k = 0; k < 8; ++k) {
                 const int nx = x + detail::NX[k], ny = y + detail::NY[k];
-                const float next = level[i] - (k < 4 ? straight : diagonal);
-                // A diagonal step needs both tiles beside it to be open.
-                if (!open(nx, ny) || next <= level[ny * w + nx] ||
+                const int j = ny * w + nx;
+                const float unfiltered = level[i] - (k < 4 ? straight : diagonal);
+                if (!open(nx, ny) || unfiltered <= level[j] ||
                     (k >= 4 && !(open(nx, y) && open(x, ny))))
                     continue;
-                level[ny * w + nx] = next;
-                colour[ny * w + nx] = colour[i];
-                queue[detail::bucket(next)].push_back(ny * w + nx);
+                const float next = unfiltered * cells[j].transmission;
+                if (next <= level[j])
+                    continue;
+                level[j] = next;
+                colour[j] = colour[i];
+                queue[detail::bucket(next)].push_back(j);
             }
         }
     }
 
-    // Direct light stays dominant: the bounce mostly fills what it missed.
+    // Direct light stays dominant: the bounce mostly fills what it missed. Daylit
+    // tiles get none, and it fades in with distance from them, so that an entrance
+    // has no edge and is never brighter inside than out.
     std::vector<light::Rgb> out(cells.size());
     for (size_t i = 0; i < cells.size(); ++i) {
         const light::Rgb &d = direct[i];
-        const float k =
-            level[i] * (1.0f - DOMINANCE * std::min(1.0f, std::max({d.r, d.g, d.b})));
+        const float k = level[i] *
+                        (1.0f - DOMINANCE * std::min(1.0f, std::max({d.r, d.g, d.b}))) *
+                        (1.0f - detail::daylit(d));
         out[i] = {colour[i].r * k, colour[i].g * k, colour[i].b * k};
     }
     return out;

@@ -1,0 +1,12 @@
+item_tool_dfl
+
+[OBJECT:ITEM]
+
+[ITEM_TOOL:ITEM_TOOL_DFL_TORCH]
+	[NAME:torch:torches]
+	[VALUE:5]
+	[WOOD_MAT]
+	[NO_DEFAULT_JOB]
+	[TILE:19]
+	[SIZE:1000]
+	[MATERIAL_SIZE:1]

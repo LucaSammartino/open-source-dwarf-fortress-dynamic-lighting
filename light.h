@@ -13,19 +13,19 @@ struct Rgb {
     bool operator==(const Rgb &o) const { return r == o.r && g == o.g && b == o.b; }
 };
 
+// Natural: magma and fire, which fill their tile. Torch and Candle are fixtures,
+// point lights standing on a tile. Shaft is light arriving through an opening
+// from another level (vertical.h).
+enum class Source { Natural, Torch, Candle, Shaft };
+
 struct Emitter {
     Rgb color;
     int radius = 0; // in tiles; 0 means this cell does not emit
-    bool operator==(const Emitter &o) const { return color == o.color && radius == o.radius; }
-};
-
-struct Cell {
-    bool opaque = false; // lit itself, but blocks light beyond
-    bool hidden = false; // undiscovered: never emits, transmits or receives
-    bool sky = false;    // open to daylight
-    Emitter emitter;
-    bool operator==(const Cell &o) const {
-        return opaque == o.opaque && hidden == o.hidden && sky == o.sky && emitter == o.emitter;
+    Source source = Source::Natural;
+    float dx = 0, dy = 0; // glow source offset from the tile centre, in tiles
+    bool operator==(const Emitter &o) const {
+        return color == o.color && radius == o.radius && source == o.source && dx == o.dx &&
+               dy == o.dy;
     }
 };
 
@@ -35,12 +35,44 @@ constexpr int FIRE_RADIUS = 8;
 constexpr int MAX_RADIUS = 8;
 
 inline Emitter daylight() { return {{1.0f, 1.0f, 0.96f}, SKY_RADIUS}; }
+
+struct Cell {
+    bool opaque = false; // lit itself, but blocks light beyond
+    bool hidden = false; // undiscovered: never emits, transmits or receives
+    bool sky = false;    // open to the sky
+    Emitter emitter;
+    float transmission = 1.0f;
+    Rgb sky_color{1, 1, 1};
+    Emitter sky_spill = daylight();
+
+    bool operator==(const Cell &o) const {
+        return opaque == o.opaque && hidden == o.hidden && sky == o.sky &&
+               emitter == o.emitter && transmission == o.transmission &&
+               sky_color == o.sky_color && sky_spill == o.sky_spill;
+    }
+};
+
+inline Rgb scaled(const Rgb &c, float k) { return {c.r * k, c.g * k, c.b * k}; }
+
 inline Emitter fire() { return {{1.0f, 0.78f, 0.38f}, FIRE_RADIUS}; }
 
 // depth: how many levels below the viewed one the magma lies (0 to 3).
 inline Emitter magma(int depth = 0) {
     const float k = 1.0f - 0.22f * depth;
     return {{1.0f * k, 0.52f * k, 0.18f * k}, MAGMA_RADIUS - depth};
+}
+
+constexpr int STAND_TORCH_RADIUS = 7;
+constexpr int WALL_TORCH_RADIUS = 6;
+constexpr int CHANDELIER_RADIUS = 8;
+
+// (dx, dy) points towards the wall a torch hangs on; zero for a standing torch.
+inline Emitter torch(int radius, float dx = 0, float dy = 0) {
+    return {{1.0f, 0.76f, 0.40f}, radius, Source::Torch, dx, dy};
+}
+
+inline Emitter chandelier() {
+    return {{0.90f, 0.85f, 0.60f}, CHANDELIER_RADIUS, Source::Candle};
 }
 
 // Underground light level (0 to 1), slightly bluish; neutral at 1.
@@ -62,7 +94,8 @@ struct Grid {
 
 // Bresenham walk. Only the cells strictly between the ends must be clear, so a
 // wall is lit while everything behind it is not.
-inline bool line_of_sight(const Grid &g, int x0, int y0, int x1, int y1) {
+inline float line_of_sight(const Grid &g, int x0, int y0, int x1, int y1) {
+    float transmission = g.at(x0, y0).transmission;
     const int dx = std::abs(x1 - x0), dy = -std::abs(y1 - y0);
     const int sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
     int err = dx + dy, x = x0, y = y0;
@@ -75,15 +108,16 @@ inline bool line_of_sight(const Grid &g, int x0, int y0, int x1, int y1) {
         // onto a wall is allowed so that the inside corners of rooms are lit.
         if (step_x && step_y && g.blocks(nx, y) && g.blocks(x, ny) &&
             !(last && g.at(x1, y1).opaque))
-            return false;
+            return 0;
         if (!last && g.blocks(nx, ny))
-            return false;
+            return 0;
+        transmission *= g.at(nx, ny).transmission;
         if (step_x) err += dy;
         if (step_y) err += dx;
         x = nx;
         y = ny;
     }
-    return true;
+    return transmission;
 }
 
 inline void brighten(Rgb &dst, const Rgb &src, float k) {
@@ -92,20 +126,20 @@ inline void brighten(Rgb &dst, const Rgb &src, float k) {
     dst.b = std::max(dst.b, src.b * k);
 }
 
-inline void spread(const Grid &g, std::vector<Rgb> &out, int ex, int ey, const Emitter &e) {
+inline void spread(const Grid &g, std::vector<Rgb> &out, int ex, int ey, const Emitter &e,
+                   bool indoors_only = false) {
     const int r = e.radius;
     for (int y = std::max(0, ey - r); y <= std::min(g.h - 1, ey + r); ++y) {
         for (int x = std::max(0, ex - r); x <= std::min(g.w - 1, ex + r); ++x) {
             const int d2 = (x - ex) * (x - ex) + (y - ey) * (y - ey);
-            if (d2 > r * r || g.at(x, y).hidden)
+            if (d2 > r * r || g.at(x, y).hidden || (indoors_only && g.at(x, y).sky))
                 continue;
             const float k = 1.0f - std::sqrt(static_cast<float>(d2)) / (r + 1);
             Rgb &dst = out[y * g.w + x];
             // Skip the line walk when this emitter cannot add anything.
             if (e.color.r * k <= dst.r && e.color.g * k <= dst.g && e.color.b * k <= dst.b)
                 continue;
-            if (line_of_sight(g, ex, ey, x, y))
-                brighten(dst, e.color, k);
+            brighten(dst, e.color, k * line_of_sight(g, ex, ey, x, y));
         }
     }
 }
@@ -113,12 +147,14 @@ inline void spread(const Grid &g, std::vector<Rgb> &out, int ex, int ey, const E
 // True when all eight neighbours emit at least as far, as inside a magma lake:
 // the surrounding emitters already cover everything this one could reach.
 inline bool interior_emitter(const Grid &g, int x, int y) {
-    if (x <= 0 || y <= 0 || x >= g.w - 1 || y >= g.h - 1)
+    if (x <= 0 || y <= 0 || x >= g.w - 1 || y >= g.h - 1 ||
+        g.at(x, y).emitter.source != Source::Natural)
         return false;
     const int r = g.at(x, y).emitter.radius;
     for (int ny = y - 1; ny <= y + 1; ++ny)
         for (int nx = x - 1; nx <= x + 1; ++nx)
-            if (g.blocks(nx, ny) || g.at(nx, ny).emitter.radius < r)
+            if (g.blocks(nx, ny) || g.at(nx, ny).emitter.radius < r ||
+                g.at(nx, ny).emitter.source != Source::Natural)
                 return false;
     return true;
 }
@@ -138,21 +174,45 @@ inline std::vector<Rgb> solve(int w, int h, const std::vector<Cell> &cells, cons
     const detail::Grid g{w, h, cells};
     std::vector<Rgb> out(cells.size(), ambient);
 
-    // Full daylight first: it lets spread() skip cells that are already bright.
-    for (size_t i = 0; i < cells.size(); ++i)
+    bool attenuated = false;
+    for (size_t i = 0; i < cells.size(); ++i) {
         if (cells[i].sky && !cells[i].hidden)
-            out[i] = {1.0f, 1.0f, 1.0f};
+            out[i] = scaled(cells[i].sky_color, cells[i].transmission);
+        attenuated |= cells[i].transmission < 1;
+    }
 
+    // Keep culling interior magma/fire emitters away from local water and smoke.
+    // A ray from an emitter stays within its radius square.
+    std::vector<int> medium;
+    const int stride = w + 1;
+    if (attenuated) {
+        medium.assign(static_cast<size_t>(stride) * (h + 1), 0);
+        for (int y = 0; y < h; ++y) {
+            int row_medium = 0;
+            for (int x = 0; x < w; ++x) {
+                row_medium += g.at(x, y).transmission < 1;
+                medium[(y + 1) * stride + x + 1] = medium[y * stride + x + 1] + row_medium;
+            }
+        }
+    }
+    const auto media_in_reach = [&](int x, int y, int r) {
+        if (medium.empty())
+            return false;
+        const int x0 = std::max(0, x - r), x1 = std::min(w, x + r + 1);
+        const int y0 = std::max(0, y - r), y1 = std::min(h, y + r + 1);
+        return medium[y1 * stride + x1] - medium[y1 * stride + x0] -
+                   medium[y0 * stride + x1] + medium[y0 * stride + x0] > 0;
+    };
     for (int y = 0; y < h; ++y) {
         for (int x = 0; x < w; ++x) {
             const Cell &c = g.at(x, y);
             if (c.hidden)
                 continue;
             if (c.sky && !c.opaque && detail::borders_indoors(g, x, y))
-                detail::spread(g, out, x, y, daylight());
+                detail::spread(g, out, x, y, c.sky_spill, true);
             if (c.emitter.radius > 0) {
-                detail::brighten(out[y * w + x], c.emitter.color, 1.0f);
-                if (!detail::interior_emitter(g, x, y))
+                detail::brighten(out[y * w + x], c.emitter.color, c.transmission);
+                if (!detail::interior_emitter(g, x, y) || media_in_reach(x, y, c.emitter.radius))
                     detail::spread(g, out, x, y, c.emitter);
             }
         }

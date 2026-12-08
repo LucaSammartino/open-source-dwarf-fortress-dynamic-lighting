@@ -20,6 +20,7 @@
 #include <d3d9.h>
 #include <d3dcompiler.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -33,11 +34,14 @@ std::vector<DWORD> vs_code, ps_code; // written once by compile()
 // Render thread only.
 struct Resources {
     IDirect3DDevice9 *device = nullptr; // not owned; the resources keep it alive
+    D3DPOOL texture_pool = D3DPOOL_MANAGED;
+    DWORD texture_usage = 0, lock_flags = 0;
     IDirect3DVertexShader9 *vs = nullptr;
     IDirect3DPixelShader9 *ps = nullptr;
     IDirect3DVertexDeclaration9 *declaration = nullptr;
     IDirect3DTexture9 *map = nullptr;
-    IDirect3DTexture9 *lights = nullptr;
+    IDirect3DTexture9 *lights = nullptr; // one row of MAX_LIGHTS per region
+    int light_rows = 0;
     int map_w = 0, map_h = 0;
     std::vector<std::uint32_t> uploaded;
     IDirect3DTexture9 *bounce = nullptr;
@@ -85,7 +89,6 @@ bool create(IDirect3DDevice9 *device, std::string &error) {
     if (res.device == device)
         return true;
     release();
-    res.device = device;
 
     D3DCAPS9 caps;
     if (failed(device->GetDeviceCaps(&caps), "GetDeviceCaps", error))
@@ -99,15 +102,23 @@ bool create(IDirect3DDevice9 *device, std::string &error) {
         {0, 0, D3DDECLTYPE_FLOAT2, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITION, 0},
         {0, 8, D3DDECLTYPE_FLOAT2, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 0},
         D3DDECL_END()};
-    return !failed(device->CreateVertexShader(vs_code.data(), &res.vs), "CreateVertexShader",
-                   error) &&
-           !failed(device->CreatePixelShader(ps_code.data(), &res.ps), "CreatePixelShader",
-                   error) &&
-           !failed(device->CreateVertexDeclaration(elements, &res.declaration),
-                   "CreateVertexDeclaration", error) &&
-           !failed(device->CreateTexture(MAX_LIGHTS, 1, 1, 0, D3DFMT_A32B32G32R32F,
-                                         D3DPOOL_MANAGED, &res.lights, nullptr),
-                   "CreateTexture (lights)", error);
+    if (failed(device->CreateVertexShader(vs_code.data(), &res.vs), "CreateVertexShader", error) ||
+        failed(device->CreatePixelShader(ps_code.data(), &res.ps), "CreatePixelShader", error) ||
+        failed(device->CreateVertexDeclaration(elements, &res.declaration),
+               "CreateVertexDeclaration", error)) {
+        release();
+        return false;
+    }
+    IDirect3DDevice9Ex *extended = nullptr;
+    const bool ex = SUCCEEDED(device->QueryInterface(__uuidof(IDirect3DDevice9Ex),
+                                                      reinterpret_cast<void **>(&extended)));
+    drop(extended);
+    // Classic D3D9 keeps managed textures across Reset. D3D9Ex rejects them.
+    res.texture_pool = ex ? D3DPOOL_DEFAULT : D3DPOOL_MANAGED;
+    res.texture_usage = ex ? D3DUSAGE_DYNAMIC : 0;
+    res.lock_flags = ex ? D3DLOCK_DISCARD : 0;
+    res.device = device;
+    return true;
 }
 
 int power_of_two(int n) {
@@ -123,7 +134,8 @@ bool upload_map(const Scene &s, std::string &error) {
     if (!res.map || tw != res.map_w || th != res.map_h) {
         drop(res.map);
         res.uploaded.clear();
-        if (failed(res.device->CreateTexture(tw, th, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED,
+        if (failed(res.device->CreateTexture(tw, th, 1, res.texture_usage,
+                                             D3DFMT_A8R8G8B8, res.texture_pool,
                                              &res.map, nullptr),
                    "CreateTexture (map)", error))
             return false;
@@ -133,7 +145,7 @@ bool upload_map(const Scene &s, std::string &error) {
     if (res.uploaded == s.texels)
         return true;
     D3DLOCKED_RECT locked;
-    if (failed(res.map->LockRect(0, &locked, nullptr, 0), "LockRect (map)", error))
+    if (failed(res.map->LockRect(0, &locked, nullptr, res.lock_flags), "LockRect (map)", error))
         return false;
     for (int y = 0; y < th; ++y) {
         auto *row = reinterpret_cast<std::uint32_t *>(static_cast<char *>(locked.pBits) +
@@ -157,7 +169,8 @@ bool upload_bounce(const Scene &s, std::string &error) {
     if (!res.bounce || tw != res.bounce_w || th != res.bounce_h) {
         drop(res.bounce);
         res.bounce_uploaded.clear();
-        if (failed(res.device->CreateTexture(tw, th, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED,
+        if (failed(res.device->CreateTexture(tw, th, 1, res.texture_usage,
+                                             D3DFMT_A8R8G8B8, res.texture_pool,
                                              &res.bounce, nullptr),
                    "CreateTexture (bounce)", error))
             return false;
@@ -167,7 +180,7 @@ bool upload_bounce(const Scene &s, std::string &error) {
     if (res.bounce_uploaded == s.bounce)
         return true;
     D3DLOCKED_RECT locked;
-    if (failed(res.bounce->LockRect(0, &locked, nullptr, 0), "LockRect (bounce)", error))
+    if (failed(res.bounce->LockRect(0, &locked, nullptr, res.lock_flags), "LockRect (bounce)", error))
         return false;
     for (int y = 0; y < th; ++y) {
         char *row = static_cast<char *>(locked.pBits) + static_cast<size_t>(y) * locked.Pitch;
@@ -181,25 +194,80 @@ bool upload_bounce(const Scene &s, std::string &error) {
     return true;
 }
 
+// A part of the quad within one world region, and the lights that reach it.
+struct Region {
+    Quad quad;
+    std::vector<int> lights;
+};
+
+std::vector<Region> split(const Scene &s, int world_x0, int world_y0, const Quad &q,
+                          const Clip &clip) {
+    std::vector<Region> regions;
+    const float sx = (q.right - q.left) / (q.tile_right - q.tile_left);
+    const float sy = (q.bottom - q.top) / (q.tile_bottom - q.tile_top);
+    // Where the first world region boundary at or before a tile lies.
+    const auto first = [](int world0, float tile) {
+        const int w = world0 + static_cast<int>(std::floor(tile));
+        return detail::floor_div(w, REGION) * REGION - world0;
+    };
+    for (int y = first(world_y0, q.tile_top); y < q.tile_bottom; y += REGION) {
+        for (int x = first(world_x0, q.tile_left); x < q.tile_right; x += REGION) {
+            Region r;
+            r.quad.tile_left = std::fmax(q.tile_left, static_cast<float>(x));
+            r.quad.tile_top = std::fmax(q.tile_top, static_cast<float>(y));
+            r.quad.tile_right = std::fmin(q.tile_right, static_cast<float>(x + REGION));
+            r.quad.tile_bottom = std::fmin(q.tile_bottom, static_cast<float>(y + REGION));
+            // Neighbours compute their shared edge alike: no gap, no overlap.
+            r.quad.left = q.left + (r.quad.tile_left - q.tile_left) * sx;
+            r.quad.top = q.top + (r.quad.tile_top - q.tile_top) * sy;
+            r.quad.right = q.left + (r.quad.tile_right - q.tile_left) * sx;
+            r.quad.bottom = q.top + (r.quad.tile_bottom - q.tile_top) * sy;
+            if (r.quad.right <= clip.left || r.quad.left >= clip.right ||
+                r.quad.bottom <= clip.top || r.quad.top >= clip.bottom)
+                continue;
+            r.lights = lights_for(s.lights, static_cast<float>(x), static_cast<float>(y),
+                                  static_cast<float>(x + REGION), static_cast<float>(y + REGION));
+            regions.push_back(std::move(r));
+        }
+    }
+    return regions;
+}
+
 // Flicker is applied here, so the shader stays free of it.
-bool upload_lights(const Scene &s, float seconds, std::string &error) {
+bool upload_lights(const Scene &s, const std::vector<Region> &regions, float seconds,
+                   std::string &error) {
+    const int rows = power_of_two(static_cast<int>(regions.size()));
+    if (!res.lights || rows > res.light_rows) {
+        drop(res.lights);
+        res.light_rows = 0;
+        if (failed(res.device->CreateTexture(MAX_LIGHTS, rows, 1, res.texture_usage,
+                                             D3DFMT_A32B32G32R32F, res.texture_pool,
+                                             &res.lights, nullptr),
+                   "CreateTexture (lights)", error))
+            return false;
+        res.light_rows = rows;
+    }
     D3DLOCKED_RECT locked;
-    if (failed(res.lights->LockRect(0, &locked, nullptr, 0), "LockRect (lights)", error))
+    if (failed(res.lights->LockRect(0, &locked, nullptr, res.lock_flags), "LockRect (lights)", error))
         return false;
-    float *out = static_cast<float *>(locked.pBits);
-    std::memset(out, 0, MAX_LIGHTS * 4 * sizeof(float));
-    for (size_t i = 0; i < s.lights.size() && i < MAX_LIGHTS; ++i) {
-        const Light &l = s.lights[i];
+    for (size_t row = 0; row < regions.size(); ++row) {
+    float *out = reinterpret_cast<float *>(static_cast<char *>(locked.pBits) +
+                                           row * locked.Pitch);
+    for (size_t i = 0; i < regions[row].lights.size(); ++i) {
+        const Light &l = s.lights[regions[row].lights[i]];
         const float slow = std::sin(seconds * 2.3f + l.phase);
         const float mid = std::sin(seconds * 7.1f + l.phase * 2.7f);
         const float fast = std::sin(seconds * 13.3f + l.phase * 4.1f);
-        const float flicker = l.fire ? 1.0f + 0.09f * mid + 0.06f * fast
-                                     : 1.0f + 0.07f * slow + 0.025f * mid;
-        const float sway = l.fire ? 0.07f : 0.02f; // makes shadow edges breathe
+        const float flicker = l.candle ? 1.0f + 0.015f * slow
+                              : l.fire ? 1.0f + 0.09f * mid + 0.06f * fast
+                                       : 1.0f + 0.07f * slow + 0.025f * mid;
+        // makes shadow edges breathe
+        const float sway = l.candle ? 0.0f : l.fire ? 0.07f : 0.02f;
         out[i * 4 + 0] = l.x + sway * mid;
         out[i * 4 + 1] = l.y + sway * fast;
-        out[i * 4 + 2] = l.radius;
+        out[i * 4 + 2] = (l.candle ? -1.0f : 1.0f) * l.radius;
         out[i * 4 + 3] = (l.fire ? -1.0f : 1.0f) * l.intensity * flicker;
+    }
     }
     res.lights->UnlockRect(0);
     return true;
@@ -276,8 +344,11 @@ bool draw(IDirect3DDevice9 *device, const Scene &scene, int world_x0, int world_
     // A lost device (alt-tab from full screen) is not an error: skip the frame.
     if (device->TestCooperativeLevel() != D3D_OK)
         return true;
+    const std::vector<Region> regions = split(scene, world_x0, world_y0, q, clip);
+    if (regions.empty())
+        return true;
     if (!create(device, error) || !upload_map(scene, error) ||
-        !upload_lights(scene, seconds, error))
+        !upload_lights(scene, regions, seconds, error))
         return false;
     const bool bouncing =
         bounce > 0.0f && scene.bounce.size() == static_cast<size_t>(scene.w) * scene.h;
@@ -316,7 +387,7 @@ bool draw(IDirect3DDevice9 *device, const Scene &scene, int world_x0, int world_
     const float constants[8] = {
         static_cast<float>(scene.w), static_cast<float>(scene.h), 1.0f / res.map_w,
         1.0f / res.map_h,
-        static_cast<float>(scene.lights.size()), seconds,
+        0.0f, seconds, // the light count is set per region
         static_cast<float>(world_x0 & 255), static_cast<float>(world_y0 & 255)};
     device->SetPixelShaderConstantF(0, constants, 2);
     device->SetTexture(2, bouncing ? res.bounce : nullptr);
@@ -340,8 +411,21 @@ bool draw(IDirect3DDevice9 *device, const Scene &scene, int world_x0, int world_
         bounce_info[3] = 0.0f;
         device->SetPixelShaderConstantF(2, bounce_info, 1);
     }
-    if (SUCCEEDED(drawn))
-        drawn = device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, vertices, sizeof(vertices[0]));
+    for (size_t row = 0; row < regions.size() && SUCCEEDED(drawn); ++row) {
+        const Region &r = regions[row];
+        const float info[4] = {static_cast<float>(r.lights.size()), seconds, constants[6],
+                               constants[7]};
+        const float light_row[4] = {(row + 0.5f) / res.light_rows,
+                                    scene.has_medium ? 1.0f : 0.0f, scene.sky_dimming, 0};
+        device->SetPixelShaderConstantF(1, info, 1);
+        device->SetPixelShaderConstantF(3, light_row, 1);
+        const float part[4][4] = {
+            {r.quad.left, r.quad.top, r.quad.tile_left, r.quad.tile_top},
+            {r.quad.right, r.quad.top, r.quad.tile_right, r.quad.tile_top},
+            {r.quad.left, r.quad.bottom, r.quad.tile_left, r.quad.tile_bottom},
+            {r.quad.right, r.quad.bottom, r.quad.tile_right, r.quad.tile_bottom}};
+        drawn = device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, part, sizeof(part[0]));
+    }
 
     if (own_scene)
         device->EndScene();
@@ -360,6 +444,7 @@ void release() {
     drop(res.bounce);
     res.device = nullptr;
     res.map_w = res.map_h = 0;
+    res.light_rows = 0;
     res.bounce_w = res.bounce_h = 0;
     res.uploaded.clear();
     res.bounce_uploaded.clear();
@@ -367,15 +452,17 @@ void release() {
 
 void release_device(IDirect3DDevice9 *device) { device->Release(); }
 
-void pin_module() {
+bool pin_module() {
     HMODULE self = nullptr;
-    GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
-                       reinterpret_cast<LPCSTR>(&vs_code), &self);
+    return GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+                              reinterpret_cast<LPCSTR>(&vs_code), &self) != 0;
 }
 
 } // namespace glow
 
 #else // no Direct3D
+
+#include <dlfcn.h>
 
 namespace glow {
 
@@ -393,7 +480,12 @@ void release() {}
 
 void release_device(IDirect3DDevice9 *) {}
 
-void pin_module() {}
+bool pin_module() {
+    static int address_in_module;
+    Dl_info info{};
+    return dladdr(&address_in_module, &info) &&
+           dlopen(info.dli_fname, RTLD_LAZY | RTLD_NOLOAD) != nullptr;
+}
 
 } // namespace glow
 

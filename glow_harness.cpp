@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "bounce.h"
+#include "fixtures.h"
 #include "glow_d3d9.h"
 
 static int bad = 0;
@@ -56,7 +57,7 @@ int main() {
             if (k == 'F')
                 c.emitter = light::fire();
         }
-    const glow::Scene scene = glow::build(w, h, cells, 100, 200, w / 2.0f, h / 2.0f);
+    glow::Scene scene = glow::build(w, h, cells, 100, 200);
     std::printf("lights: %zu\n", scene.lights.size());
     for (const glow::Light &l : scene.lights)
     {
@@ -73,14 +74,36 @@ int main() {
     pp.SwapEffect = D3DSWAPEFFECT_DISCARD;
     pp.BackBufferWidth = W;
     pp.BackBufferHeight = H;
+    pp.BackBufferCount = 1;
     pp.BackBufferFormat = D3DFMT_X8R8G8B8;
     pp.hDeviceWindow = window;
     IDirect3DDevice9 *device = nullptr;
-    if (FAILED(d3d->CreateDevice(0, D3DDEVTYPE_HAL, window, D3DCREATE_HARDWARE_VERTEXPROCESSING,
-                                 &pp, &device))) {
-        std::printf("no D3D9 device\n");
+    IDirect3DDevice9Ex *extended = nullptr;
+    const DWORD flags = D3DCREATE_HARDWARE_VERTEXPROCESSING;
+    HRESULT hr = d3d && window ? d3d->CreateDevice(0, D3DDEVTYPE_HAL, window, flags, &pp, &device)
+                               : E_FAIL;
+    if (FAILED(hr) && window) {
+        // Some drivers expose only a D3D9Ex device.
+        IDirect3D9Ex *factory = nullptr;
+        hr = Direct3DCreate9Ex(D3D_SDK_VERSION, &factory);
+        if (SUCCEEDED(hr)) {
+            pp.BackBufferFormat = D3DFMT_UNKNOWN;
+            pp.PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;
+            hr = factory->CreateDeviceEx(0, D3DDEVTYPE_HAL, window, flags | D3DCREATE_NOWINDOWCHANGES,
+                                         &pp, nullptr, &extended);
+            device = extended;
+            factory->Release();
+        }
+    }
+    if (FAILED(hr)) {
+        std::printf("no D3D9 device (0x%08lx)\n", static_cast<unsigned long>(hr));
+        if (d3d)
+            d3d->Release();
+        if (window)
+            DestroyWindow(window);
         return 1;
     }
+    std::printf("using %s\n", extended ? "Direct3D 9Ex" : "Direct3D 9");
 
     const auto render = [&](float seconds, std::vector<DWORD> &out) {
         IDirect3DSurface9 *target = nullptr, *copy = nullptr;
@@ -173,33 +196,28 @@ int main() {
     save("glow.bmp", image);
 
     // Our resources must not block a Reset, and must still work afterwards.
-    CHECK(SUCCEEDED(device->Reset(&pp)));
+    CHECK(SUCCEEDED(extended ? extended->ResetEx(&pp, nullptr) : device->Reset(&pp)));
     render(1.4f, later);
     CHECK(later != image); // flicker
 
     glow::release();
     render(1.0f, later);
     CHECK(later == image); // recreated after release
-    // The corridor seen in game: 2x2 magma at the west end, two wide, a bend
-    // 19 tiles away, up, then a side room; discovered rock all around. Also a
-    // sealed room. Stand-in art as dark as DF's, under the tile layer.
-    {
-        const int w2 = 36, h2 = 20, t = 24, W2 = w2 * t, H2 = h2 * t;
-        std::vector<light::Cell> lc(w2 * h2);
-        for (light::Cell &c : lc)
-            c.opaque = true;
-        const auto dig = [&](int x0, int y0, int x1, int y1) {
-            for (int y = y0; y <= y1; ++y)
-                for (int x = x0; x <= x1; ++x)
-                    lc[y * w2 + x].opaque = false;
-        };
-        dig(2, 14, 22, 15);
-        dig(21, 4, 22, 13);
-        dig(21, 4, 34, 7);
-        dig(2, 4, 9, 9); // sealed
-        for (int y = 14; y <= 15; ++y)
-            for (int x = 2; x <= 3; ++x)
-                lc[y * w2 + x].emitter = light::magma();
+
+    // A dense smoke column between the magma and a clear floor tile dims
+    // that tile, while the magma on the near side stays equally bright.
+    for (int y = 1; y < h - 1; ++y)
+        cells[y * w + 8].transmission = 0.1f;
+    const int clear_floor = red(9.5f, 5.5f), clear_magma = red(5.5f, 5.5f);
+    scene = glow::build(w, h, cells, 100, 200);
+    render(1.0f, image);
+    CHECK(red(9.5f, 5.5f) + 20 < clear_floor);
+    CHECK(red(5.5f, 5.5f) == clear_magma);
+
+    // Any map: stand-in art as dark as DF's under the tile layer, then the glow.
+    const auto map_shot = [&](int w2, int h2, int t, const std::vector<light::Cell> &lc,
+                              float strength, const char *name) {
+        const int W2 = w2 * t, H2 = h2 * t;
         const auto direct = light::solve(w2, h2, lc, light::Rgb{});
         const light::Rgb ambient = light::ambient_color(0.25f);
         const auto tile_light = [&](int x, int y) -> light::Rgb {
@@ -269,54 +287,77 @@ int main() {
             }
         art->UnlockRect();
 
-        const auto shot = [&](float strength, const char *name) {
-            glow::Scene ls = glow::build(w2, h2, lc, 0, 0, w2 / 2.0f, h2 / 2.0f);
+        glow::Scene ls = glow::build(w2, h2, lc, 0, 0);
 #ifdef OLD_BOUNCE
-            const auto field = bounce::solve(w2, h2, lc, direct);
+        const auto field = bounce::solve(w2, h2, lc, direct);
 #else
-            const auto field = bounce::solve(w2, h2, lc, direct, bounce::reach(strength));
+        const auto field = bounce::solve(w2, h2, lc, direct, bounce::reach(strength));
 #endif
-            ls.bounce = bounce::pack(w2, lc, field, 0, 0, w2, h2);
-            device->GetRenderTarget(0, &target);
-            device->Clear(0, nullptr, D3DCLEAR_TARGET, 0, 1.0f, 0);
-            CHECK(SUCCEEDED(device->UpdateSurface(art, nullptr, target, nullptr)));
-            const glow::Quad quad{0, 0, static_cast<float>(W2), static_cast<float>(H2), 0, 0,
-                                  static_cast<float>(w2), static_cast<float>(h2)};
-            device->BeginScene();
-            CHECK(glow::draw(device, ls, 0, 0, quad, glow::Clip{0, 0, W2, H2}, 1.0f, error,
-                             strength));
-            device->EndScene();
-            IDirect3DSurface9 *copy = nullptr;
-            device->CreateOffscreenPlainSurface(W, H, D3DFMT_X8R8G8B8, D3DPOOL_SYSTEMMEM, &copy,
-                                                nullptr);
-            CHECK(SUCCEEDED(device->GetRenderTargetData(target, copy)));
-            D3DLOCKED_RECT l;
-            copy->LockRect(&l, nullptr, D3DLOCK_READONLY);
-            std::vector<DWORD> out(W * H);
-            for (int y = 0; y < H; ++y)
-                memcpy(&out[y * W], static_cast<char *>(l.pBits) + y * l.Pitch, W * 4);
-            copy->UnlockRect();
-            copy->Release();
-            target->Release();
-            save(name, out);
-            return out;
-        };
-        const auto off = shot(0.0f, "bounce_off.bmp");
-        const auto on = shot(0.5f, "bounce_on.bmp");
-        const auto most = shot(1.0f, "bounce_max.bmp");
+        ls.bounce = bounce::pack(w2, lc, field, 0, 0, w2, h2);
+        device->GetRenderTarget(0, &target);
+        device->Clear(0, nullptr, D3DCLEAR_TARGET, 0, 1.0f, 0);
+        CHECK(SUCCEEDED(device->UpdateSurface(art, nullptr, target, nullptr)));
+        const glow::Quad quad{0, 0, static_cast<float>(W2), static_cast<float>(H2), 0, 0,
+                              static_cast<float>(w2), static_cast<float>(h2)};
+        device->BeginScene();
+        CHECK(glow::draw(device, ls, 0, 0, quad, glow::Clip{0, 0, W2, H2}, 1.0f, error,
+                         strength));
+        device->EndScene();
+        IDirect3DSurface9 *copy = nullptr;
+        device->CreateOffscreenPlainSurface(W, H, D3DFMT_X8R8G8B8, D3DPOOL_SYSTEMMEM, &copy,
+                                            nullptr);
+        CHECK(SUCCEEDED(device->GetRenderTargetData(target, copy)));
+        D3DLOCKED_RECT l;
+        copy->LockRect(&l, nullptr, D3DLOCK_READONLY);
+        std::vector<DWORD> out(W * H);
+        for (int y = 0; y < H; ++y)
+            memcpy(&out[y * W], static_cast<char *>(l.pBits) + y * l.Pitch, W * 4);
+        copy->UnlockRect();
+        copy->Release();
+        target->Release();
+        save(name, out);
         art->Release();
+        return out;
+    };
+    // Mean red over a tile, to even out the art.
+    const auto tile_mean = [&](const std::vector<DWORD> &im, int t, int tx, int ty) {
+        int sum = 0;
+        for (int y = 0; y < t; ++y)
+            for (int x = 0; x < t; ++x)
+                sum += (im[(ty * t + y) * W + tx * t + x] >> 16) & 255;
+        return sum / (t * t);
+    };
+
+    // The corridor seen in game: 2x2 magma at the west end, two wide, a bend
+    // 19 tiles away, up, then a side room; discovered rock all around. Also a
+    // sealed room.
+    {
+        const int w2 = 36, h2 = 20, t = 24;
+        std::vector<light::Cell> lc(w2 * h2);
+        for (light::Cell &c : lc)
+            c.opaque = true;
+        const auto dig = [&](int x0, int y0, int x1, int y1) {
+            for (int y = y0; y <= y1; ++y)
+                for (int x = x0; x <= x1; ++x)
+                    lc[y * w2 + x].opaque = false;
+        };
+        dig(2, 14, 22, 15);
+        dig(21, 4, 22, 13);
+        dig(21, 4, 34, 7);
+        dig(2, 4, 9, 9); // sealed
+        for (int y = 14; y <= 15; ++y)
+            for (int x = 2; x <= 3; ++x)
+                lc[y * w2 + x].emitter = light::magma();
+        const auto off = map_shot(w2, h2, t, lc, 0.0f, "bounce_off.bmp");
+        const auto on = map_shot(w2, h2, t, lc, 0.5f, "bounce_on.bmp");
+        const auto most = map_shot(w2, h2, t, lc, 1.0f, "bounce_max.bmp");
 
         const auto red_at = [&](const std::vector<DWORD> &im, float x, float y) {
             return static_cast<int>(
                 (im[static_cast<int>(y * t) * W + static_cast<int>(x * t)] >> 16) & 255);
         };
-        // Mean over a tile, to even out the art.
         const auto mean = [&](const std::vector<DWORD> &im, int tx, int ty) {
-            int sum = 0;
-            for (int y = 0; y < t; ++y)
-                for (int x = 0; x < t; ++x)
-                    sum += (im[(ty * t + y) * W + tx * t + x] >> 16) & 255;
-            return sum / (t * t);
+            return tile_mean(im, t, tx, ty);
         };
         std::printf("floor red off/50/100: 8 tiles %d/%d/%d, bend %d/%d/%d, up the leg %d/%d/%d, "
                     "side room %d/%d/%d, sealed %d/%d/%d\n",
@@ -349,9 +390,80 @@ int main() {
 #endif
     }
 
+    // An entrance: daylit corridor tiles x 1 to 6, indoors from x 7 on. Walking
+    // in, the floor must never get brighter, with or without the bounce.
+    {
+        const int w2 = 30, h2 = 6, t = 24;
+        std::vector<light::Cell> lc(w2 * h2);
+        for (int y = 0; y < h2; ++y)
+            for (int x = 0; x < w2; ++x) {
+                light::Cell &c = lc[y * w2 + x];
+                c.opaque = y < 2 || y > 3 || x < 1 || x > 28;
+                c.sky = !c.opaque && x <= 6;
+            }
+        const auto off = map_shot(w2, h2, t, lc, 0.0f, "entrance_off.bmp");
+        const auto on = map_shot(w2, h2, t, lc, 0.5f, "entrance_on.bmp");
+        int rise = 0;
+        std::printf("entrance floor red off/on:");
+        for (int x = 3; x <= 16; ++x) { // daylit up to x 6
+            std::printf(" %d/%d", tile_mean(off, t, x, 2), tile_mean(on, t, x, 2));
+            if (x >= 7)
+                rise = std::max(rise, tile_mean(on, t, x, 2) - tile_mean(on, t, x - 1, 2));
+        }
+        std::printf("\nentrance: largest rise going in %d\n", rise);
+        CHECK(rise <= 3);
+    }
+
+    // Fixtures in one room: a torch on the west wall, a chandelier, and a stand
+    // torch behind a closed door.
+    {
+        const int w2 = 34, h2 = 9, t = 24;
+        std::vector<light::Cell> lc(w2 * h2);
+        for (int y = 0; y < h2; ++y)
+            for (int x = 0; x < w2; ++x)
+                lc[y * w2 + x].opaque = y < 1 || y > 7 || x < 1 || x > 32 || x == 12 || x == 22;
+        lc[4 * w2 + 1].emitter = fixtures::emitter(fixtures::WALL_W);
+        lc[4 * w2 + 17].emitter = fixtures::emitter(fixtures::CHANDELIER);
+        lc[4 * w2 + 24].emitter = fixtures::emitter(fixtures::STAND);
+        const auto shut = map_shot(w2, h2, t, lc, 0.5f, "fixtures.bmp");
+        lc[4 * w2 + 22].opaque = false; // the door opens
+        const auto open = map_shot(w2, h2, t, lc, 0.5f, "fixtures_open.bmp");
+        std::printf("fixtures red: wall torch 3 east %d, 3 north-east %d, chandelier 3 west %d; "
+                    "past the door shut %d, open %d\n",
+                    tile_mean(shut, t, 4, 4), tile_mean(shut, t, 3, 2), tile_mean(shut, t, 14, 4),
+                    tile_mean(shut, t, 20, 4), tile_mean(open, t, 20, 4));
+        CHECK(tile_mean(shut, t, 4, 4) > 60);
+        CHECK(tile_mean(shut, t, 14, 4) > 60);
+        CHECK(tile_mean(open, t, 20, 4) > tile_mean(shut, t, 20, 4) + 5);
+    }
+
+    // Magma channels all over: hundreds of lights. The same spot of the pattern
+    // (every 24 tiles) must look alike at the edges and in the middle.
+    {
+        const int w2 = 120, h2 = 60, t = 8;
+        std::vector<light::Cell> lc(w2 * h2);
+        for (int y = 0; y < h2; ++y)
+            for (int x = 0; x < w2; ++x)
+                if (y % 12 < 3)
+                    lc[y * w2 + x].emitter = light::magma();
+        const auto im = map_shot(w2, h2, t, lc, 0.0f, "lake.bmp");
+        const auto strip = [&](int tx) { // floor beside a channel
+            int sum = 0;
+            for (int dx = 0; dx < 3; ++dx)
+                sum += tile_mean(im, t, tx + dx, 28);
+            return sum / 3;
+        };
+        std::printf("lake floor red at tiles 12, 60, 108: %d %d %d\n", strip(12), strip(60),
+                    strip(105));
+        CHECK(std::abs(strip(12) - strip(60)) <= 8);
+        CHECK(std::abs(strip(105) - strip(60)) <= 8);
+    }
+
     glow::release();
     CHECK(device->Release() == 0); // nothing leaked
-    d3d->Release();
+    if (d3d)
+        d3d->Release();
+    DestroyWindow(window);
 
     std::printf(bad ? "%d checks failed\n" : "glow harness: all checks passed\n", bad);
     return bad ? 1 : 0;

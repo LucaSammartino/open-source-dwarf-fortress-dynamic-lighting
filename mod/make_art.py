@@ -1,0 +1,410 @@
+"""Generates the raw files, sprites and build-menu icons for DF Lighting Fixtures.
+
+Original art, defined entirely in this file. Needs Pillow.
+Usage: python make_art.py [preview.png]
+"""
+import math
+import os
+import sys
+
+from PIL import Image, ImageDraw
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TORCH_ITEM = 'ITEM_TOOL_DFL_TORCH'
+TORCH_REACTION = 'DFL_MAKE_TORCHES'
+
+PAL = {
+    # flame
+    'r': (216, 58, 16), 'o': (255, 132, 16), 'y': (255, 214, 40), 'w': (255, 252, 210),
+    # wood
+    'D': (74, 44, 22), 'W': (130, 82, 40), 'L': (176, 120, 62),
+    # iron
+    'k': (46, 46, 56), 'I': (104, 106, 120), 'H': (178, 182, 196),
+    # brass
+    'b': (130, 92, 24), 'B': (206, 160, 48), 'G': (255, 228, 120),
+    # wax
+    'c': (236, 228, 200), 'C': (190, 176, 146),
+}
+OUTLINE = (22, 14, 12)
+FLAME_KEYS = set('rowy')
+
+BIG_FLAME = [
+    "....r.....",
+    "....rr....",
+    "...ror....",
+    "...roor.r.",
+    ".r.royor..",
+    "..rooyor..",
+    ".rooyyoor.",
+    ".royywyor.",
+    ".royywyor.",
+    "..roywor..",
+    "...rrrr...",
+]
+SMALL_FLAME = [
+    "...r..",
+    "..rr..",
+    "..ror.",
+    ".royor",
+    ".roywr",
+    "royywr",
+    "royyor",
+    ".rrrr.",
+]
+TINY_FLAME = [
+    "..o..",
+    "..oo.",
+    ".oyo.",
+    "oywyo",
+    "oywyo",
+    ".oyo.",
+]
+
+
+def put(px, x, y, rows):
+    for dy, row in enumerate(rows):
+        for dx, ch in enumerate(row):
+            if ch != '.':
+                px[(x + dx, y + dy)] = ch
+
+
+def rect(px, x0, y0, x1, y1, ch):
+    for y in range(y0, y1 + 1):
+        for x in range(x0, x1 + 1):
+            px[(x, y)] = ch
+
+
+def standing_torch():
+    px = {}
+    # foot: three iron legs on a hub
+    put(px, 9, 26, [
+        ".....HIk......",
+        "....HIkIk.....",
+        "..HIk.Ik.Ik...",
+        ".HIk..Ik..Ik..",
+        "kkk...kk...kkk",
+    ])
+    put(px, 14, 15, ["LWD"] * 11)
+    # iron basket
+    put(px, 11, 12, [
+        "HHIIIIIIk",
+        ".IkIkIkk.",
+        "..HIIIk..",
+    ])
+    put(px, 11, 1, BIG_FLAME)
+    return px
+
+
+def handheld_torch():
+    px = {}
+    for row in range(13):
+        put(px, 16 - row // 2, 13 + row, ["LWD"])
+    put(px, 15, 9, [
+        "LccWD",
+        "LCcWD",
+        "LCCWD",
+        ".bBD.",
+        ".LWD.",
+    ])
+    put(px, 15, 2, SMALL_FLAME)
+    return px
+
+
+def wall_torch_n():
+    px = {}
+    # plate flush with the top edge, flame in front of it, shaft hanging down
+    rect(px, 8, 0, 23, 2, 'I')
+    rect(px, 8, 0, 23, 0, 'H')
+    rect(px, 8, 3, 23, 3, 'k')
+    px[(10, 1)] = px[(21, 1)] = 'k'
+    put(px, 11, 2, BIG_FLAME)
+    put(px, 12, 13, [
+        "HIIIIIk",
+        ".IkkkI.",
+    ])
+    put(px, 14, 15, ["LWD", "LWD", "LWD", "HIk", "LWD", "LWD", ".D."])
+    return px
+
+
+def wall_torch_s():
+    px = {}
+    # plate flush with the bottom edge, torch standing up from it
+    rect(px, 8, 29, 23, 30, 'I')
+    rect(px, 8, 29, 23, 29, 'H')
+    rect(px, 8, 31, 23, 31, 'k')
+    px[(10, 30)] = px[(21, 30)] = 'k'
+    put(px, 11, 10, BIG_FLAME)
+    put(px, 12, 21, [
+        "HIIIIIk",
+        ".IkkkI.",
+    ])
+    put(px, 14, 23, ["LWD", "LWD", "LWD", "HIk", "LWD", "LWD"])
+    return px
+
+
+def wall_torch_w():
+    px = {}
+    # plate on the left edge, two iron straps holding an upright torch close to it
+    rect(px, 0, 11, 2, 28, 'I')
+    rect(px, 0, 11, 0, 28, 'k')
+    rect(px, 2, 11, 2, 28, 'H')
+    px[(1, 13)] = px[(1, 26)] = 'k'
+    # arm and diagonal brace, then the shaft on top of them
+    rect(px, 3, 19, 7, 19, 'H')
+    rect(px, 3, 20, 7, 20, 'I')
+    for i in range(4):
+        px[(3 + i, 26 - i)] = 'I'
+        px[(4 + i, 26 - i)] = 'k'
+    put(px, 8, 15, ["LWD"] * 11 + [".D."])
+    rect(px, 8, 19, 10, 20, 'I')
+    rect(px, 8, 19, 10, 19, 'H')
+    put(px, 6, 13, [
+        "HIIIIIk",
+        ".IkkkI.",
+    ])
+    put(px, 5, 2, BIG_FLAME)
+    return px
+
+
+def mirror(px):
+    return {(31 - x, y): ch for (x, y), ch in px.items()}
+
+
+CHANDELIER_SIZE = 64  # drawn over 2x2 tiles, centred on its tile
+RING = 22             # radius of the wheel, in pixels
+CANDLES = 6
+
+
+def chandelier():
+    """A wheel chandelier seen from above: chains, candles and flames. Mostly
+    see-through, so that whatever stands underneath stays visible."""
+    img = Image.new('RGBA', (CHANDELIER_SIZE, CHANDELIER_SIZE), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)  # replaces pixels, no blending
+    c = CHANDELIER_SIZE // 2
+
+    def circle(r, colour, alpha, width):
+        draw.ellipse((c - r, c - r, c + r - 1, c + r - 1), outline=colour + (alpha,),
+                     width=width)
+
+    def at(angle, r):
+        a = math.radians(angle)
+        return int(round(c + r * math.cos(a))), int(round(c + r * math.sin(a)))
+
+    # wheel: dark rim, brass band with a highlight, and thin spokes
+    circle(RING + 3, OUTLINE, 150, 1)
+    circle(RING + 2, PAL['b'], 190, 2)
+    circle(RING, PAL['B'], 190, 2)
+    circle(RING - 2, OUTLINE, 120, 1)
+    for i in range(CANDLES):
+        angle = 30 + i * 360 / CANDLES
+        draw.line([at(angle, 6), at(angle, RING - 3)], fill=PAL['b'] + (140,), width=1)
+    # chains up to the ceiling: alternating links meeting at a hook
+    for angle in (0, 120, 240):
+        draw.line([at(angle, 5), at(angle, RING - 2)], fill=OUTLINE + (150,), width=3)
+        for r in range(7, RING - 2, 3):
+            x, y = at(angle, r)
+            draw.rectangle((x - 1, y - 1, x, y), fill=PAL['H' if r % 2 else 'I'] + (220,))
+    circle(6, PAL['k'], 210, 2)
+    circle(3, PAL['H'], 220, 1)
+    # candles on the rim: drip pan, wax, and a flame leaning up the screen
+    for i in range(CANDLES):
+        x, y = at(i * 360 / CANDLES, RING)
+        draw.ellipse((x - 4, y - 3, x + 3, y + 4), fill=PAL['B'] + (215,),
+                     outline=OUTLINE + (170,))
+        draw.rectangle((x - 2, y - 1, x + 1, y + 2), fill=PAL['c'] + (235,))
+        for dy, row in enumerate(TINY_FLAME):
+            for dx, ch in enumerate(row):
+                if ch != '.':
+                    img.putpixel((x - 3 + dx, y - 6 + dy), PAL[ch] + (240,))
+    return img
+
+
+def floor_shadow(unbuilt=False):
+    """All the building itself shows: the plugin draws the chandelier above."""
+    img = Image.new('RGBA', (32, 32), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    k = 2 if unbuilt else 1
+    draw.ellipse((6, 6, 25, 25), outline=(0, 0, 0, 55 // k), width=3)
+    draw.ellipse((13, 13, 18, 18), fill=(0, 0, 0, 40 // k))
+    return img
+
+
+FIXTURES = [
+    # code, name, painter, tooltip
+    ('DFL_STAND_TORCH', 'Standing Torch', standing_torch,
+     'A free-standing torch. Dwarves can walk past it.'),
+    ('DFL_WALL_TORCH_N', 'Wall Torch (North Wall)', wall_torch_n,
+     'A torch mounted on the wall north of this tile. Build it next to that wall.'),
+    ('DFL_WALL_TORCH_S', 'Wall Torch (South Wall)', wall_torch_s,
+     'A torch mounted on the wall south of this tile. Build it next to that wall.'),
+    ('DFL_WALL_TORCH_E', 'Wall Torch (East Wall)', lambda: mirror(wall_torch_w()),
+     'A torch mounted on the wall east of this tile. Build it next to that wall.'),
+    ('DFL_WALL_TORCH_W', 'Wall Torch (West Wall)', wall_torch_w,
+     'A torch mounted on the wall west of this tile. Build it next to that wall.'),
+    ('DFL_CHANDELIER', 'Chandelier', None,
+     'A wheel of candles hung from the cave ceiling. Needs the dflight plugin to show.'),
+]
+
+
+def render(px, unbuilt=False):
+    if unbuilt:
+        px = {p: c for p, c in px.items() if c not in FLAME_KEYS}
+    img = Image.new('RGBA', (32, 32), (0, 0, 0, 0))
+
+    def alpha(base):
+        return base // 2 if unbuilt else base
+
+    for (x, y), ch in px.items():
+        for nx, ny in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+            # flames get no dark outline, so they stay bright
+            if (nx, ny) not in px and 0 <= nx < 32 and 0 <= ny < 32 and ch not in FLAME_KEYS:
+                img.putpixel((nx, ny), OUTLINE + (alpha(235),))
+    for (x, y), ch in px.items():
+        img.putpixel((x, y), PAL[ch] + (alpha(255),))
+    return img
+
+
+def write(rel, lines):
+    with open(os.path.join(HERE, rel), 'w', encoding='ascii', newline='\r\n') as f:
+        f.write('\n'.join(lines) + '\n')
+
+
+def main():
+    sprites_dir = os.path.join(HERE, 'graphics', 'images')
+    icons_dir = os.path.join(HERE, '..', 'data', 'icons')
+    os.makedirs(sprites_dir, exist_ok=True)
+    os.makedirs(icons_dir, exist_ok=True)
+    os.makedirs(os.path.join(HERE, 'objects'), exist_ok=True)
+
+    # Page layout: one column per fixture.
+    # Row 0: empty (the overhang tile above a 1x1 workshop), row 1: unbuilt, row 2: built.
+    # The last column holds the handheld torch item in row 0.
+    torch_column = len(FIXTURES)
+    page = Image.new('RGBA', (32 * (torch_column + 1), 96), (0, 0, 0, 0))
+    built = []
+    for i, (code, _, paint, _) in enumerate(FIXTURES):
+        if code == 'DFL_CHANDELIER':
+            unbuilt, sprite = floor_shadow(unbuilt=True), floor_shadow()
+            icon = chandelier().resize((32, 32), Image.Resampling.LANCZOS)
+        else:
+            pixels = paint()
+            unbuilt, sprite = render(pixels, unbuilt=True), render(pixels)
+            icon = sprite
+        page.paste(unbuilt, (32 * i, 32))
+        page.paste(sprite, (32 * i, 64))
+        icon.save(os.path.join(icons_dir, code + '.png'))
+        built.append(sprite)
+    page.paste(render(handheld_torch()), (32 * torch_column, 0))
+    page.save(os.path.join(sprites_dir, 'dfl_fixtures.png'))
+
+    write('graphics/tile_page_dfl.txt', [
+        'tile_page_dfl', '', '[OBJECT:TILE_PAGE]', '',
+        '[TILE_PAGE:DFL_FIXTURES]',
+        '\t[FILE:images/dfl_fixtures.png]',
+        '\t[TILE_DIM:32:32]',
+        '\t[PAGE_DIM_PIXELS:%d:96]' % page.width,
+    ])
+
+    gfx = ['graphics_dfl', '', '[OBJECT:GRAPHICS]']
+    raws = ['building_dfl', '', '[OBJECT:BUILDING]']
+    for i, (code, name, _, tip) in enumerate(FIXTURES):
+        gfx.append('')
+        for stage, row in ((0, 1), (1, 2)):
+            for dy, y in ((0, 0), (1, row)):
+                gfx.append('[TILE_GRAPHICS:DFL_FIXTURES:%d:%d:WORKSHOP_CUSTOM:%s:%d:0:%d]'
+                           % (i, y, code, stage, dy))
+        glyph = "'Y'" if code == 'DFL_CHANDELIER' else '19' if code == 'DFL_STAND_TORCH' else "'!'"
+        raws += [
+            '',
+            '[BUILDING_WORKSHOP:%s]' % code,
+            '\t[NAME:%s]' % name,
+            '\t[NAME_COLOR:6:0:1]',
+            '\t[DIM:1:1]',
+            '\t[WORK_LOCATION:1:1]',
+            '\t[BUILD_LABOR:CARPENTER]',
+            '\t[BLOCK:1:0]',
+            '\t[TILE:0:1:%s]' % glyph,
+            '\t[COLOR:0:1:6:0:0]',
+            '\t[TILE:1:1:%s]' % glyph,
+            '\t[COLOR:1:1:6:0:1]',
+        ]
+        if code == 'DFL_CHANDELIER':
+            raws.append('\t[BUILD_ITEM:1:WOOD:NONE:NONE:NONE]')
+        else:
+            raws.append(f'\t[BUILD_ITEM:1:TOOL:{TORCH_ITEM}:NONE:NONE]')
+        raws.append('\t[TOOLTIP:%s]' % tip)
+    gfx += [
+        '',
+        f'[TOOL_GRAPHICS:DFL_FIXTURES:{torch_column}:0:{TORCH_ITEM}]',
+        f'\t[TOOL_GRAPHICS_WOOD:ALL:DFL_FIXTURES:{torch_column}:0]',
+    ]
+    write('graphics/graphics_dfl.txt', gfx)
+    write('objects/building_dfl.txt', raws)
+
+    write('objects/item_tool_dfl.txt', [
+        'item_tool_dfl', '', '[OBJECT:ITEM]', '',
+        f'[ITEM_TOOL:{TORCH_ITEM}]',
+        '\t[NAME:torch:torches]',
+        '\t[VALUE:5]',
+        '\t[WOOD_MAT]',
+        '\t[NO_DEFAULT_JOB]',
+        '\t[TILE:19]',
+        '\t[SIZE:1000]',
+        '\t[MATERIAL_SIZE:1]',
+    ])
+
+    write('objects/reaction_dfl.txt', [
+        'reaction_dfl', '', '[OBJECT:REACTION]', '',
+        f'[REACTION:{TORCH_REACTION}]',
+        '\t[NAME:make torches]',
+        '\t[BUILDING:CARPENTER:NONE]',
+        '\t[REAGENT:log:1:WOOD:NONE:NONE:NONE]',
+        '\t\t[ANY_PLANT_MATERIAL]',
+        f'\t[PRODUCT:100:2:TOOL:{TORCH_ITEM}:GET_MATERIAL_FROM_REAGENT:log:NONE]',
+        '\t[SKILL:CARPENTRY]',
+    ])
+
+    # Add the torch, its reaction and the buildings to the dwarf civilization.
+    write('objects/entity_dfl.txt', [
+        'entity_dfl', '', '[OBJECT:ENTITY]', '', '[SELECT_ENTITY:MOUNTAIN]',
+        f'\t[TOOL:{TORCH_ITEM}]',
+        f'\t[PERMITTED_REACTION:{TORCH_REACTION}]',
+    ] + ['\t[PERMITTED_BUILDING:%s]' % f[0] for f in FIXTURES])
+
+    write('info.txt', [
+        '[ID:df_lighting_fixtures]',
+        '[NUMERIC_VERSION:2]',
+        '[DISPLAYED_VERSION:0.2]',
+        '[EARLIEST_COMPATIBLE_NUMERIC_VERSION:2]',
+        '[EARLIEST_COMPATIBLE_DISPLAYED_VERSION:0.2]',
+        '[AUTHOR:df-lighting]',
+        '[NAME:DF Lighting Fixtures]',
+        '[DESCRIPTION:Buildable standing torches, wall torches and chandeliers.]',
+        '[REQUIRES_ID_BEFORE_ME:vanilla_buildings]',
+        '[REQUIRES_ID_BEFORE_ME:vanilla_entities]',
+        '[REQUIRES_ID_BEFORE_ME:vanilla_items]',
+    ])
+
+    if len(sys.argv) > 1:
+        # Upscaled sheet on a stone-floor-like checker, plus a 1x and 2x row.
+        def floor(w, h):
+            im = Image.new('RGBA', (w, h))
+            for y in range(h):
+                for x in range(w):
+                    v = 88 + ((x * 7 + y * 13) % 5) * 6 + (30 if (x // 8 + y // 8) % 2 else 0)
+                    im.putpixel((x, y), (v, v - 6, v - 12, 255))
+            return im
+        n = len(built)
+        sheet = Image.new('RGBA', (3 * 264, 2 * 264 + 80), (20, 20, 20, 255))
+        for i, s in enumerate(built):
+            t = floor(32, 32)
+            t.alpha_composite(s)
+            at = ((i % 3) * 264 + 4, (i // 3) * 264 + 4)
+            sheet.paste(t.resize((256, 256), Image.NEAREST), at)
+            sheet.paste(t, (8 + i * 40, 2 * 264 + 8))
+            sheet.paste(t.resize((64, 64), Image.NEAREST), (280 + i * 72, 2 * 264 + 8))
+        sheet.save(sys.argv[1])
+
+
+if __name__ == '__main__':
+    main()

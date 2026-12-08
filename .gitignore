@@ -6,3 +6,10 @@
 *.lib
 *.exp
 *.log
+# shipped art
+!data/*.png
+!data/icons/*.png
+!mod/graphics/images/*.png
+# local working notes
+notes/
+__pycache__/

@@ -1,0 +1,359 @@
+// Standalone sky and sun-shadow tests.
+// cl /nologo /std:c++17 /EHsc /W4 /WX /O2 test_sky.cpp
+#include "sun_shadow.h"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <fstream>
+#include <limits>
+#include <vector>
+
+namespace {
+
+int failures = 0;
+
+#define CHECK(cond) \
+    do { if (!(cond)) { std::printf("FAIL line %d: %s\n", __LINE__, #cond); ++failures; } } while (0)
+
+bool near(float a, float b) { return std::abs(a - b) < 0.00001f; }
+
+void cycle() {
+    const int period = 7 * sky::TICKS_PER_DAY;
+    const auto midnight = sky::sample(0);
+    const auto dawn = sky::sample(2540);
+    const auto noon = sky::sample(period / 2);
+    const auto dusk = sky::sample(5890);
+    CHECK(midnight.elevation < 0 && midnight.shadow_strength == 0);
+    CHECK(dawn.elevation > 0 && dawn.sun_x > 0.99f && dawn.sun_y > 0);
+    CHECK(noon.elevation > dawn.elevation && near(noon.sun_x, 0) && near(noon.sun_y, 1));
+    CHECK(dusk.elevation > 0 && dusk.sun_x < -0.99f && dusk.sun_y > 0);
+    for (const sky::State &s : {midnight, dawn, noon, dusk})
+        CHECK(near(s.sun_x * s.sun_x + s.sun_y * s.sun_y, 1));
+
+    const light::Rgb dark = sky::outdoor_color(midnight);
+    CHECK(dark.r > 0 && dark.r < dark.g && dark.g < dark.b && dark.b < 0.45f);
+    CHECK(midnight.strength < dawn.strength && dawn.strength < noon.strength);
+    for (const sky::State &s : {dawn, dusk})
+        CHECK(s.color.r > s.color.g && s.color.g > s.color.b && s.color.b < noon.color.b);
+
+    const auto literal_noon = sky::sample(sky::TICKS_PER_DAY / 2, {}, 1);
+    CHECK(literal_noon.elevation > 0 && near(literal_noon.sun_y, 1));
+    CHECK(sky::sample(sky::TICKS_PER_DAY / 2).elevation < 0);
+    CHECK(near(sky::sample(period / 2, {}, 0).elevation, noon.elevation));
+    CHECK(near(sky::sample(period / 2, {}, std::numeric_limits<double>::infinity()).elevation,
+               noon.elevation));
+    CHECK(near(sky::sample(sky::TICKS_PER_YEAR + period / 2).elevation, noon.elevation));
+    const auto before_new_year = sky::sample(sky::TICKS_PER_YEAR - 1, {}, 5);
+    const auto new_year = sky::sample(sky::TICKS_PER_YEAR, {}, 5);
+    CHECK(std::abs(before_new_year.elevation - new_year.elevation) < 0.005f);
+    CHECK(std::abs(before_new_year.sun_x - new_year.sun_x) < 0.005f);
+    CHECK(std::abs(sky::sample(-1).sun_x - midnight.sun_x) < 0.005f);
+}
+
+void seasons() {
+    const int period = 7 * sky::TICKS_PER_DAY;
+    // The midpoints of summer and winter both fall on a synthetic midnight.
+    const int summer = 3 * sky::TICKS_PER_SEASON / 2;
+    const int winter = 7 * sky::TICKS_PER_SEASON / 2;
+    const auto summer_noon = sky::sample(summer + period / 2);
+    const auto winter_noon = sky::sample(winter + period / 2);
+    CHECK(sky::sample(summer + period / 4).elevation > 0);
+    CHECK(sky::sample(winter + period / 4).elevation < 0);
+    CHECK(sky::sample(summer + 3 * period / 4).elevation > 0);
+    CHECK(sky::sample(winter + 3 * period / 4).elevation < 0);
+    CHECK(summer_noon.elevation > winter_noon.elevation);
+    CHECK(summer_noon.color.r > summer_noon.color.b && winter_noon.color.r < winter_noon.color.b);
+}
+
+void weather_and_spill() {
+    const int tick = 3 * sky::TICKS_PER_SEASON / 2 + 7 * sky::TICKS_PER_DAY / 2;
+    const auto clear = sky::sample(tick);
+    const auto clouds = sky::sample(tick, {sky::WeatherKind::Cloudy, 0.5f});
+    const auto overcast = sky::sample(tick, {sky::WeatherKind::Cloudy, 1});
+    const auto rain = sky::sample(tick, {sky::WeatherKind::Rain});
+    const auto snow = sky::sample(tick, {sky::WeatherKind::Snow});
+    const auto fog = sky::sample(tick, {sky::WeatherKind::Fog});
+    CHECK(sky::sample(tick, {sky::WeatherKind::Cloudy, -1}).color == clear.color);
+    CHECK(sky::sample(tick, {sky::WeatherKind::Cloudy, 2}).strength == overcast.strength);
+    const float missing = std::numeric_limits<float>::quiet_NaN();
+    CHECK(sky::sample(tick, {sky::WeatherKind::Cloudy, missing}).strength == clear.strength);
+    CHECK(clear.strength > clouds.strength && clouds.strength > overcast.strength);
+    CHECK(clouds.color.r - clouds.color.b < clear.color.r - clear.color.b);
+    CHECK(clouds.shadow_strength < clear.shadow_strength &&
+          clouds.shadow_diffuse > clear.shadow_diffuse);
+    CHECK(overcast.shadow_strength == 0);
+    CHECK(rain.strength < overcast.strength);
+    CHECK(snow.strength >= clear.strength && snow.color.b > snow.color.r);
+    CHECK(fog.strength < clear.strength && fog.shadow_strength == 0);
+
+    const light::Rgb outside = sky::outdoor_color(clouds);
+    CHECK(near(outside.r, clouds.color.r * clouds.strength));
+    const light::Emitter spill = sky::spill_daylight(outside);
+    CHECK(spill.radius == light::SKY_RADIUS && spill.source == light::Source::Natural);
+    CHECK(near(spill.color.r, outside.r) && near(spill.color.g, outside.g) &&
+          near(spill.color.b, outside.b * light::daylight().color.b));
+    const auto night_spill = sky::spill_daylight(sky::outdoor_color(sky::sample(0)));
+    CHECK(night_spill.color.b > night_spill.color.r && night_spill.color.b < spill.color.b);
+}
+
+using namespace sun_shadow;
+
+sky::State sun(float x, float y, float run, float cloud = 0) {
+    return {x, y, std::atan(1 / run), {1, 1, 1}, 1, 0.68f * (1 - cloud), cloud};
+}
+
+int shade(const Image &image, float x, float y) {
+    if (image.pixels.empty())
+        return 255;
+    for (const Rect &r : image.receivers)
+        if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) {
+            const int sx = static_cast<int>((x - image.view.x) * SAMPLES);
+            const int sy = static_cast<int>((y - image.view.y) * SAMPLES);
+            return image.pixels[sy * image.view.w * SAMPLES + sx] & 255;
+        }
+    return 255;
+}
+
+constexpr int summer = 3 * sky::TICKS_PER_SEASON / 2;
+constexpr std::array<double, 3> phases{0.247, 0.5, 0.753};
+
+void shadow_shapes() {
+    const Rect view{0, 0, 42, 36};
+    Geometry scene{view, {{{20, 14, 1, 3}, 0, 2}}, {{0, 0, 20, 36}, {21, 0, 21, 36}}};
+    const auto west = rasterize(scene, quantize(sun(1, 0, 8)));
+    const auto east = rasterize(scene, quantize(sun(-1, 0, 8)));
+    const auto short_shadow = rasterize(scene, quantize(sun(1, 0, 2)));
+    CHECK(shade(west, 19.9375f, 15.5f) < 100); // first sub-tile sample touches the base
+    CHECK(shade(west, 20.5f, 15.5f) == 255); // wall top
+    CHECK(shade(west, 21.5f, 15.5f) == 255);
+    CHECK(shade(west, 12.0625f, 15.5f) < 100 && shade(west, 11.5f, 15.5f) == 255);
+    CHECK(shade(east, 21.0625f, 15.5f) < 100 && shade(east, 28.5f, 15.5f) < 100);
+    CHECK(shade(east, 18.5f, 15.5f) == 255 && shade(east, 29.5f, 15.5f) == 255);
+    CHECK(shade(short_shadow, 18.0625f, 15.5f) < 100 && shade(short_shadow, 17.5f, 15.5f) == 255);
+
+    scene.receivers = {view};
+    const auto morning = rasterize(scene, quantize(sky::sample(summer, {}, 7, phases[0])));
+    const auto noon = rasterize(scene, quantize(sky::sample(summer, {}, 7, phases[1])));
+    const auto evening = rasterize(scene, quantize(sky::sample(summer, {}, 7, phases[2])));
+    CHECK(shade(morning, 17.75f, 14.25f) < 150 && shade(evening, 23.25f, 14.25f) < 150);
+    CHECK(shade(morning, 23.25f, 14.25f) == 255 && shade(evening, 17.75f, 14.25f) == 255);
+    CHECK(shade(noon, 20.5f, 13.75f) < 100 && shade(noon, 20.5f, 13.25f) == 255);
+    CHECK(shade(noon, 20.5f, 17.25f) == 255 && shade(noon, 17.75f, 14.25f) == 255);
+
+    scene.casters.push_back({{17, 16, 3, 1}, 0, 2});
+    const auto ell = rasterize(scene, quantize(sun(0, -1, 2)));
+    CHECK(shade(ell, 17.5f, 18.5f) < 100 && shade(ell, 20.5f, 18.5f) < 100);
+    CHECK(shade(ell, 17.5f, 15.5f) == 255 && shade(ell, 16.5f, 18.5f) == 255);
+
+    const auto diagonal_step = quantize(sun(1, 1, 7));
+    const auto diagonal = rasterize(scene, diagonal_step);
+    CHECK(shade(diagonal, 17.0625f, 11.0625f) < 100);
+    CHECK(shade(diagonal, 17.0625f, 9.8125f) == 255);
+    CHECK(shade(diagonal, 16.5625f, 10.5625f) < 100); // same straight diagonal edge
+    scene.view = {3, 4, 33, 25};
+    const auto crop = rasterize(scene, diagonal_step);
+    for (int y = 4 * SAMPLES; y < 29 * SAMPLES; ++y)
+        for (int x = 3 * SAMPLES; x < 36 * SAMPLES; ++x) {
+            const float wx = (x + 0.5f) / SAMPLES, wy = (y + 0.5f) / SAMPLES;
+            CHECK(shade(diagonal, wx, wy) == shade(crop, wx, wy));
+        }
+}
+
+void canopy_and_weather() {
+    const Rect view{0, 0, 64, 32};
+    Geometry scene{view, {{{30, 15, 1, 1}, 0, 6, true}, {{30, 14, 3, 1}, 6, 6},
+                          {{30, 15, 1, 2}, 6, 6}, {{32, 16, 1, 1}, 8, 8}}, {view}};
+    const auto image = rasterize(scene, quantize(sun(1, 0, 3)));
+    CHECK(shade(image, 30.0625f, 15.5f) < 100); // trunk joins its base to the canopy
+    CHECK(shade(image, 25.5f, 15.5f) < 100 && shade(image, 25.5f, 14.5f) == 255);
+    CHECK(shade(image, 21.5f, 14.5f) < 100 && shade(image, 23.5f, 14.5f) < 100);
+    CHECK(shade(image, 22.5f, 16.5f) == 255); // canopy's notch remains clear
+    CHECK(shade(image, 20.5f, 16.5f) < 100 && shade(image, 20.5f, 14.5f) == 255);
+    CHECK(shade(image, 30.5f, 14.5f) == 255); // offset from the actual branches
+
+    scene.casters = {{{40, 15, 1, 3}, 0, 2}};
+    const auto low = rasterize(scene, quantize(sun(1, 0, 25)));
+    const auto cloudy = rasterize(scene, quantize(sun(1, 0, 25, 0.5f)));
+    CHECK(shade(low, 39.5f, 14.9375f) == 255 && shade(low, 17.5f, 14.9375f) < 255);
+    CHECK(shade(low, 17.5f, 14.5625f) == 255 && shade(cloudy, 17.5f, 14.5625f) < 255);
+    CHECK(shade(cloudy, 17.5f, 15.5f) > shade(low, 17.5f, 15.5f));
+    CHECK(shade(cloudy, 17.5f, 14.5625f) > shade(cloudy, 17.5f, 15.5f));
+    CHECK(quantize(sun(1, 0.001f, 25.01f)) == quantize(sun(1, 0, 25)));
+
+    // A caster outside the view can still project into it. Near the horizon
+    // even a tall caster stops at the configured reach, plus its penumbra.
+    scene.view = {0, 0, 18, 32};
+    scene.receivers = {scene.view};
+    scene.casters = {{{40, 15, 1, 3}, 0, 2 * MAX_LEVELS}};
+    const auto capped = rasterize(scene, quantize(sun(1, 0, 25)));
+    CHECK(shade(capped, 8.0625f, 15.5f) < 100 && shade(capped, 7.125f, 15.5f) == 255);
+    for (const auto &missing : {sky::sample(0), sky::sample(summer, {sky::WeatherKind::Cloudy, 1}, 7, 0.5),
+                                sky::sample(summer, {sky::WeatherKind::Rain}, 7, 0.5),
+                                sky::sample(summer, {sky::WeatherKind::Fog}, 7, 0.5)})
+        CHECK(rasterize(scene, quantize(missing)).pixels.empty());
+}
+
+void add_tree(Geometry &scene, int x, int y, int height, bool broad) {
+    scene.casters.push_back({{x, y, 1, 1}, 0, height, true});
+    scene.casters.push_back({{x - 1, y, 3, 1}, height, height});
+    scene.casters.push_back({{x, y - 1, 1, 3}, height, height});
+    scene.casters.push_back({{x - 1, y - 1, 1, 1}, height, height});
+    if (broad) {
+        scene.casters.push_back({{x - 2, y - 1, 1, 2}, height, height});
+        scene.casters.push_back({{x + 1, y - 1, 1, 2}, height, height});
+        scene.casters.push_back({{x, y - 2, 2, 1}, height, height});
+    }
+}
+
+void timing() {
+    constexpr Rect view{0, 0, 200, 120};
+    constexpr Rect expanded{-HALO, -HALO, view.w + 2 * HALO, view.h + 2 * HALO};
+    for (const bool dense : {false, true}) {
+        Geometry scene{view, {}, {view}};
+        std::vector<std::uint8_t> walls(expanded.w * expanded.h);
+        const int spacing = dense ? 13 : 25;
+        for (int y = 0; y < expanded.h; ++y)
+            for (int x = 0; x < expanded.w; ++x) {
+                if ((x % spacing == 0 && y % spacing != 6) || (y % spacing == 0 && x % spacing != 6))
+                    walls[y * expanded.w + x] = dense ? 3 : 1;
+                if (x % spacing == 8 && y % spacing == 8)
+                    add_tree(scene, x + expanded.x, y + expanded.y, (x % 2) + 5, dense);
+            }
+        rectangles(expanded, walls, [&](const Rect &r, std::uint8_t height) {
+            scene.casters.push_back({r, 0, 2 * height});
+        });
+        for (const float run : {2.0f, 7.0f, 16.0f}) {
+            const auto step = quantize(sun(1, 0.54f, run));
+            std::array<double, 61> ms{};
+            for (double &elapsed : ms) {
+                const auto start = std::chrono::steady_clock::now();
+                const auto image = rasterize(scene, step);
+                elapsed = std::chrono::duration<double, std::milli>(
+                    std::chrono::steady_clock::now() - start).count();
+                CHECK(image.pixels.size() == view.w * view.h * SAMPLES * SAMPLES);
+                CHECK(std::any_of(image.pixels.begin(), image.pixels.end(),
+                                  [](std::uint32_t pixel) { return pixel != 0xffffffffu; }));
+            }
+            std::sort(ms.begin(), ms.end());
+            std::printf("sun raster %dx%d, %zu casters, %.0f tiles/z: %.3f ms median, %.3f ms p95, %.3f ms max\n",
+                        view.w, view.h, scene.casters.size(), static_cast<double>(run),
+                        ms[ms.size() / 2], ms[57], ms.back());
+        }
+    }
+}
+
+void preview() {
+    constexpr Rect map{0, 0, 60, 35};
+    const std::vector<Rect> walls{{16, 8, 1, 3}, {32, 7, 1, 6}, {33, 12, 5, 1}, {39, 22, 7, 7}};
+    const std::array<Rect, 2> trees{{{16, 25, 1, 1}, {27, 18, 1, 1}}};
+    Geometry scene{map, {}, {}};
+    std::vector<std::uint8_t> ground(map.w * map.h, 1);
+    for (const auto &r : walls) {
+        scene.casters.push_back({r, 0, r.w >= 6 ? 5 : 2});
+        for (int y = r.y; y < r.y + r.h; ++y)
+            for (int x = r.x; x < r.x + r.w; ++x)
+                ground[y * map.w + x] = 0;
+    }
+    rectangles(map, ground, [&](const Rect &r, std::uint8_t) { scene.receivers.push_back(r); });
+    add_tree(scene, trees[0].x, trees[0].y, 6, true);
+    add_tree(scene, trees[1].x, trees[1].y, 5, false);
+
+    constexpr int header = 28, gap = 4;
+    constexpr int panel_w = map.w * SAMPLES, panel_h = map.h * SAMPLES;
+    constexpr int width = 3 * panel_w + 2 * gap, height = panel_h + header;
+    constexpr int stride = (3 * width + 3) & ~3;
+    std::vector<unsigned char> bytes(54 + stride * height, 0);
+    const auto field = [&](int index, unsigned value) {
+        for (int i = 0; i < 4; ++i)
+            bytes[index + i] = static_cast<unsigned char>(value >> (8 * i));
+    };
+    bytes[0] = 'B'; bytes[1] = 'M';
+    field(2, static_cast<unsigned>(bytes.size()));
+    field(10, 54); field(14, 40); field(18, width); field(22, height);
+    bytes[26] = 1; bytes[28] = 24;
+    const auto pixel = [&](int x, int y, int r, int g, int b) {
+        const int i = 54 + (height - 1 - y) * stride + 3 * x;
+        bytes[i] = static_cast<unsigned char>(b);
+        bytes[i + 1] = static_cast<unsigned char>(g);
+        bytes[i + 2] = static_cast<unsigned char>(r);
+    };
+    constexpr const char *labels[] = {"MORNING", "NOON", "EVENING"};
+    constexpr const char *letters = "EGIMNORV";
+    constexpr std::array<std::array<unsigned, 7>, 8> glyphs{{
+        {{31, 16, 16, 30, 16, 16, 31}}, {{14, 17, 16, 23, 17, 17, 15}},
+        {{31, 4, 4, 4, 4, 4, 31}}, {{17, 27, 21, 21, 17, 17, 17}},
+        {{17, 25, 21, 19, 17, 17, 17}}, {{14, 17, 17, 17, 17, 17, 14}},
+        {{30, 17, 17, 30, 20, 18, 17}}, {{17, 17, 17, 17, 17, 10, 4}}
+    }};
+    for (int p = 0; p < 3; ++p) {
+        const auto state = sky::sample(summer, {}, 7, phases[p]);
+        const auto image = rasterize(scene, quantize(state));
+        const int offset = p * (panel_w + gap);
+        for (int y = 0; y < panel_h; ++y) {
+            for (int x = 0; x < panel_w; ++x) {
+                const int tx = x / SAMPLES, ty = y / SAMPLES;
+                const int variation = (tx * 103 + ty * 73 + tx * ty * 113) % 22;
+                const int speck = ((x * 113 ^ y * 149) % 49 == 0) ? 14 : 0;
+                int r = 100 + variation + speck, g = 134 + variation + speck, b = 91 + variation;
+                for (const auto &wall : walls) {
+                    if (tx < wall.x || tx >= wall.x + wall.w || ty < wall.y || ty >= wall.y + wall.h)
+                        continue;
+                    const int edge = x % SAMPLES == 0 || y % SAMPLES == 0 ? -17 : 0;
+                    r = 176 + edge + variation; g = 168 + edge + variation; b = 155 + edge + variation;
+                    if (wall.w >= 6 && ty > wall.y && ty < wall.y + wall.h - 1) {
+                        r = 157 + edge + variation; g = 100 + edge + variation; b = 70 + edge + variation;
+                    }
+                }
+                const float wx = (x + 0.5f) / SAMPLES, wy = (y + 0.5f) / SAMPLES;
+                int level = shade(image, wx, wy);
+                for (const auto &tree : trees) {
+                    const float dx = wx - (tree.x + 0.5f), dy = wy - (tree.y + 0.5f);
+                    if (dx * dx + dy * dy < 0.64f) {
+                        level = 255;
+                        const int lit = dx + dy > 0 ? 12 : 0;
+                        r = 45 + variation + lit; g = 90 + variation + lit; b = 39 + variation;
+                    }
+                }
+                pixel(offset + x, header + y, static_cast<int>(r * level * state.color.r / 255),
+                      static_cast<int>(g * level * state.color.g / 255),
+                      static_cast<int>(b * level * state.color.b / 255));
+            }
+        }
+        for (int y = 0; y < header; ++y)
+            for (int x = 0; x < panel_w; ++x)
+                pixel(offset + x, y, 29, 36, 31);
+        int x = offset + 12;
+        for (const char *label = labels[p]; *label; ++label, x += 12) {
+            const auto &glyph = glyphs[std::find(letters, letters + 8, *label) - letters];
+            for (int row = 0; row < 14; ++row)
+                for (int col = 0; col < 10; ++col)
+                    if (glyph[row / 2] & (16u >> (col / 2)))
+                        pixel(x + col, 7 + row, 240, 238, 216);
+        }
+    }
+    std::ofstream bmp("sun_preview.bmp", std::ios::binary);
+    bmp.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    bmp.close();
+    CHECK(bmp.good());
+}
+
+} // namespace
+
+int main() {
+    cycle();
+    seasons();
+    weather_and_spill();
+    shadow_shapes();
+    canopy_and_weather();
+    timing();
+    preview();
+    if (failures)
+        std::printf("%d check(s) failed\n", failures);
+    else
+        std::printf("all sky tests passed\n");
+    return failures ? 1 : 0;
+}
+

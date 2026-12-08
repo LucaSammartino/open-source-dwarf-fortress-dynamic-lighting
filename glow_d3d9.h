@@ -37,6 +37,6 @@ void release();
 void release_device(IDirect3DDevice9 *device);
 
 // Keep this library loaded until the process exits.
-void pin_module();
+bool pin_module();
 
 } // namespace glow

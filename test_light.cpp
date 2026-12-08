@@ -1,10 +1,14 @@
-// Standalone tests for light.h and bounce.h.
+// Standalone tests for light.h, bounce.h, glow.h and fixtures.h.
 // cl /nologo /std:c++17 /EHsc /W4 /WX /O2 test_light.cpp
 
 #include "bounce.h"
+#include "fixtures.h"
+#include "glow.h"
 #include "light.h"
+#include "vertical.h"
 
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -262,9 +266,284 @@ void wall_fades_in_tile_layer() {
     CHECK(at(2, 2).r > AMBIENT.r); // and at it
 }
 
+void fixture_names() {
+    for (int k = 0; k < fixtures::KINDS; ++k) {
+        const auto kind = static_cast<fixtures::Kind>(k);
+        CHECK(fixtures::from_code(fixtures::INFO[k].code) == kind);
+        CHECK(fixtures::from_command(fixtures::INFO[k].command) == kind);
+        CHECK(fixtures::emitter(kind).radius <= light::MAX_RADIUS);
+    }
+    CHECK(fixtures::from_code("SOAP_MAKER") == fixtures::KINDS);
+    CHECK(fixtures::from_command("") == fixtures::KINDS);
+    CHECK(fixtures::emitter(fixtures::STAND).radius == 7);
+    CHECK(fixtures::emitter(fixtures::WALL_N).radius == 6);
+    CHECK(fixtures::emitter(fixtures::CHANDELIER).radius == 8);
+    CHECK(fixtures::emitter(fixtures::WALL_N).dy < 0);
+    CHECK(fixtures::emitter(fixtures::WALL_S).dy > 0);
+    CHECK(fixtures::emitter(fixtures::WALL_E).dx > 0);
+    CHECK(fixtures::emitter(fixtures::WALL_W).dx < 0);
+}
+
+void fixture_lights() {
+    // Neighbouring fixtures stay separate lights, at their own places.
+    std::vector<light::Cell> cells(5 * 3);
+    cells[5 + 1].emitter = fixtures::emitter(fixtures::WALL_W);
+    cells[5 + 2].emitter = fixtures::emitter(fixtures::CHANDELIER);
+    cells[5 + 3].emitter = fixtures::emitter(fixtures::STAND);
+    const glow::Scene s = glow::build(5, 3, cells, 0, 0);
+    CHECK(s.lights.size() == 3);
+    if (s.lights.size() != 3)
+        return;
+    CHECK(s.lights[0].fire && !s.lights[0].candle && s.lights[0].x < 1.2f);
+    CHECK(s.lights[1].candle && !s.lights[1].fire && s.lights[1].x == 2.5f);
+    CHECK(s.lights[2].fire && s.lights[2].radius == 7);
+    for (const std::uint32_t texel : s.texels)
+        CHECK((texel >> 24) == 0); // a fixture tile does not shine all over
+    // The chandelier neither blocks nor shades.
+    const auto both = light::solve(5, 3, cells, light::Rgb{});
+    CHECK(both[5 + 4].r >= fixtures::emitter(fixtures::STAND).color.r * 0.8f);
+}
+
+// A big irregular magma area: far more lights than one region takes.
+void lake_lights() {
+    const int w = 120, h = 80;
+    std::vector<light::Cell> cells(w * h);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+            if (y % 8 < 3)
+                cells[y * w + x].emitter = light::magma();
+    cells[44 * w + 60].emitter = fixtures::emitter(fixtures::STAND);
+    const glow::Scene s = glow::build(w, h, cells, 0, 0);
+    CHECK(s.lights.size() > 300); // none dropped for being far from the middle
+    for (int y = 0; y + glow::REGION <= h; y += glow::REGION)
+        for (int x = 0; x + glow::REGION <= w; x += glow::REGION) {
+            const auto found = glow::lights_for(s.lights, float(x), float(y),
+                                                float(x + glow::REGION), float(y + glow::REGION));
+            CHECK(!found.empty() && found.size() < size_t(glow::MAX_LIGHTS));
+        }
+    // A fixture survives any amount of magma.
+    std::vector<glow::Light> crowd(200);
+    for (glow::Light &l : crowd) {
+        l.x = l.y = 4;
+        l.radius = 6;
+    }
+    crowd.back().x = 12;
+    crowd.back().fixture = true;
+    const auto kept = glow::lights_for(crowd, 0, 0, 8, 8);
+    CHECK(kept.size() == size_t(glow::MAX_LIGHTS) && kept[0] == 199);
+}
+
+void raised_bridges() {
+    using namespace fixtures;
+    CHECK(raised_bridge_wall(WEST, 2, 2, 5, 4, 2, 3) && !raised_bridge_wall(WEST, 2, 2, 5, 4, 3, 3));
+    CHECK(raised_bridge_wall(EAST, 2, 2, 5, 4, 5, 3) && !raised_bridge_wall(EAST, 2, 2, 5, 4, 2, 3));
+    CHECK(raised_bridge_wall(NORTH, 2, 2, 5, 4, 3, 2) && !raised_bridge_wall(NORTH, 2, 2, 5, 4, 3, 4));
+    CHECK(raised_bridge_wall(SOUTH, 2, 2, 5, 4, 3, 4) && !raised_bridge_wall(SOUTH, 2, 2, 5, 4, 3, 2));
+    CHECK(!raised_bridge_wall(RETRACTING, 2, 2, 5, 4, 2, 2));
+    CHECK(!raised_bridge_wall(WEST, 2, 2, 5, 4, 2, 5));
+}
+
+// Walking in from the entrance, direct plus bounce never gets brighter.
+void bounce_entrance() {
+    Map m({"##############",
+           "SSSS..........",
+           "SSSS..........",
+           "##############"});
+    const auto b = bounced(m);
+    const auto shown = [&](int x) {
+        const float fill = std::pow(b[m.w + x].r, 0.7f); // as the shader brightens
+        return m.at(x, 1).r * (1.0f + std::min(1.0f, fill));
+    };
+    CHECK(b[m.w + 3].r == 0); // daylit
+    // The slack covers where daylight sinks below the ambient level.
+    for (int x = 4; x < m.w; ++x)
+        CHECK(shown(x) <= shown(x - 1) + 0.015f);
+}
+
+// A stack of one-row levels, [0] at the lowest dz.
+// '.' floor, ' ' open space, '#' wall, 'T' torch, 'M' magma, 'h' hidden floor,
+// 'o' hidden open space, 'c' open space under a closed hatch or lowered bridge
+struct Stack {
+    int lowest, w;
+    std::vector<std::string> levels;
+    std::vector<int> asked; // levels whose cells were read
+
+    Stack(int lowest_, std::vector<std::string> rows)
+        : lowest(lowest_), w(static_cast<int>(rows[0].size())), levels(std::move(rows)) {}
+
+    char at(int dz, int x) const {
+        const int i = dz - lowest;
+        return i >= 0 && i < static_cast<int>(levels.size()) ? levels[i][x] : '#';
+    }
+    std::vector<light::Cell> cells(int dz) const {
+        std::vector<light::Cell> out(w);
+        for (int x = 0; x < w; ++x) {
+            const char ch = at(dz, x);
+            out[x].opaque = ch == '#';
+            out[x].hidden = ch == 'h' || ch == 'o';
+            if (ch == 'T') out[x].emitter = fixtures::emitter(fixtures::STAND);
+            if (ch == 'M') out[x].emitter = light::magma();
+        }
+        return out;
+    }
+    std::vector<light::Cell> view() {
+        std::vector<light::Cell> v = cells(0);
+        vertical::apply(
+            w, 1, v,
+            [&](int dz) {
+                std::vector<char> holes(w);
+                for (int x = 0; x < w; ++x)
+                    holes[x] = at(dz, x) == ' ';
+                return holes;
+            },
+            [&](int dz) {
+                asked.push_back(dz);
+                return cells(dz);
+            });
+        return v;
+    }
+    float lit(int x) { return light::solve(w, 1, view(), light::Rgb{})[x].r; }
+};
+
+void vertical_shapes() {
+    using vertical::Shape;
+    CHECK(vertical::opaque(Shape::Wall) && !vertical::opaque(Shape::Fortification));
+    CHECK(!vertical::open_floor(Shape::Fortification) && !vertical::open_floor(Shape::Other));
+    CHECK(vertical::open_floor(Shape::Open) && vertical::open_floor(Shape::DownStair));
+    std::vector<light::Cell> cells(5);
+    cells[0].emitter = light::fire();
+    cells[2].opaque = vertical::opaque(Shape::Fortification);
+    CHECK(light::solve(5, 1, cells, light::Rgb{})[4].r > 0);
+    CHECK(bounce::solve(5, 1, cells, light::solve(5, 1, cells, light::Rgb{}), 20)[3].r > 0);
+}
+
+void vertical_downward() {
+    const float one = Stack(0, {"..........", "T. ......."}).lit(2);
+    CHECK(one > 0.3f);
+    CHECK(one < 0.75f);
+    CHECK(Stack(0, {"..........", "T. ......."}).lit(5) > 0); // spreads from the opening
+    CHECK(Stack(0, {"..........", "T........."}).lit(2) == 0); // solid floor
+    CHECK(Stack(0, {"..........", "T.c......."}).lit(2) == 0); // hatch or bridge
+    CHECK(Stack(0, {"..........", "T.o......."}).lit(2) == 0); // hidden opening
+    CHECK(Stack(0, {"..h.......", "T. ......."}).lit(2) == 0); // hidden below
+    CHECK(Stack(0, {"..........", "h. ......."}).lit(2) == 0);
+    CHECK(Stack(0, {"..#.......", "T. ......."}).lit(1) == 0); // wall under the hole
+}
+
+void vertical_shaft() {
+    float last = 1;
+    for (int depth = 1; depth <= vertical::LEVELS; ++depth) {
+        std::vector<std::string> rows{"....."};
+        for (int k = 1; k < depth; ++k)
+            rows.push_back("## ##");
+        rows.push_back(".T ..");
+        const float down = Stack(0, rows).lit(2);
+        CHECK(down > 0.15f && down < last);
+        last = down;
+    }
+    last = 1;
+    for (int depth = 1; depth <= vertical::LEVELS; ++depth) {
+        std::vector<std::string> rows{".T..."};
+        for (int k = 1; k < depth; ++k)
+            rows.push_back("## ##");
+        rows.push_back(".. ..");
+        const float up = Stack(-depth, rows).lit(2);
+        CHECK(up > 0.15f && up < last);
+        last = up;
+    }
+    CHECK(Stack(-2, {".T...", "##.##", ".. .."}).lit(2) == 0); // floor half way
+}
+
+void vertical_upward() {
+    CHECK(Stack(-1, {"T....", ".. .."}).lit(2) > 0.3f);
+    CHECK(Stack(-1, {"T....", "..c.."}).lit(2) == 0);
+    CHECK(Stack(-1, {"T....", "..o.."}).lit(2) == 0);
+    CHECK(Stack(-1, {"T.h..", ".. .."}).lit(2) == 0);
+    // Light does not go down a hole and come back up another.
+    CHECK(Stack(-1, {".....", "T . ."}).lit(3) == Stack(0, {"T . ."}).lit(3));
+    // Nothing is read without an opening.
+    Stack closed(-1, {"T....", ".....", "T...."});
+    closed.view();
+    CHECK(closed.asked.empty());
+}
+
+// Magma already seen from above keeps its own emitter, and nothing is added.
+void vertical_magma_once() {
+    Stack s(-1, {"..M..", ".. .."});
+    std::vector<light::Cell> v = s.cells(0);
+    v[2].emitter = light::magma(1);
+    vertical::apply(
+        5, 1, v, [&](int dz) { return std::vector<char>{0, 0, char(dz == 0), 0, 0}; },
+        [&](int dz) { return s.cells(dz); });
+    CHECK(v[2].emitter == light::magma(1));
+    for (int x : {0, 1, 3, 4})
+        CHECK(v[x].emitter.radius == 0);
+    const glow::Scene g = glow::build(5, 1, v, 0, 0);
+    CHECK(g.lights.size() == 1);
+}
+
+void vertical_glow() {
+    const glow::Scene g = glow::build(6, 1, Stack(-1, {"...T..", "...  ."}).view(), 0, 0);
+    CHECK(g.lights.size() == 1 && g.lights[0].fire && !g.lights[0].fixture);
+    for (const std::uint32_t texel : g.texels)
+        CHECK((texel >> 24) == 0);
+}
+
+// A large view: rooms with torches on seven levels, joined by openings.
+void vertical_timing(const char *name, int view_w, int view_h, int spacing) {
+    const int pad = light::MAX_RADIUS + 1 + vertical::PAD;
+    const int w = view_w + 2 * pad, h = view_h + 2 * pad;
+    std::vector<light::Cell> level(static_cast<size_t>(w) * h);
+    std::vector<char> holes(level.size(), 0);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            const int i = y * w + x;
+            level[i].opaque = (x % 12 == 0 && y % 12 != 6) || (y % 12 == 0 && x % 12 != 6);
+            if (x % 12 == 3 && y % 12 == 3)
+                level[i].emitter = fixtures::emitter(fixtures::STAND);
+            holes[i] = !level[i].opaque && x % spacing < 3 && y % spacing < 3 &&
+                       level[i].emitter.radius == 0;
+        }
+    double best = 1e9;
+    size_t added = 0;
+    for (int run = 0; run < 5; ++run) {
+        std::vector<light::Cell> v = level;
+        const auto t0 = std::chrono::steady_clock::now();
+        vertical::apply(
+            w, h, v, [&](int) { return holes; }, [&](int) { return level; });
+        const auto t1 = std::chrono::steady_clock::now();
+        const auto out = light::solve(w, h, v, AMBIENT);
+        const auto t2 = std::chrono::steady_clock::now();
+        const double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+        if (ms < best)
+            best = ms;
+        added = 0;
+        for (const light::Cell &c : v)
+            added += c.emitter.source == light::Source::Shaft;
+        if (run == 4)
+            std::printf("timing vertical %dx%d, %s: levels %.2f ms (best of 5), then viewed "
+                        "level %.2f ms, %zu secondary emitters\n", w, h, name, best,
+                        std::chrono::duration<double, std::milli>(t2 - t1).count(), added);
+        CHECK(out.size() == v.size());
+    }
+}
+
 } // namespace
 
 int main() {
+    vertical_shapes();
+    vertical_downward();
+    vertical_shaft();
+    vertical_upward();
+    vertical_magma_once();
+    vertical_glow();
+    vertical_timing("few openings", 200, 120, 24);
+    vertical_timing("many openings", 200, 120, 6);
+    fixture_names();
+    fixture_lights();
+    raised_bridges();
+    lake_lights();
+    bounce_entrance();
     bounce_round_a_corner();
     bounce_sealed_room();
     bounce_diagonal_corner();

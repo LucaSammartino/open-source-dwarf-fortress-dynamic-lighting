@@ -1,0 +1,160 @@
+// df-lighting: light between z-levels. Plain C++, no DFHack includes.
+//
+// The levels around the viewed one are solved by themselves, and what reaches an
+// opening is passed on, dimmer, as a secondary emitter on the other side. Light
+// from above is carried down level by level, light from below up, so it never
+// bounces back and forth.
+#pragma once
+
+#include "light.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <vector>
+
+namespace vertical {
+
+constexpr int LEVELS = 3;      // levels looked at above and below the viewed one
+constexpr float KEEP = 0.75f;  // share of the light that gets through one level
+constexpr int MIN_RADIUS = 2;  // fainter secondary lights are dropped
+// Tiles to read beyond the snapshot margin: light may travel sideways on every
+// level, and scrolling should not change what comes through.
+constexpr int PAD = 12;
+
+// What matters of a tile's shape.
+enum class Shape { Other, Wall, Fortification, Open, DownStair };
+
+// Fortifications are walls that arrows, and light, pass through.
+inline bool opaque(Shape s) { return s == Shape::Wall; }
+
+// No floor: light passes between this tile and the one below it.
+inline bool open_floor(Shape s) { return s == Shape::Open || s == Shape::DownStair; }
+
+// The light that gets through an opening where "arriving" falls on it.
+inline light::Emitter pass(const light::Rgb &arriving, float receiver_transmission = 1) {
+    const light::Rgb c{arriving.r * KEEP, arriving.g * KEEP, arriving.b * KEEP};
+    const float peak = std::max({c.r, c.g, c.b}) * receiver_transmission;
+    const int radius = std::min(light::MAX_RADIUS,
+                                static_cast<int>(peak * light::MAX_RADIUS + 0.01f));
+    if (radius < MIN_RADIUS)
+        return {};
+    return {c, radius, light::Source::Shaft};
+}
+
+namespace detail {
+
+inline bool receives(const light::Cell &c) {
+    return !c.hidden && !c.opaque && !c.sky && c.emitter.radius == 0;
+}
+
+inline bool any_light(const std::vector<light::Cell> &cells) {
+    for (const light::Cell &c : cells)
+        if (!c.hidden && (c.sky || c.emitter.radius > 0))
+            return true;
+    return false;
+}
+
+// Adds to "into" the light of level "from" that passes the openings. hole is the
+// floor of whichever of the two levels is the upper one.
+inline void transfer(int w, int h, const std::vector<light::Cell> &from,
+                     const std::vector<char> &hole, const std::vector<light::Cell> &to,
+                     std::vector<light::Emitter> &into) {
+    if (!any_light(from))
+        return;
+    const std::vector<light::Rgb> lit = light::solve(w, h, from, light::Rgb{});
+    for (size_t i = 0; i < to.size(); ++i) {
+        if (!hole[i] || from[i].hidden || from[i].opaque || !receives(to[i]))
+            continue;
+        const light::Emitter e = pass(lit[i], to[i].transmission);
+        const light::Rgb &old = into[i].color;
+        if (e.radius > 0 && std::max({e.color.r, e.color.g, e.color.b}) >
+                                std::max({old.r, old.g, old.b}))
+            into[i] = e;
+    }
+}
+
+inline void inject(std::vector<light::Cell> &cells, const std::vector<light::Emitter> &add) {
+    for (size_t i = 0; i < cells.size(); ++i)
+        if (add[i].radius > 0)
+            cells[i].emitter = add[i];
+}
+
+inline bool any(const std::vector<char> &v) {
+    return std::find(v.begin(), v.end(), char(1)) != v.end();
+}
+
+inline bool connects(const std::vector<char> &hole, const std::vector<light::Cell> &view) {
+    for (size_t i = 0; i < view.size(); ++i)
+        if (hole[i] && receives(view[i]))
+            return true;
+    return false;
+}
+
+} // namespace detail
+
+// Adds to the viewed level's cells (row-major, w * h) the light that reaches it
+// from other levels. Levels are numbered relative to the viewed one, positive
+// upwards, and are only asked for when an opening makes them matter:
+//   holes(dz)  w * h flags, 1 where level dz has no floor (never on a hidden
+//              tile, or under a closed hatch or lowered bridge)
+//   cells(dz)  its cells, for dz != 0
+template <class Holes, class Cells>
+void apply(int w, int h, std::vector<light::Cell> &view, const Holes &holes, const Cells &cells) {
+    std::vector<light::Emitter> found(view.size());
+
+    // From above: through the floors of levels 1 to LEVELS.
+    {
+        std::vector<std::vector<char>> floor;
+        for (int k = 1; k <= LEVELS; ++k) {
+            std::vector<char> f = holes(k);
+            if (k == 1 ? !detail::connects(f, view) : !detail::any(f))
+                break;
+            floor.push_back(std::move(f));
+        }
+        std::vector<light::Cell> upper;
+        for (int k = static_cast<int>(floor.size()); k >= 1; --k) {
+            if (upper.empty())
+                upper = cells(k);
+            if (k == 1) {
+                detail::transfer(w, h, upper, floor[0], view, found);
+            } else {
+                std::vector<light::Cell> next = cells(k - 1);
+                std::vector<light::Emitter> add(view.size());
+                detail::transfer(w, h, upper, floor[k - 1], next, add);
+                detail::inject(next, add);
+                upper = std::move(next);
+            }
+        }
+    }
+
+    // From below: through the floors of the viewed level and those under it.
+    {
+        std::vector<std::vector<char>> floor{holes(0)};
+        if (detail::connects(floor[0], view)) {
+            for (int k = 1; k < LEVELS; ++k) {
+                std::vector<char> f = holes(-k);
+                if (!detail::any(f))
+                    break;
+                floor.push_back(std::move(f));
+            }
+            std::vector<light::Cell> lower;
+            for (int k = static_cast<int>(floor.size()); k >= 1; --k) {
+                if (lower.empty())
+                    lower = cells(-k);
+                if (k == 1) {
+                    detail::transfer(w, h, lower, floor[0], view, found);
+                } else {
+                    std::vector<light::Cell> next = cells(-(k - 1));
+                    std::vector<light::Emitter> add(view.size());
+                    detail::transfer(w, h, lower, floor[k - 1], next, add);
+                    detail::inject(next, add);
+                    lower = std::move(next);
+                }
+            }
+        }
+    }
+
+    detail::inject(view, found);
+}
+
+} // namespace vertical
