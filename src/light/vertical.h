@@ -92,69 +92,71 @@ inline bool connects(const std::vector<char> &hole, const std::vector<light::Cel
 
 } // namespace detail
 
+// The floors that light can pass when the viewed level is seen, nearest first.
+struct Openings {
+    std::vector<std::vector<char>> above; // of levels 1, 2, ...
+    std::vector<std::vector<char>> below; // of levels 0, -1, ...
+};
+
+// Levels are numbered relative to the viewed one, positive upwards. view is the
+// viewed level's cells. holes(dz) is w * h flags, 1 where level dz has no floor
+// (never on a hidden tile, or under a closed hatch or lowered bridge). Only the
+// levels that can matter are asked for.
+template <class Holes>
+Openings openings(const std::vector<light::Cell> &view, const Holes &holes) {
+    Openings o;
+    for (int k = 1; k <= LEVELS; ++k) {
+        std::vector<char> f = holes(k);
+        if (k == 1 ? !detail::connects(f, view) : !detail::any(f))
+            break;
+        o.above.push_back(std::move(f));
+    }
+    std::vector<char> own = holes(0);
+    if (detail::connects(own, view)) {
+        o.below.push_back(std::move(own));
+        for (int k = 1; k < LEVELS; ++k) {
+            std::vector<char> f = holes(-k);
+            if (!detail::any(f))
+                break;
+            o.below.push_back(std::move(f));
+        }
+    }
+    return o;
+}
+
 // Adds to the viewed level's cells (row-major, w * h) the light that reaches it
-// from other levels. Levels are numbered relative to the viewed one, positive
-// upwards, and are only asked for when an opening makes them matter:
-//   holes(dz)  w * h flags, 1 where level dz has no floor (never on a hidden
-//              tile, or under a closed hatch or lowered bridge)
-//   cells(dz)  its cells, for dz != 0
+// through the openings. cells(dz) gives the cells of level dz, and is asked for
+// levels 1 to above.size() and -1 to -below.size().
+template <class Cells>
+void apply_through(int w, int h, std::vector<light::Cell> &view, const Openings &o,
+                   const Cells &cells) {
+    std::vector<light::Emitter> found(view.size());
+    // direction is 1 for light from above, -1 for light from below.
+    const auto carry = [&](const std::vector<std::vector<char>> &floor, int direction) {
+        std::vector<light::Cell> far;
+        for (int k = static_cast<int>(floor.size()); k >= 1; --k) {
+            if (far.empty())
+                far = cells(direction * k);
+            if (k == 1) {
+                detail::transfer(w, h, far, floor[0], view, found);
+            } else {
+                std::vector<light::Cell> next = cells(direction * (k - 1));
+                std::vector<light::Emitter> add(view.size());
+                detail::transfer(w, h, far, floor[k - 1], next, add);
+                detail::inject(next, add);
+                far = std::move(next);
+            }
+        }
+    };
+    carry(o.above, 1);
+    carry(o.below, -1);
+    detail::inject(view, found);
+}
+
+// Both steps at once.
 template <class Holes, class Cells>
 void apply(int w, int h, std::vector<light::Cell> &view, const Holes &holes, const Cells &cells) {
-    std::vector<light::Emitter> found(view.size());
-
-    // From above: through the floors of levels 1 to LEVELS.
-    {
-        std::vector<std::vector<char>> floor;
-        for (int k = 1; k <= LEVELS; ++k) {
-            std::vector<char> f = holes(k);
-            if (k == 1 ? !detail::connects(f, view) : !detail::any(f))
-                break;
-            floor.push_back(std::move(f));
-        }
-        std::vector<light::Cell> upper;
-        for (int k = static_cast<int>(floor.size()); k >= 1; --k) {
-            if (upper.empty())
-                upper = cells(k);
-            if (k == 1) {
-                detail::transfer(w, h, upper, floor[0], view, found);
-            } else {
-                std::vector<light::Cell> next = cells(k - 1);
-                std::vector<light::Emitter> add(view.size());
-                detail::transfer(w, h, upper, floor[k - 1], next, add);
-                detail::inject(next, add);
-                upper = std::move(next);
-            }
-        }
-    }
-
-    // From below: through the floors of the viewed level and those under it.
-    {
-        std::vector<std::vector<char>> floor{holes(0)};
-        if (detail::connects(floor[0], view)) {
-            for (int k = 1; k < LEVELS; ++k) {
-                std::vector<char> f = holes(-k);
-                if (!detail::any(f))
-                    break;
-                floor.push_back(std::move(f));
-            }
-            std::vector<light::Cell> lower;
-            for (int k = static_cast<int>(floor.size()); k >= 1; --k) {
-                if (lower.empty())
-                    lower = cells(-k);
-                if (k == 1) {
-                    detail::transfer(w, h, lower, floor[0], view, found);
-                } else {
-                    std::vector<light::Cell> next = cells(-(k - 1));
-                    std::vector<light::Emitter> add(view.size());
-                    detail::transfer(w, h, lower, floor[k - 1], next, add);
-                    detail::inject(next, add);
-                    lower = std::move(next);
-                }
-            }
-        }
-    }
-
-    detail::inject(view, found);
+    apply_through(w, h, view, openings(view, holes), cells);
 }
 
 } // namespace vertical

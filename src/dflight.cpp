@@ -1,7 +1,8 @@
 // df-lighting: open-source lighting for Dwarf Fortress, as a DFHack plugin.
 //
-// Threads: the map is read and lit in plugin_onupdate (core thread). The render
-// thread only draws from the last published snapshot.
+// Threads: the map is read in plugin_onupdate (core thread) and copied into a
+// job. A worker thread lights the copy (compose.h), the core thread publishes the
+// result, and the render thread only draws from the last published snapshot.
 //
 // The glow pass uses Direct3D 9 or SDL2 over the same map snapshot.
 
@@ -40,6 +41,7 @@
 
 #include "bounce.h"
 #include "clouds_sdl.h"
+#include "compose.h"
 #include "fixtures.h"
 #include "fungi.h"
 #include "gameplay.h"
@@ -54,6 +56,7 @@
 #include "sun_shadow_sdl.h"
 #include "vertical.h"
 #include "water_sdl.h"
+#include "worker.h"
 
 #include <SDL_render.h>
 
@@ -111,26 +114,7 @@ decltype(&SDL_RenderGetViewport) get_viewport = nullptr;
 decltype(&SDL_RenderIsClipEnabled) is_clip_enabled = nullptr;
 decltype(&SDL_RenderGetClipRect) get_clip_rect = nullptr;
 
-// Light for a rectangle of world tiles on one z-level. Immutable once published.
-struct Snapshot {
-    int x0, y0, z, w, h;
-    std::vector<light::Rgb> light;
-    std::vector<char> rock; // walls and undiscovered tiles not open to the sky
-    std::vector<char> contact; // for contact shading: 1 wall, 2 floor under a roof
-    std::vector<std::pair<int, int>> chandeliers; // world x, y
-    glow::Scene glow; // empty while the glow pass is off
-    std::shared_ptr<const sun_shadow::Image> shadows;
-    std::shared_ptr<const clouds::Scene> atmosphere;
-    precip::Field particles;
-    water::Scene water;
-
-    bool operator==(const Snapshot &o) const {
-        return x0 == o.x0 && y0 == o.y0 && z == o.z && w == o.w && h == o.h && light == o.light &&
-               rock == o.rock && contact == o.contact && chandeliers == o.chandeliers && glow == o.glow &&
-               shadows == o.shadows && atmosphere == o.atmosphere && particles == o.particles &&
-               water == o.water;
-    }
-};
+using compose::Snapshot;
 
 std::mutex snapshot_mutex;
 std::shared_ptr<const Snapshot> snapshot; // guarded by snapshot_mutex
@@ -190,27 +174,21 @@ bool dirty = true;
 std::chrono::steady_clock::time_point last_update;
 double last_build_ms = 0, worst_build_ms = 0;
 constexpr auto UPDATE_INTERVAL = std::chrono::milliseconds(100);
+// While the game stands still only an edit can change the map (a script, reveal,
+// a building placed). Looking for one costs as much as reading the map, so just
+// read it now and then.
+constexpr auto PAUSED_INTERVAL = std::chrono::milliseconds(1000);
+std::int64_t last_tick = -1;
 
 // One more than the longest light, so emitters just off screen are complete.
 constexpr int MARGIN = light::MAX_RADIUS + 1;
 constexpr int MAGMA_LOOK_DOWN = 3;
 
-// Core thread only: the last bounce solution and the tiles it was made from.
-struct BounceCache {
-    int w = 0, h = 0;
-    float reach = 0;
-    std::vector<light::Cell> cells;
-    std::vector<light::Rgb> direct, field;
-} bounce_cache;
-
-// Core thread only. Reuse the raster across lighting updates and glow flicker.
-struct ShadowCache {
-    int z = -1;
-    sun_shadow::Step sun;
-    sun_shadow::Geometry geometry{};
-    std::shared_ptr<const sun_shadow::Image> image;
-} shadow_cache;
-std::shared_ptr<const clouds::Scene> atmosphere_cache; // core thread only
+// Core thread only; made on first use, destroyed (and joined) on disable. A plain
+// pointer, so that process exit runs no destructor for a thread already gone.
+compose::Worker *worker = nullptr;
+std::uint64_t epoch = 1; // jobs from before the last unload are discarded
+std::uint64_t input_revision = 0; // advances on lighting changes, independently of the view
 
 // Core thread only: fixtures made by "dflight testlight", kept in memory.
 struct TestLight {
@@ -449,25 +427,38 @@ float lower_transmission(const df::map_block *block, int x, int y, FlowFactors &
 }
 
 // DF flags trees, and the ground under them, as not outside, yet no roof is there.
-bool open_sky(df::tile_designation des, df::tiletype tt, int x, int y, int z) {
+// above is the block one level up, or null.
+bool open_sky(df::tile_designation des, df::tiletype tt, int x, int y, const df::map_block *above) {
     if (des.bits.outside)
         return true;
     if (des.bits.subterranean)
         return false;
     if (tileMaterial(tt) == df::tiletype_material::TREE)
         return true;
-    const df::tiletype *above = Maps::getTileType(x, y, z + 1);
-    return above && tileMaterial(*above) == df::tiletype_material::TREE;
+    return above && tileMaterial(above->tiletype[x & 15][y & 15]) == df::tiletype_material::TREE;
 }
 
-light::Cell read_cell(int x, int y, int z, const std::set<df::coord> &covers,
-                      FlowFactors *below_factors) {
-    light::Cell cell;
-    df::map_block *block = Maps::getTileBlock(x, y, z);
-    if (!block) {
-        cell.hidden = true;
-        return cell;
+// A block and those under it, looked up once each, even across a full ocean.
+class BlockStack {
+    const df::coord origin;
+    std::array<std::optional<const df::map_block *>,
+               std::max(MAGMA_LOOK_DOWN + 1, water::MAX_DEPTH_BELOW + 2)> blocks;
+
+public:
+    explicit BlockStack(const df::map_block *top) : origin(top->map_pos) { blocks[0] = top; }
+
+    const df::map_block *at(int depth) {
+        auto &block = blocks[depth];
+        if (!block)
+            block = Maps::getTileBlock(origin.x, origin.y, origin.z - depth);
+        return *block;
     }
+};
+
+light::Cell read_cell(BlockStack &blocks, const df::map_block *above, int x, int y, int z,
+                      const std::set<df::coord> &covers, FlowFactors *below_factors) {
+    light::Cell cell;
+    const df::map_block *block = blocks.at(0);
     const df::tiletype tt = block->tiletype[x & 15][y & 15];
     const df::tile_designation des = block->designation[x & 15][y & 15];
     cell.hidden = des.bits.hidden;
@@ -476,7 +467,7 @@ light::Cell read_cell(int x, int y, int z, const std::set<df::coord> &covers,
 
     const auto shape = shape_of(tt);
     cell.opaque = vertical::opaque(shape);
-    cell.sky = open_sky(des, tt, x, y, z);
+    cell.sky = open_sky(des, tt, x, y, above);
     cell.transmission = gameplay::water_transmission(des);
     const auto material = tileMaterial(tt);
     if (material == df::tiletype_material::FIRE || material == df::tiletype_material::CAMPFIRE) {
@@ -489,7 +480,7 @@ light::Cell read_cell(int x, int y, int z, const std::set<df::coord> &covers,
         for (int depth = 1; depth <= MAGMA_LOOK_DOWN; ++depth) {
             if (covers.count(df::coord(x, y, z - depth + 1)))
                 break;
-            df::map_block *below = Maps::getTileBlock(x, y, z - depth);
+            const df::map_block *below = blocks.at(depth);
             if (!below)
                 break;
             const df::tile_designation below_des = below->designation[x & 15][y & 15];
@@ -513,6 +504,16 @@ light::Cell read_cell(int x, int y, int z, const std::set<df::coord> &covers,
 struct Area {
     int x0, y0, z, w, h;
 };
+
+// Calls visit for each block that overlaps the area, with the part [x0, x1) x
+// [y0, y1) of it that lies inside. The block is null where the map has none.
+template <typename Visit>
+void for_blocks(const Area &a, const Visit &visit) {
+    for (int by = a.y0 & ~15; by < a.y0 + a.h; by += 16)
+        for (int bx = a.x0 & ~15; bx < a.x0 + a.w; bx += 16)
+            visit(Maps::getTileBlock(bx, by, a.z), std::max(bx, a.x0), std::max(by, a.y0),
+                  std::min(bx + 16, a.x0 + a.w), std::min(by + 16, a.y0 + a.h));
+}
 
 // One pass for fires and light-absorbing flows.
 void add_flows(std::vector<light::Cell> &cells, const Area &s) {
@@ -689,39 +690,46 @@ void read_shadow_trees(sun_shadow::Geometry &scene, const sun_shadow::Rect &boun
     }
 }
 
-sun_shadow::Geometry read_shadow_geometry(const View &view) {
+sun_shadow::Geometry read_shadow_geometry(const sun_shadow::Rect &area, int z) {
     using sun_shadow::Rect;
     const Rect map{0, 0, world->map.x_count, world->map.y_count};
-    const Rect screen{view.x, view.y, view.w, view.h};
     // An extra tile of texture keeps filtering world-aligned at clipping edges.
-    sun_shadow::Geometry scene{{view.x - 1, view.y - 1, view.w + 2, view.h + 2}, {}, {}};
-    const Rect visible = sun_shadow::intersect(map, screen);
+    sun_shadow::Geometry scene{{area.x - 1, area.y - 1, area.w + 2, area.h + 2}, {}, {}};
+    const Rect visible = sun_shadow::intersect(map, area);
     if (visible.w <= 0 || visible.h <= 0)
         return scene;
 
     constexpr int pad = sun_shadow::HALO;
     const Rect bounds = sun_shadow::intersect(map, {scene.view.x - pad, scene.view.y - pad,
         scene.view.w + 2 * pad, scene.view.h + 2 * pad});
-    ShadowBlocks blocks(bounds, view.z);
+    ShadowBlocks blocks(bounds, z);
     std::vector<std::uint8_t> receivers(static_cast<size_t>(visible.w) * visible.h);
     const auto receiver_at = [&](int x, int y) -> std::uint8_t & {
         return receivers[(y - visible.y) * visible.w + x - visible.x];
     };
     bool outdoors = false;
-    for (int y = visible.y; y < visible.y + visible.h; ++y) {
-        for (int x = visible.x; x < visible.x + visible.w; ++x) {
-            const auto *block = blocks.get(x, y, 0);
+    for (int by = visible.y & ~15; by < visible.y + visible.h; by += 16) {
+        for (int bx = visible.x & ~15; bx < visible.x + visible.w; bx += 16) {
+            const Rect part = sun_shadow::intersect(visible, {bx, by, 16, 16});
+            const auto *block = blocks.get(part.x, part.y, 0);
             if (!block)
                 continue;
-            const auto des = block->designation[x & 15][y & 15];
-            const auto tt = block->tiletype[x & 15][y & 15];
-            // Trunks take shadows too, or they show as bright squares inside them.
-            const bool tree = tileMaterial(tt) == df::tiletype_material::TREE;
-            if (open_sky(des, tt, x, y, view.z) && !des.bits.hidden && !des.bits.subterranean) {
-                const auto shape = tileShape(tt);
-                receiver_at(x, y) = tree || tileShapeBasic(shape) != df::tiletype_shape_basic::Wall ||
-                                    shape == df::tiletype_shape::FORTIFICATION;
-                outdoors |= receiver_at(x, y) != 0;
+            const auto *above = blocks.get(part.x, part.y, 1);
+            for (int x = part.x; x < part.x + part.w; ++x) {
+                for (int y = part.y; y < part.y + part.h; ++y) {
+                    const auto des = block->designation[x & 15][y & 15];
+                    const auto tt = block->tiletype[x & 15][y & 15];
+                    // Trunks take shadows too, or they show as bright squares inside them.
+                    const bool tree = tileMaterial(tt) == df::tiletype_material::TREE;
+                    if (open_sky(des, tt, x, y, above) && !des.bits.hidden &&
+                        !des.bits.subterranean) {
+                        const auto shape = tileShape(tt);
+                        receiver_at(x, y) = tree ||
+                            tileShapeBasic(shape) != df::tiletype_shape_basic::Wall ||
+                            shape == df::tiletype_shape::FORTIFICATION;
+                        outdoors |= receiver_at(x, y) != 0;
+                    }
+                }
             }
         }
     }
@@ -729,9 +737,9 @@ sun_shadow::Geometry read_shadow_geometry(const View &view) {
         return scene;
 
     std::vector<std::uint8_t> walls(static_cast<size_t>(bounds.w) * bounds.h);
-    visit_blockers(view.z, [&](int x, int y) {
+    visit_blockers(z, [&](int x, int y) {
         if (x >= bounds.x && y >= bounds.y && x < bounds.x + bounds.w && y < bounds.y + bounds.h &&
-            Maps::isTileVisible(x, y, view.z)) {
+            Maps::isTileVisible(x, y, z)) {
             walls[(y - bounds.y) * bounds.w + x - bounds.x] = 1;
             if (x >= visible.x && y >= visible.y && x < visible.x + visible.w && y < visible.y + visible.h)
                 receiver_at(x, y) = 0;
@@ -770,27 +778,8 @@ sun_shadow::Geometry read_shadow_geometry(const View &view) {
     sun_shadow::rectangles(bounds, walls, [&](const Rect &r, std::uint8_t height) {
         scene.casters.push_back({r, 0, 2 * height});
     });
-    read_shadow_trees(scene, bounds, view.z);
+    read_shadow_trees(scene, bounds, z);
     return scene;
-}
-
-std::shared_ptr<const sun_shadow::Image> update_shadows(const View &view, const sky::State &sun) {
-    const auto step = sun_shadow::quantize(sun);
-    if (!step.opacity) {
-        shadow_cache = {};
-        return nullptr;
-    }
-    auto geometry = read_shadow_geometry(view);
-    if (shadow_cache.z != view.z || !(shadow_cache.sun == step) ||
-        !(shadow_cache.geometry == geometry)) {
-        shadow_cache.z = view.z;
-        shadow_cache.sun = step;
-        shadow_cache.geometry = std::move(geometry);
-        auto image = sun_shadow::rasterize(shadow_cache.geometry, step);
-        shadow_cache.image = image.pixels.empty() ? nullptr :
-            std::make_shared<const sun_shadow::Image>(std::move(image));
-    }
-    return shadow_cache.image;
 }
 
 // KINDS for other workshops, and when the world has no such building definition.
@@ -833,17 +822,27 @@ std::vector<light::Cell> read_level(const Area &a, const std::set<df::coord> &co
     FlowFactors below_factors;
     const auto outside = sky::outdoor_color(sun);
     const auto spill = sky::spill_daylight(outside);
-    for (int y = 0; y < a.h; ++y)
-        for (int x = 0; x < a.w; ++x) {
-            auto &cell = cells[y * a.w + x];
-            cell = read_cell(a.x0 + x, a.y0 + y, a.z, covers,
-                             chandeliers ? &below_factors : nullptr);
-            if (config.daynight && cell.sky) {
-                cell.sky_color = outside;
-                if (!cell.opaque)
-                    cell.sky_spill = spill;
-            }
+    for_blocks(a, [&](const df::map_block *block, int x0, int y0, int x1, int y1) {
+        if (!block) {
+            for (int y = y0; y < y1; ++y)
+                for (int x = x0; x < x1; ++x)
+                    cells[(y - a.y0) * a.w + x - a.x0].hidden = true;
+            return;
         }
+        BlockStack blocks(block);
+        const df::map_block *above = Maps::getTileBlock(x0, y0, a.z + 1);
+        for (int y = y0; y < y1; ++y)
+            for (int x = x0; x < x1; ++x) {
+                auto &cell = cells[(y - a.y0) * a.w + x - a.x0];
+                cell = read_cell(blocks, above, x, y, a.z, covers,
+                                 chandeliers ? &below_factors : nullptr);
+                if (config.daynight && cell.sky) {
+                    cell.sky_color = outside;
+                    if (!cell.opaque)
+                        cell.sky_spill = spill;
+                }
+            }
+    });
     add_flows(cells, a);
     visit_blockers(a.z, [&](int x, int y) {
         if (auto *cell = cell_at(cells, a, x, y))
@@ -857,36 +856,31 @@ std::vector<light::Cell> read_level(const Area &a, const std::set<df::coord> &co
 // Where a level has no floor, for vertical::apply.
 std::vector<char> read_holes(const Area &a, const std::set<df::coord> &covers) {
     std::vector<char> holes(static_cast<size_t>(a.w) * a.h, 0);
-    for (int y = 0; y < a.h; ++y)
-        for (int x = 0; x < a.w; ++x) {
-            const int wx = a.x0 + x, wy = a.y0 + y;
-            df::map_block *block = Maps::getTileBlock(wx, wy, a.z);
-            if (block && !block->designation[wx & 15][wy & 15].bits.hidden &&
-                vertical::open_floor(shape_of(block->tiletype[wx & 15][wy & 15])) &&
-                !covers.count(df::coord(wx, wy, a.z)))
-                holes[y * a.w + x] = 1;
-        }
+    for_blocks(a, [&](const df::map_block *block, int x0, int y0, int x1, int y1) {
+        if (!block)
+            return;
+        for (int y = y0; y < y1; ++y)
+            for (int x = x0; x < x1; ++x)
+                if (!block->designation[x & 15][y & 15].bits.hidden &&
+                    vertical::open_floor(shape_of(block->tiletype[x & 15][y & 15])) &&
+                    !covers.count(df::coord(x, y, a.z)))
+                    holes[(y - a.y0) * a.w + x - a.x0] = 1;
+    });
     return holes;
-}
-
-void fill_rock(Snapshot &s, const std::vector<light::Cell> &cells) {
-    s.rock.resize(cells.size());
-    s.contact.resize(cells.size());
-    for (size_t i = 0; i < cells.size(); ++i) {
-        const light::Cell &c = cells[i];
-        s.rock[i] = (c.opaque || c.hidden) && !c.sky;
-        s.contact[i] = c.hidden ? 0 : c.opaque ? 1 : c.sky ? 0 : 2;
-    }
 }
 
 // Air temperature in DF units (10000 = 0 C) at the first outdoor tile in view.
 // region_map_entry::temperature is on another scale and must not be used here.
-int outdoor_temperature(const Snapshot &s) {
-    for (int y = std::max(0, s.y0); y < s.y0 + s.h; ++y)
-        for (int x = std::max(0, s.x0); x < s.x0 + s.w; ++x) {
-            const auto *block = Maps::getTileBlock(x, y, s.z);
-            if (block && block->designation[x & 15][y & 15].bits.outside)
-                return block->temperature_1[x & 15][y & 15];
+int outdoor_temperature(const compose::Job &job) {
+    const int end = job.x0 + job.w;
+    for (int y = std::max(0, job.y0); y < job.y0 + job.h; ++y)
+        for (int x = std::max(0, job.x0); x < end;) {
+            const int next = std::min(end, (x & ~15) + 16); // row by row, a block at a time
+            if (const auto *block = Maps::getTileBlock(x, y, job.z))
+                for (int i = x; i < next; ++i)
+                    if (block->designation[i & 15][y & 15].bits.outside)
+                        return block->temperature_1[i & 15][y & 15];
+            x = next;
         }
     return 10030;
 }
@@ -951,25 +945,7 @@ bool occupied(df::tile_occupancy occ) {
     return occ.bits.unit || occ.bits.unit_grounded || occ.bits.item;
 }
 
-// One lazy lookup per block and depth, even across a full ocean.
-class WaterBlocks {
-    const df::coord origin;
-    std::array<std::optional<const df::map_block *>, water::MAX_DEPTH_BELOW + 2> blocks;
-
-public:
-    explicit WaterBlocks(const df::map_block *surface) : origin(surface->map_pos) {
-        blocks[0] = surface;
-    }
-
-    const df::map_block *at(int depth) {
-        auto &block = blocks[depth];
-        if (!block)
-            block = Maps::getTileBlock(origin.x, origin.y, origin.z - depth);
-        return *block;
-    }
-};
-
-water::Cell read_water(WaterBlocks &blocks, df::tiletype tt, df::tile_designation des,
+water::Cell read_water(BlockStack &blocks, df::tiletype tt, df::tile_designation des,
                        int x, int y, int z, const std::set<df::coord> &covers) {
     const int lx = x & 15, ly = y & 15;
     const auto *block = blocks.at(0);
@@ -1028,101 +1004,75 @@ water::Cell read_water(WaterBlocks &blocks, df::tiletype tt, df::tile_designatio
     return cell;
 }
 
-void build_effects(Snapshot &s, const std::vector<light::Cell> &inner,
-                   const std::set<df::coord> &covers, const sky::State &sun,
-                   const sky::Weather &weather, const precip::Conditions &conditions,
-                   const light::Rgb &ambient, bool water_enabled) {
-    const bool particles = conditions.precip_intensity > 0 || conditions.firefly_intensity > 0;
-    const bool atmosphere = sdl_clouds_ready &&
-        (weather.kind == sky::WeatherKind::Fog ? config.fog :
-         weather.kind != sky::WeatherKind::Clear && config.clouds);
-    std::vector<std::uint8_t> outdoor;
-    std::vector<water::Cell> water_cells;
-    // Tree trunks block lamp light but stand under the same weather as the ground.
-    std::vector<light::Cell> open_air = inner;
-    if (particles || atmosphere || water_enabled) {
-        const int x0 = std::max(0, s.x0), y0 = std::max(0, s.y0);
-        const int x1 = std::min<int>(world->map.x_count, s.x0 + s.w);
-        const int y1 = std::min<int>(world->map.y_count, s.y0 + s.h);
-        for (int by = y0 & ~15; by < y1; by += 16) {
-            for (int bx = x0 & ~15; bx < x1; bx += 16) {
-                const auto *block = Maps::getTileBlock(bx, by, s.z);
-                if (!block)
-                    continue;
-                WaterBlocks water_blocks(block);
-                for (int y = std::max(by, y0); y < std::min(by + 16, y1); ++y) {
-                    for (int x = std::max(bx, x0); x < std::min(bx + 16, x1); ++x) {
-                        const size_t i = static_cast<size_t>(y - s.y0) * s.w + (x - s.x0);
-                        if (inner[i].hidden)
-                            continue;
-                        const auto des = block->designation[x & 15][y & 15];
-                        const auto tt = block->tiletype[x & 15][y & 15];
-                        if (inner[i].opaque) {
-                            if (!des.bits.subterranean &&
-                                tileMaterial(tt) == df::tiletype_material::TREE) {
-                                open_air[i].opaque = false;
-                                if (particles || atmosphere) {
-                                    if (outdoor.empty())
-                                        outdoor.resize(inner.size());
-                                    outdoor[i] = precip::TILE_OUTDOOR;
-                                }
+// What weather and water need from the map. inner: the snapshot's tiles.
+void scan_effects(compose::Job &job, const std::vector<light::Cell> &inner,
+                  const std::set<df::coord> &covers, bool water_enabled) {
+    const auto &conditions = job.conditions;
+    const bool open_air = conditions.precip_intensity > 0 || conditions.firefly_intensity > 0 ||
+                          job.atmosphere;
+    if (!open_air && !water_enabled)
+        return;
+    auto &outdoor = job.outdoor;
+    const int x0 = std::max(0, job.x0), y0 = std::max(0, job.y0);
+    const int x1 = std::min<int>(world->map.x_count, job.x0 + job.w);
+    const int y1 = std::min<int>(world->map.y_count, job.y0 + job.h);
+    for (int by = y0 & ~15; by < y1; by += 16) {
+        for (int bx = x0 & ~15; bx < x1; bx += 16) {
+            const auto *block = Maps::getTileBlock(bx, by, job.z);
+            if (!block)
+                continue;
+            BlockStack water_blocks(block);
+            const auto *above = open_air ? Maps::getTileBlock(bx, by, job.z + 1) : nullptr;
+            for (int y = std::max(by, y0); y < std::min(by + 16, y1); ++y) {
+                for (int x = std::max(bx, x0); x < std::min(bx + 16, x1); ++x) {
+                    const size_t i = static_cast<size_t>(y - job.y0) * job.w + (x - job.x0);
+                    if (inner[i].hidden)
+                        continue;
+                    const auto des = block->designation[x & 15][y & 15];
+                    const auto tt = block->tiletype[x & 15][y & 15];
+                    if (inner[i].opaque) {
+                        if (!des.bits.subterranean &&
+                            tileMaterial(tt) == df::tiletype_material::TREE) {
+                            job.trunks.push_back(i);
+                            if (open_air) {
+                                if (outdoor.empty())
+                                    outdoor.resize(inner.size());
+                                outdoor[i] = precip::TILE_OUTDOOR;
                             }
-                            continue;
                         }
-                        if ((particles || atmosphere) && !des.bits.subterranean &&
-                            open_sky(des, tt, x, y, s.z)) {
-                            if (outdoor.empty())
-                                outdoor.resize(inner.size());
-                            std::uint8_t flags = precip::TILE_OUTDOOR;
-                            if (conditions.precip_intensity > 0 &&
-                                (tileShapeBasic(tileShape(tt)) != df::tiletype_shape_basic::Open ||
-                                 des.bits.flow_size > 0))
-                                flags |= precip::TILE_GROUND;
-                            if (conditions.firefly_intensity > 0 && firefly_habitat(tt, des)) {
-                                flags |= precip::TILE_HABITAT;
-                                s.particles.any_habitat = true;
-                            }
-                            outdoor[i] = flags;
+                        continue;
+                    }
+                    if (open_air && !des.bits.subterranean && open_sky(des, tt, x, y, above)) {
+                        if (outdoor.empty())
+                            outdoor.resize(inner.size());
+                        std::uint8_t flags = precip::TILE_OUTDOOR;
+                        if (conditions.precip_intensity > 0 &&
+                            (tileShapeBasic(tileShape(tt)) != df::tiletype_shape_basic::Open ||
+                             des.bits.flow_size > 0))
+                            flags |= precip::TILE_GROUND;
+                        if (conditions.firefly_intensity > 0 && firefly_habitat(tt, des)) {
+                            flags |= precip::TILE_HABITAT;
+                            job.any_habitat = true;
                         }
-                        if (water_enabled) {
-                            const auto cell = read_water(water_blocks, tt, des, x, y, s.z, covers);
-                            if (cell.is_water()) {
-                                if (water_cells.empty())
-                                    water_cells.resize(inner.size());
-                                water_cells[i] = cell;
-                            }
+                        outdoor[i] = flags;
+                    }
+                    if (water_enabled) {
+                        const auto cell = read_water(water_blocks, tt, des, x, y, job.z, covers);
+                        if (cell.is_water()) {
+                            if (job.water_cells.empty())
+                                job.water_cells.resize(inner.size());
+                            job.water_cells[i] = cell;
                         }
                     }
                 }
             }
         }
     }
-    if (atmosphere && !outdoor.empty()) {
-        auto scene = clouds::build(s.w, s.h, open_air,s.x0, s.y0, weather, sun, nullptr, &outdoor);
-        if (!atmosphere_cache || !(*atmosphere_cache == scene))
-            atmosphere_cache = std::make_shared<const clouds::Scene>(std::move(scene));
-        s.atmosphere = atmosphere_cache;
-    } else {
-        atmosphere_cache.reset();
-    }
-    if (!outdoor.empty() && (conditions.precip_intensity > 0 || s.particles.any_habitat)) {
-        s.particles.x0 = s.x0;
-        s.particles.y0 = s.y0;
-        s.particles.z = s.z;
-        s.particles.w = s.w;
-        s.particles.h = s.h;
-        s.particles.tiles = std::move(outdoor);
-        s.particles.conditions = conditions;
-        s.particles.any_outdoor = true;
-    }
-    if (!water_cells.empty())
-        s.water = water::build(s.x0, s.y0, s.w, s.h, std::move(water_cells), inner,
-                               water::from_sky(sun, config.daynight), ambient);
 }
 
 // The glow of discovered cavern plants: trees, saplings, shrubs and floor
 // growth. Empty when there is none.
-std::vector<fungi::Tile> read_fungi(const Snapshot &s, const std::vector<light::Cell> &inner) {
+std::vector<fungi::Tile> read_fungi(const compose::Job &s, const std::vector<light::Cell> &inner) {
     std::vector<fungi::Tile> glowing;
     if (!world->map.column_index)
         return glowing;
@@ -1225,33 +1175,45 @@ std::vector<fungi::Tile> read_fungi(const Snapshot &s, const std::vector<light::
     return glowing;
 }
 
-std::shared_ptr<Snapshot> build_snapshot(const View &view) {
-    auto s = std::make_shared<Snapshot>();
-    s->x0 = view.x - MARGIN;
-    s->y0 = view.y - MARGIN;
-    s->z = view.z;
-    s->w = view.w + 2 * MARGIN;
-    s->h = view.h + 2 * MARGIN;
+std::int64_t game_tick() {
+    return static_cast<std::int64_t>(DF_GLOBAL_VALUE(cur_year, 0)) * sky::TICKS_PER_YEAR +
+           DF_GLOBAL_VALUE(cur_year_tick, 0);
+}
+
+// Copies out of the game everything the snapshot of a view is made from.
+compose::Job read_job(const View &view) {
+    compose::Job job;
+    job.epoch = epoch;
+    job.input_revision = input_revision;
+    job.x0 = view.x - MARGIN;
+    job.y0 = view.y - MARGIN;
+    job.z = view.z;
+    job.w = view.w + 2 * MARGIN;
+    job.h = view.h + 2 * MARGIN;
+
+    const auto tick = game_tick();
+    df::coord2d region_pos;
+    const auto *region = embark_region(region_pos);
+    job.weather = weather_override ? *weather_override : read_weather(region, region_pos);
+    job.sun = sky::sample(tick, job.weather, config.daylength,
+                          config.daynight ? time_override : std::optional<double>{0.5},
+                          config.night / 100.0f);
+    const auto &sun = job.sun;
+    if (!config.daynight)
+        job.sun.shadow_strength = 0;
+    job.daynight = config.daynight;
+    job.sun_step = sun_shadow::quantize(sun);
+    if (job.sun_step.opacity)
+        job.geometry = read_shadow_geometry({job.x0, job.y0, job.w, job.h}, job.z);
 
     // Bounce light needs to see further than the snapshot, which is cut out of
     // this larger area afterwards.
-    const auto tick = static_cast<std::int64_t>(DF_GLOBAL_VALUE(cur_year, 0)) * sky::TICKS_PER_YEAR +
-                      DF_GLOBAL_VALUE(cur_year_tick, 0);
-    df::coord2d region_pos;
-    const auto *region = embark_region(region_pos);
-    const auto weather = weather_override ? *weather_override : read_weather(region, region_pos);
-    auto sun = sky::sample(tick, weather, config.daylength,
-                           config.daynight ? time_override : std::optional<double>{0.5},
-                           config.night / 100.0f);
-    if (!config.daynight)
-        sun.shadow_strength = 0;
-    s->shadows = update_shadows(view, sun);
-    const float strength = bounce_percent.load() / 100.0f;
-    const bool glowing = glow_on && !glow_failed;
-    const bool bouncing = glowing && strength > 0;
-    const int pad = std::max(vertical::PAD, bouncing ? bounce::pad(strength) - MARGIN : 0);
-    const float reach = bounce::reach(strength);
-    const Area area{s->x0 - pad, s->y0 - pad, s->z, s->w + 2 * pad, s->h + 2 * pad};
+    job.bounce_strength = bounce_percent.load() / 100.0f;
+    job.glowing = glow_on && !glow_failed;
+    const bool bouncing = job.glowing && job.bounce_strength > 0;
+    const int pad = job.pad = std::max(vertical::PAD,
+        bouncing ? bounce::pad(job.bounce_strength) - MARGIN : 0);
+    const Area area{job.x0 - pad, job.y0 - pad, job.z, job.w + 2 * pad, job.h + 2 * pad};
 
     const int span = vertical::LEVELS * (config.visitors ? 2 : 1);
     const gameplay::Sources sources(area.x0, area.y0, area.w, area.h,
@@ -1266,16 +1228,21 @@ std::shared_ptr<Snapshot> build_snapshot(const View &view) {
         return a;
     };
     const auto read = [&](int z) {
-        return read_level(level(z), covers, z == area.z ? &s->chandeliers : nullptr, sources, sun);
+        return read_level(level(z), covers, z == area.z ? &job.chandeliers : nullptr, sources, sun);
     };
     using Cells = std::vector<light::Cell>;
-    Cells cells;
+    Cells &cells = job.cells;
     if (!sources.has_visitors()) {
         cells = read(area.z);
-        vertical::apply(area.w, area.h, cells,
-            [&](int dz) { return read_holes(level(area.z + dz), covers); },
-            [&](int dz) { return read(area.z + dz); });
+        job.openings = vertical::openings(cells,
+            [&](int dz) { return read_holes(level(area.z + dz), covers); });
+        for (int k = 1; k <= static_cast<int>(job.openings.above.size()); ++k)
+            job.levels.emplace(k, read(area.z + k));
+        for (int k = 1; k <= static_cast<int>(job.openings.below.size()); ++k)
+            job.levels.emplace(-k, read(area.z - k));
     } else {
+        // Whether a visitor needs a torch depends on the light solved without it,
+        // so this uncommon case solves the light between levels here.
         std::map<int, Cells> base;
         std::map<int, std::vector<char>> holes;
         const auto get_base = [&](int z) -> const Cells & {
@@ -1311,89 +1278,58 @@ std::shared_ptr<Snapshot> build_snapshot(const View &view) {
             [&](int dz) { return with_visitors(area.z + dz); });
     }
 
-    const light::Rgb ambient = light::ambient_color(ambient_percent.load() / 100.0f);
-    std::vector<light::Cell> inner(static_cast<size_t>(s->w) * s->h);
-    for (int y = 0; y < s->h; ++y)
-        for (int x = 0; x < s->w; ++x)
-            inner[y * s->w + x] = cells[(y + pad) * area.w + x + pad];
+    job.ambient = light::ambient_color(ambient_percent.load() / 100.0f);
+    // Only hidden and opaque are used below; light between levels changes neither.
+    std::vector<light::Cell> inner(static_cast<size_t>(job.w) * job.h);
+    for (int y = 0; y < job.h; ++y)
+        for (int x = 0; x < job.w; ++x)
+            inner[y * job.w + x] = cells[(y + pad) * area.w + x + pad];
 
-    const auto conditions = sdl_precip_ready && (config.rain || config.fireflies) ?
-        particle_conditions(tick, sun, weather, region, outdoor_temperature(*s)) :
-        precip::Conditions{};
-    build_effects(*s, inner, covers, sun, weather, conditions, ambient, water_enabled);
-    const auto fungus = config.fungi ? read_fungi(*s, inner) : std::vector<fungi::Tile>{};
-    const auto add_fungi = [&] { // after the tile light and glow scene are made
-        if (fungus.empty())
-            return;
-        fungi::apply(s->w, s->h, inner, fungus, s->x0, s->y0, s->light,
-                     glowing ? &s->glow : nullptr,
-                     sdl_precip_ready ? &s->particles.motes : nullptr);
-        if (s->particles.motes.empty())
-            return;
-        auto &field = s->particles;
-        field.x0 = s->x0;
-        field.y0 = s->y0;
-        field.z = s->z;
-        field.w = s->w;
-        field.h = s->h;
-        field.tiles.resize(inner.size());
-        for (size_t i = 0; i < inner.size(); ++i)
-            if (!inner[i].hidden && !inner[i].opaque)
-                field.tiles[i] |= precip::TILE_SEEN;
-    };
-
-    if (!bouncing) {
-        bounce_cache = {};
-        s->light = light::solve(s->w, s->h, inner, ambient);
-        fill_rock(*s, inner);
-        if (glowing) {
-            s->glow = glow::build(s->w, s->h, inner, s->x0, s->y0);
-            if (config.daynight)
-                s->glow.sky_dimming = 1.0f - 0.7f * sun.strength;
-        }
-        add_fungi();
-        return s;
-    }
-
-    // Solve again only when the tiles differ from last time.
-    if (bounce_cache.w != area.w || bounce_cache.h != area.h || bounce_cache.reach != reach ||
-        bounce_cache.cells != cells) {
-        bounce_cache.w = area.w;
-        bounce_cache.h = area.h;
-        bounce_cache.reach = reach;
-        bounce_cache.direct = light::solve(area.w, area.h, cells, light::Rgb{});
-        bounce_cache.field = bounce::solve(area.w, area.h, cells, bounce_cache.direct, reach);
-        bounce_cache.cells = cells;
-    }
-
-    // Light combines by max, so the ambient level can be applied afterwards.
-    s->light.resize(inner.size());
-    for (int y = 0; y < s->h; ++y)
-        for (int x = 0; x < s->w; ++x) {
-            const int from = (y + pad) * area.w + x + pad;
-            const light::Rgb &d = bounce_cache.direct[from];
-            s->light[y * s->w + x] = cells[from].sky ? d :
-                light::Rgb{std::max(d.r, ambient.r), std::max(d.g, ambient.g),
-                           std::max(d.b, ambient.b)};
-        }
-    fill_rock(*s, inner);
-    s->glow = glow::build(s->w, s->h, inner, s->x0, s->y0);
-    if (config.daynight)
-        s->glow.sky_dimming = 1.0f - 0.7f * sun.strength;
-    if (!s->glow.texels.empty())
-        s->glow.bounce =
-            bounce::pack(area.w, cells, bounce_cache.field, pad, pad, s->w, s->h);
-    add_fungi();
-    return s;
+    if (sdl_precip_ready && (config.rain || config.fireflies))
+        job.conditions = particle_conditions(tick, sun, job.weather, region,
+                                             outdoor_temperature(job));
+    job.atmosphere = sdl_clouds_ready &&
+        (job.weather.kind == sky::WeatherKind::Fog ? config.fog :
+         job.weather.kind != sky::WeatherKind::Clear && config.clouds);
+    job.motes = sdl_precip_ready;
+    scan_effects(job, inner, covers, water_enabled);
+    if (config.fungi)
+        job.fungus = read_fungi(job, inner);
+    return job;
 }
 
 void unload() {
     map_loaded = false;
     publish(nullptr);
-    bounce_cache = {};
-    shadow_cache = {};
-    atmosphere_cache.reset();
+    ++epoch; // whatever the worker still holds or computes is stale
     dirty = true;
+}
+
+void stop_worker() {
+    delete worker; // joins; the worker never waits for another thread
+    worker = nullptr;
+}
+
+// Whether a snapshot can light this view while a newer one is made.
+bool covers_view(const Snapshot &s, const View &view) {
+    const sun_shadow::Rect needed{view.x - 1, view.y - 1, view.w + 2, view.h + 2};
+    return s.z == view.z && sun_shadow::intersect({s.x0, s.y0, s.w, s.h}, needed) == needed &&
+           (!s.shadows || sun_shadow::intersect(s.shadows->view, needed) == needed);
+}
+
+// A finished job can still fit after a pan, even with a newer job queued.
+void publish_finished(const View &view) {
+    if (!worker)
+        return;
+    auto result = worker->take();
+    if (!result || result->epoch != epoch || result->input_revision != input_revision ||
+        !covers_view(*result->snapshot, view))
+        return;
+    const auto previous = current_snapshot();
+    if (previous && *previous == *result->snapshot)
+        return;
+    publish(std::move(result->snapshot));
+    request_redraw();
 }
 
 void update_lighting() {
@@ -1410,22 +1346,31 @@ void update_lighting() {
     if (!vp || vp->dim_x <= 0 || vp->dim_y <= 0)
         return;
     const View view{*window_x, *window_y, *window_z, vp->dim_x, vp->dim_y};
+    publish_finished(view);
     const auto now = std::chrono::steady_clock::now();
-    if (!dirty && view == last_view && now - last_update < UPDATE_INTERVAL)
+    const auto tick = game_tick();
+    const bool still = DF_GLOBAL_VALUE(pause_state, false) && tick == last_tick;
+    if (!dirty && view == last_view &&
+        now - last_update < (still ? PAUSED_INTERVAL : UPDATE_INTERVAL))
         return;
     last_view = view;
     last_update = now;
+    last_tick = tick;
     dirty = false;
 
-    std::shared_ptr<Snapshot> next = build_snapshot(view);
+    if (!worker)
+        worker = new compose::Worker;
+    const auto number = worker->submit(read_job(view));
+    // After a change of level, a zoom or a jump there is nothing right to show in
+    // the meantime, so wait for this one.
+    const auto s = current_snapshot();
+    if (!s || !covers_view(*s, view)) {
+        worker->wait(number, std::chrono::milliseconds(250));
+        publish_finished(view);
+    }
     last_build_ms =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - now).count();
     worst_build_ms = std::max(worst_build_ms, last_build_ms);
-    const auto previous = current_snapshot();
-    if (previous && *previous == *next)
-        return;
-    publish(std::move(next));
-    request_redraw();
 }
 
 // ---- Drawing (render thread) -----------------------------------------------
@@ -1844,6 +1789,11 @@ IMPLEMENT_VMETHOD_INTERPOSE(viewport_hook, update_full_viewport);
 
 // ---- Control ----------------------------------------------------------------
 
+void invalidate_lighting() {
+    ++input_revision;
+    dirty = true;
+}
+
 bool set_hook(color_ostream &out, bool enable) {
     if (enable == is_enabled)
         return true;
@@ -1857,6 +1807,7 @@ bool set_hook(color_ostream &out, bool enable) {
     } else {
         icons::disable();
         release_render(false);
+        stop_worker();
     }
     unload(); // the next update rebuilds from the current map
     request_redraw();
@@ -1921,7 +1872,7 @@ command_result test_light(color_ostream &out, const std::vector<std::string> &pa
                           test_lights.end());
         test_lights.push_back({kind, pos});
     }
-    dirty = true;
+    invalidate_lighting();
     request_redraw();
     out.print("dflight: {} test lights{}\n", test_lights.size(),
               is_enabled ? "" : " (shows after: enable dflight)");
@@ -1935,6 +1886,7 @@ void apply_settings(const settings::Values &values) {
     glow_backend = config.backend;
     glow_on = config.glow;
     gameplay::set_options({config.visitors, config.burnout});
+    invalidate_lighting();
 }
 
 bool store_settings(color_ostream &out, const settings::Values &values) {
@@ -2014,7 +1966,6 @@ command_result change_setting(color_ostream &out, const std::string &name, const
         out.print("dflight: glow {} ({})\n", next.glow ? "on" : "off",
                   settings::backend_name(next.backend));
     }
-    dirty = true;
     request_redraw();
     return CR_OK;
 }
@@ -2026,6 +1977,7 @@ command_result dflight(color_ostream &out, std::vector<std::string> &params) {
         return test_light(out, params);
     if (params.size() == 1 && params[0] == "test") {
         test_pattern = !test_pattern;
+        invalidate_lighting();
         request_redraw();
         out.print("dflight: test pattern {}\n", test_pattern ? "on" : "off");
         return CR_OK;
@@ -2038,7 +1990,7 @@ command_result dflight(color_ostream &out, std::vector<std::string> &params) {
             time_override = phase;
         else
             return CR_WRONG_USAGE;
-        dirty = true;
+        invalidate_lighting();
         request_redraw();
         return CR_OK;
     }
@@ -2052,7 +2004,7 @@ command_result dflight(color_ostream &out, std::vector<std::string> &params) {
         else if (arg == "snow") weather_override = sky::Weather{Kind::Snow};
         else if (arg == "fog") weather_override = sky::Weather{Kind::Fog};
         else return CR_WRONG_USAGE;
-        dirty = true;
+        invalidate_lighting();
         request_redraw();
         return CR_OK;
     }
@@ -2137,7 +2089,7 @@ DFhackCExport command_result plugin_onupdate(color_ostream &out) {
         std::lock_guard<std::mutex> lock(glow_error_mutex);
         if (!glow_error.empty()) {
             out.printerr("dflight: glow unavailable for this renderer: {}\n", glow_error);
-            dirty = true;
+            invalidate_lighting();
             request_redraw();
             glow_error.clear();
         }
