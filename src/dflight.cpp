@@ -1771,50 +1771,72 @@ void draw_chandeliers(const df::renderer_2d *renderer, const df::graphic_viewpor
     set_clip_rect(target, clipped ? &before : nullptr);
 }
 
+#ifdef _MSC_VER
+#define DFLIGHT_NOINLINE __declspec(noinline)
+#else
+#define DFLIGHT_NOINLINE __attribute__((noinline))
+#endif
+
+// After this hook, DF draws the cells past the right and bottom edge of its
+// interface grid with an SDL_Rect whose w and h it never sets: they are whatever
+// the stack holds there. Normally h is 0 and nothing shows. Our locals (a double,
+// the elapsed seconds) left there made those cells huge, blacking out the screen
+// edge in about half the frames. So draw in a frame below the hook, then clear it.
+DFLIGHT_NOINLINE void scrub_stack() {
+    volatile unsigned char used[32 * 1024];
+    for (size_t i = 0; i < sizeof used; ++i)
+        used[i] = 0;
+}
+
+DFLIGHT_NOINLINE void draw_overlay(df::renderer_2d *renderer, df::graphic_viewportst *vp) {
+    auto *target = reinterpret_cast<SDL_Renderer *>(renderer->sdl_renderer);
+    render_used = true;
+    if (weather_renderer != target) {
+        release_weather(target);
+        weather_renderer = target;
+    }
+    const auto view = effect_view(renderer, vp);
+    const auto s = current_snapshot();
+    const bool effects = !test_pattern && s && s->z == view.world_z &&
+                         view.w > 0 && view.h > 0;
+    static const auto start = std::chrono::steady_clock::now();
+    const double seconds = std::chrono::duration<double>(
+        std::chrono::steady_clock::now() - start).count();
+    draw_lighting(renderer, vp, target);
+    if (effects)
+        draw_water(target, s, view, seconds);
+    else
+        release_weather(target);
+    draw_shadows(renderer, vp, target);
+    if (effects) {
+        clouds_sdl::draw(target, s->atmosphere, {view.world_x, view.world_y, view.w, view.h},
+                         view.screen_x, view.screen_y, view.tile_px, seconds);
+    }
+    if (glow_on && !glow_failed)
+        draw_glow(renderer, vp, target);
+    else if (active_backend != GlowBackend::Auto) {
+        glow::release();
+        glow_sdl::release(target);
+        active_backend = GlowBackend::Auto;
+#ifdef _WIN32
+        d3d9_failed_renderer = nullptr;
+#endif
+    }
+    draw_chandeliers(renderer, vp, target);
+    if (effects && s->particles.active())
+        precip_sdl::draw(target, s->particles, view, seconds);
+    else
+        precip_sdl::release(target);
+}
+
 struct viewport_hook : df::renderer_2d {
     typedef df::renderer_2d interpose_base;
 
     DEFINE_VMETHOD_INTERPOSE(void, update_full_viewport, (df::graphic_viewportst *vp)) {
         INTERPOSE_NEXT(update_full_viewport)(vp);
         if (vp == gps->main_viewport && sdl_renderer && map_loaded) {
-            auto *target = reinterpret_cast<SDL_Renderer *>(sdl_renderer);
-            render_used = true;
-            if (weather_renderer != target) {
-                release_weather(target);
-                weather_renderer = target;
-            }
-            const auto view = effect_view(this, vp);
-            const auto s = current_snapshot();
-            const bool effects = !test_pattern && s && s->z == view.world_z &&
-                                 view.w > 0 && view.h > 0;
-            static const auto start = std::chrono::steady_clock::now();
-            const double seconds = std::chrono::duration<double>(
-                std::chrono::steady_clock::now() - start).count();
-            draw_lighting(this, vp, target);
-            if (effects)
-                draw_water(target, s, view, seconds);
-            else
-                release_weather(target);
-            draw_shadows(this, vp, target);
-            if (effects) {
-                clouds_sdl::draw(target, s->atmosphere, {view.world_x, view.world_y, view.w, view.h},
-                                 view.screen_x, view.screen_y, view.tile_px, seconds);
-            }
-            if (glow_on && !glow_failed)
-                draw_glow(this, vp, target);
-            else if (active_backend != GlowBackend::Auto) {
-                glow::release();
-                glow_sdl::release(target);
-                active_backend = GlowBackend::Auto;
-#ifdef _WIN32
-                d3d9_failed_renderer = nullptr;
-#endif
-            }
-            draw_chandeliers(this, vp, target);
-            if (effects && s->particles.active())
-                precip_sdl::draw(target, s->particles, view, seconds);
-            else
-                precip_sdl::release(target);
+            draw_overlay(this, vp);
+            scrub_stack();
         }
     }
 };
