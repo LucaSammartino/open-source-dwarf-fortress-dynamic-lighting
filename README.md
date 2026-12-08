@@ -18,7 +18,7 @@ Dynamic lighting for Dwarf Fortress, as a DFHack plugin (53.17-r1). MIT licence.
 
 A tour of every effect (2 min 43 s). Click to watch.
 
-[![Watch the tour](docs/screenshots/tour-thumb.jpg)](docs/tour.mp4)
+[![Watch the tour](docs/screenshots/tour-thumb.jpg)](https://www.youtube.com/watch?v=ADSzLop2-vM)
 
 ## Screenshots
 
