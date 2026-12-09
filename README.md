@@ -21,9 +21,9 @@ and indoor areas (default 25), and `dflight night 60` brightens nights outdoors
 
 ## Video
 
-A tour of the effects. Click to watch.
+A 2-minute tour of the effects. Click to watch.
 
-[![Watch the tour](docs/screenshots/tour-thumb.jpg)](https://www.youtube.com/watch?v=ADSzLop2-vM)
+[![Watch the tour](docs/screenshots/tour-thumb.jpg)](https://www.youtube.com/watch?v=lt-tEmmxIrY)
 
 ## Screenshots
 
