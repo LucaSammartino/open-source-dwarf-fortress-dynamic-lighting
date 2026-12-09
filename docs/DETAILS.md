@@ -115,7 +115,7 @@ that breathe over 6 to 12 seconds, out of step with each other. Neighbours share
 halos (per species, 4 x 4 tiles) and glow lights (8 x 8 tiles, the brightest
 plant's colour); glow lights are dropped first where a square has too many. The light does not bounce and does not pass to
 other z-levels. Without glow the colours and spores remain but nothing pulses.
-Status: unit tests and an offline preview only, not yet checked in game.
+Status: checked in game on Windows (2026-12-08).
 
 ## Weather and water
 
@@ -237,6 +237,19 @@ view as the light can travel, and only again when those tiles change (scrolling
 counts). For a 200 x 120 view the solver takes about 2 ms on the development PC;
 reading the extra tiles is not measured.
 
+## Performance
+
+The map is read on the game's core thread, and the lighting is then composed on
+a worker thread. While the game is paused and the view is unchanged the map is
+only read once a second, so an edit made by a script can take that long to show.
+`dflight` prints the time of the last and worst map update.
+
+Stepping onto a level with a dense planting of giant mushrooms can stall for
+a moment. On a test level with 130 of them, pressing the level key froze the
+game for about half a second, and the time was the same with everything on,
+with the fungus lights off, with glow off and with the plugin disabled. The
+stall comes from the game itself.
+
 ## Layout
 
     src/            plugin entry point and shared headers
@@ -246,6 +259,7 @@ reading the extra tiles is not measured.
     src/weather/    rain, snow, fireflies, clouds, fog, water
     src/game/       torches, burnout, visitors, build-menu icons
     tests/          standalone tests and the glow harness
+    demo/           DFHack scripts that build and play the showcase tour
     data/           images the plugin loads at run time
     mod/            the Dwarf Fortress mod with the buildable fixtures
 
@@ -260,6 +274,18 @@ the shaders and renders test scenes on a real Direct3D 9 device. Run a single
 test with, for example, `tests\run.bat test_light`. Output goes to
 `build-tests\`, including the `.bmp` previews that `test_sky` and the harness
 write.
+
+## Showcase tour
+
+The scripts in `demo/` rewrite the map around the fort. They only run in a save
+folder named `region3`: use a throwaway world and never save it afterwards.
+Create it with the fixture mod, copy the scripts to `dfhack-config/scripts/`,
+embark, then run:
+
+    enable dflight
+    dflight-demo setup
+    dflight-grove
+    dflight-demo start      about 2 minutes, repeating; dflight-demo stop ends it
 
 ## Research
 

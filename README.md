@@ -21,7 +21,7 @@ and indoor areas (default 25), and `dflight night 60` brightens nights outdoors
 
 ## Video
 
-A tour of every effect (2 min 43 s). Click to watch.
+A tour of the effects. Click to watch.
 
 [![Watch the tour](docs/screenshots/tour-thumb.jpg)](https://www.youtube.com/watch?v=ADSzLop2-vM)
 
@@ -31,6 +31,12 @@ Some scenes were set up by script to show an effect.
 
 **Underground:** torches, chandelier and magma, with doors and pillars blocking light.
 ![Underground fort lit by torches](docs/screenshots/underground.jpg)
+
+**Mushroom grove:** each fungus tree has its own colour, mixing with its neighbours' and with magma.
+![Glowing mushroom grove](docs/screenshots/mushroom-grove.jpg)
+
+**Cavern:** a magma lake beside dark water.
+![Magma lake in a cavern](docs/screenshots/cavern.jpg)
 
 **Day and night:** the same spot at noon, dusk, night and dawn.
 ![Noon, dusk, night and dawn](docs/screenshots/day-night.jpg)
