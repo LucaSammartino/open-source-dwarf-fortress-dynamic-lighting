@@ -58,6 +58,7 @@
 #include "water_sdl.h"
 #include "worker.h"
 
+#include <fstream>
 #include <SDL_render.h>
 
 #include <algorithm>
@@ -2043,6 +2044,18 @@ command_result dflight(color_ostream &out, std::vector<std::string> &params) {
 
 } // namespace
 
+// The Workshop installer records the mod folder it copied the plugin from. When
+// that folder is gone the player has unsubscribed, so do not turn on.
+bool mod_removed() {
+    std::ifstream file(Core::getInstance().getHackPath() / "data" / "dflight" / "source.txt");
+    std::string folder;
+    if (!std::getline(file, folder) || folder.empty())
+        return false; // not installed from the mod
+    std::error_code error;
+    return !std::filesystem::exists(
+               std::filesystem::path(std::u8string(folder.begin(), folder.end())) / "info.txt", error) && !error;
+}
+
 DFhackCExport command_result plugin_init(color_ostream &out, std::vector<PluginCommand> &commands) {
     commands.push_back(PluginCommand(
         "dflight",
@@ -2067,7 +2080,9 @@ DFhackCExport command_result plugin_init(color_ostream &out, std::vector<PluginC
     if (!settings::load(config_path, initial))
         out.printerr("dflight: could not read dfhack-config/dflight.conf\n");
     apply_settings(initial);
-    if (config.enabled)
+    if (config.enabled && mod_removed())
+        out.print("dflight: the mod was removed, lighting is off. Delete hack/plugins/dflight.plug.dll to uninstall.\n");
+    else if (config.enabled)
         set_hook(out, true);
     return CR_OK;
 }

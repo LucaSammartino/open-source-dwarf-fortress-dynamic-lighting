@@ -14,3 +14,5 @@
 notes/
 __pycache__/
 build-tests/
+!workshop/preview.png
+dist/

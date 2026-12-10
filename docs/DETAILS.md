@@ -250,6 +250,23 @@ game for about half a second, and the time was the same with everything on,
 with the fungus lights off, with glow off and with the plugin disabled. The
 stall comes from the game itself.
 
+## Steam Workshop package
+
+    powershell -ExecutionPolicy Bypass -File tools\package-workshop.ps1 -Dll <dflight.plug.dll>
+
+This puts the mod folder in `dist/workshop/df_lighting`: the fixture mod, the
+Windows plugin, its images and `scripts_modinstalled/dflight-install.lua`. To
+publish, copy it to `<DF folder>/mods/mod_upload/` and upload it from the game.
+Players also need DFHack.
+
+DFHack only loads plugins from its own folder, so on startup the script copies
+the plugin and images there and loads it. It does nothing if the mod was built
+for another DFHack version (set with `-DFHackVersion` when packaging). If the
+player unsubscribes, the copied plugin stays on disk but does not turn on; delete
+`hack/plugins/dflight.plug.dll` and `hack/data/dflight` to remove it.
+
+For each upload, raise `NUMERIC_VERSION` in `mod/info.txt`.
+
 ## Layout
 
     src/            plugin entry point and shared headers
