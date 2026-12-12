@@ -1775,18 +1775,41 @@ DFLIGHT_NOINLINE void draw_overlay(df::renderer_2d *renderer, df::graphic_viewpo
         precip_sdl::release(target);
 }
 
+// DFHack's smooth-movement (also used by walking-animation mods) repaints the
+// tiles around moving units in its update_all hook, after the map viewport is
+// done. Drawing there would be painted over at full brightness, so only note the
+// viewport here and draw in our own update_all hook, after that repaint.
+df::renderer_2d *pending_renderer = nullptr;
+
 struct viewport_hook : df::renderer_2d {
     typedef df::renderer_2d interpose_base;
 
     DEFINE_VMETHOD_INTERPOSE(void, update_full_viewport, (df::graphic_viewportst *vp)) {
         INTERPOSE_NEXT(update_full_viewport)(vp);
-        if (vp == gps->main_viewport && sdl_renderer && map_loaded) {
-            draw_overlay(this, vp);
-            scrub_stack();
-        }
+        if (vp == gps->main_viewport && sdl_renderer && map_loaded)
+            pending_renderer = this;
     }
 };
 IMPLEMENT_VMETHOD_INTERPOSE(viewport_hook, update_full_viewport);
+
+struct overlay_hook : df::renderer_2d_base {
+    typedef df::renderer_2d_base interpose_base;
+
+    // update_all is the interface stage: the map under it is complete.
+    DEFINE_VMETHOD_INTERPOSE(void, update_all, ()) {
+        if (pending_renderer && static_cast<df::renderer_2d_base *>(pending_renderer) == this) {
+            auto *renderer = pending_renderer;
+            pending_renderer = nullptr;
+            if (map_loaded && renderer->sdl_renderer && gps->main_viewport) {
+                draw_overlay(renderer, gps->main_viewport);
+                scrub_stack();
+            }
+        }
+        INTERPOSE_NEXT(update_all)();
+    }
+};
+// Low priority: runs after other plugins' hooks have done their map drawing.
+IMPLEMENT_VMETHOD_INTERPOSE_PRIO(overlay_hook, update_all, -100);
 
 // ---- Control ----------------------------------------------------------------
 
@@ -1798,10 +1821,14 @@ void invalidate_lighting() {
 bool set_hook(color_ostream &out, bool enable) {
     if (enable == is_enabled)
         return true;
-    if (!INTERPOSE_HOOK(viewport_hook, update_full_viewport).apply(enable)) {
-        out.printerr("dflight: could not {} the render hook\n", enable ? "install" : "remove");
+    if (!INTERPOSE_HOOK(viewport_hook, update_full_viewport).apply(enable) ||
+        !INTERPOSE_HOOK(overlay_hook, update_all).apply(enable)) {
+        if (enable)
+            INTERPOSE_HOOK(viewport_hook, update_full_viewport).remove();
+        out.printerr("dflight: could not {} the render hooks\n", enable ? "install" : "remove");
         return false;
     }
+    pending_renderer = nullptr;
     is_enabled = enable;
     if (enable) {
         glow_failed = false;
