@@ -337,7 +337,52 @@ const df::region_map_entry *embark_region(df::coord2d &pos) {
     return Maps::getRegionBiome(pos);
 }
 
-sky::Weather read_weather(const df::region_map_entry *region, const df::coord2d &pos) {
+// The sky over the fortress, as last steadied by steady_sky().
+struct RegionSky {
+    int cumulus = 0, stratus = 0, front = 0;
+    bool fog = false, cirrus = false;
+};
+
+// The game's regional values blink: mist was seen switching on for exactly 10
+// ticks every 30 to 80, which flashed a full fog layer over the map. So fog has
+// to last FOG_TICKS before it is drawn, and cloud cover is held that long
+// before it may thin out.
+RegionSky steady_sky(const df::region_map_entry *region, std::int64_t tick) {
+    constexpr std::int64_t FOG_TICKS = 100;
+    static std::uint64_t seen_epoch = 0;
+    static std::int64_t last_tick = 0, fog_since = -1, cumulus_at = 0, stratus_at = 0;
+    static int cumulus = 0, stratus = 0;
+    if (!region)
+        return {};
+    const auto raw = region->clouds.bits;
+    const bool fog = raw.fog != df::fog_type::fog_none;
+    const bool fresh = seen_epoch != epoch || tick < last_tick; // new map or save
+    seen_epoch = epoch;
+    last_tick = tick;
+    if (!fog)
+        fog_since = -1;
+    else if (fresh)
+        fog_since = tick - FOG_TICKS; // show a loaded save's fog at once
+    else if (fog_since < 0)
+        fog_since = tick;
+    const auto hold = [&](int value, int &held, std::int64_t &at) {
+        if (fresh || value >= held || tick - at >= FOG_TICKS) {
+            held = value;
+            at = tick;
+        }
+        return held;
+    };
+    RegionSky sky;
+    sky.cumulus = hold(static_cast<int>(raw.cumulus), cumulus, cumulus_at);
+    sky.stratus = hold(static_cast<int>(raw.stratus), stratus, stratus_at);
+    sky.front = static_cast<int>(raw.front);
+    sky.fog = fog_since >= 0 && tick - fog_since >= FOG_TICKS;
+    sky.cirrus = raw.cirrus;
+    return sky;
+}
+
+sky::Weather read_weather(const df::region_map_entry *region, const df::coord2d &pos,
+                          const RegionSky &clouds) {
     if (!region)
         return {};
     const int wx = pos.x - world->map.region_x / 16 + 1;
@@ -349,13 +394,12 @@ sky::Weather read_weather(const df::region_map_entry *region, const df::coord2d 
         default: break;
         }
     }
-    const auto clouds = region->clouds.bits;
-    if (clouds.fog != df::fog_type::fog_none)
+    if (clouds.fog)
         return {sky::WeatherKind::Fog};
     constexpr float cumulus[] = {0, 0.35f, 0.65f, 1};
     constexpr float stratus[] = {0, 0.55f, 1, 1};
-    const float coverage = std::max({cumulus[static_cast<unsigned>(clouds.cumulus)],
-                                     stratus[static_cast<unsigned>(clouds.stratus)],
+    const float coverage = std::max({cumulus[clouds.cumulus],
+                                     stratus[clouds.stratus],
                                      clouds.cirrus ? 0.20f : 0.0f});
     return coverage > 0 ? sky::Weather{sky::WeatherKind::Cloudy, coverage} : sky::Weather{};
 }
@@ -888,12 +932,11 @@ int outdoor_temperature(const compose::Job &job) {
 
 precip::Conditions particle_conditions(std::int64_t tick, const sky::State &sun,
                                         const sky::Weather &weather,
-                                        const df::region_map_entry *region, int temperature) {
+                                        const df::region_map_entry *region,
+                                        const RegionSky &clouds, int temperature) {
     auto conditions = precip::make_conditions(
         tick, sun, weather, config.daynight,
-        region ? static_cast<int>(region->clouds.bits.cumulus) : 0,
-        region ? static_cast<int>(region->clouds.bits.stratus) : 0,
-        region ? static_cast<int>(region->clouds.bits.front) : 0,
+        clouds.cumulus, clouds.stratus, clouds.front,
         region ? region->rainfall : 50,
         region ? precip::wind_from_bits(region->wind.bits.east_1, region->wind.bits.west_1,
                                        region->wind.bits.east_2, region->wind.bits.west_2) : 0.28f,
@@ -1195,7 +1238,9 @@ compose::Job read_job(const View &view) {
     const auto tick = game_tick();
     df::coord2d region_pos;
     const auto *region = embark_region(region_pos);
-    job.weather = weather_override ? *weather_override : read_weather(region, region_pos);
+    const auto clouds = steady_sky(region, tick);
+    job.weather = weather_override ? *weather_override
+                                   : read_weather(region, region_pos, clouds);
     job.sun = sky::sample(tick, job.weather, config.daylength,
                           config.daynight ? time_override : std::optional<double>{0.5},
                           config.night / 100.0f);
@@ -1287,7 +1332,7 @@ compose::Job read_job(const View &view) {
             inner[y * job.w + x] = cells[(y + pad) * area.w + x + pad];
 
     if (sdl_precip_ready && (config.rain || config.fireflies))
-        job.conditions = particle_conditions(tick, sun, job.weather, region,
+        job.conditions = particle_conditions(tick, sun, job.weather, region, clouds,
                                              outdoor_temperature(job));
     job.atmosphere = sdl_clouds_ready &&
         (job.weather.kind == sky::WeatherKind::Fog ? config.fog :
