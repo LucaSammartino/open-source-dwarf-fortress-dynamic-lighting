@@ -40,7 +40,8 @@ selected by DFHack 53.17-r1. The standalone solvers and harnesses use C++17.
     dflight bounce <0-100>            bounce light with glow (default 50, 0 off)
     dflight daynight on|off           seasonal day/night lighting (default on)
     dflight shadows on|off            sun shadows from trees and walls (default on)
-    dflight daylength <game days>     cycle length (default 7, fractions allowed)
+    dflight daylength <game days>     cycle length (default 7, fractions allowed);
+                                      adventure mode always uses 1
     dflight time <0-1|auto>           test phase (0 midnight, 0.5 noon, auto follows time)
     dflight weather <clear|cloudy|rain|snow|fog|auto>
                                      preview sky lighting and weather effects

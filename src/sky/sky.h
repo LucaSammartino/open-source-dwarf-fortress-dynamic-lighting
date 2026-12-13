@@ -59,6 +59,13 @@ inline light::Rgb mix(const light::Rgb &a, const light::Rgb &b, float t) {
 
 } // namespace detail
 
+// Adventure mode plays out single days: its calendar moves one game day per
+// 24 hours of the adventurer's time, so a longer cycle would leave the sun
+// standing still for a week of them. Fortress days flash by, hence the setting.
+inline double cycle_length(bool adventure, double configured_days) {
+    return adventure ? 1.0 : configured_days;
+}
+
 // Tick zero is spring midnight. Pass an absolute calendar tick to keep cycles
 // that do not divide the year aligned across a rollover. The season always
 // comes from the tick within the year, independent of the chosen cycle length.

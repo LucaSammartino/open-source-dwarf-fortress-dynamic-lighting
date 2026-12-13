@@ -12,6 +12,7 @@
 #include "VTableInterpose.h"
 #include "modules/DFSDL.h"
 #include "modules/Maps.h"
+#include "modules/World.h"
 
 #include "df/building_workshopst.h"
 #include "df/enabler.h"
@@ -1017,7 +1018,9 @@ command_result dflight(color_ostream &out, std::vector<std::string> &params) {
               time_override ? fmt::format("{}", *time_override) : "auto",
               weather_override ? sky::weather_name(weather_override->kind) : "auto");
     out.print("day/night {}, cycle {} game days, visitors {}, burnout {} game days (0 off)\n",
-              config.daynight ? "on" : "off", config.daylength, config.visitors ? "on" : "off",
+              config.daynight ? "on" : "off",
+              sky::cycle_length(World::isAdventureMode(), config.daylength),
+              config.visitors ? "on" : "off",
               config.burnout);
     const auto effect_status = [](bool enabled, bool ready) {
         return !enabled ? "off" : ready ? "on" : "unavailable";

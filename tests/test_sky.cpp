@@ -22,6 +22,15 @@ int failures = 0;
 
 bool near(float a, float b) { return std::abs(a - b) < 0.00001f; }
 
+// Ticks an adventurer actually saw: the game called 255 of 1200 dawn.
+void adventure_day() {
+    const double days = sky::cycle_length(true, 7);
+    CHECK(days == 1.0 && sky::cycle_length(false, 7) == 7.0);
+    CHECK(sky::sample(17400, {}, days).elevation > 0); // noon
+    CHECK(sky::sample(17400, {}, 7).elevation < 0);    // the bug: still night
+    CHECK(sky::sample(16800, {}, days).elevation < 0); // midnight
+}
+
 void cycle() {
     const int period = 7 * sky::TICKS_PER_DAY;
     const auto midnight = sky::sample(0);
@@ -569,6 +578,7 @@ void preview() {
 int main() {
     settings_compatibility();
     night_light();
+    adventure_day();
     cycle();
     seasons();
     blinking_weather();

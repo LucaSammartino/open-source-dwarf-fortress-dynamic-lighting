@@ -2,6 +2,7 @@
 #include "Core.h"
 #include "TileTypes.h"
 #include "modules/Maps.h"
+#include "modules/World.h"
 
 #include "df/building_bridgest.h"
 #include "df/building_def.h"
@@ -937,7 +938,8 @@ compose::Job read_job(const View &view, const Inputs &inputs) {
     const auto clouds = steady_sky(region, tick, job.epoch);
     job.weather = inputs.weather_override ? *inputs.weather_override
                                           : read_weather(region, region_pos, clouds);
-    job.sun = sky::sample(tick, job.weather, config.daylength,
+    job.sun = sky::sample(tick, job.weather,
+                          sky::cycle_length(World::isAdventureMode(), config.daylength),
                           config.daynight ? inputs.time_override : std::optional<double>{0.5},
                           config.night / 100.0f);
     const auto &sun = job.sun;
