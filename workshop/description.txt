@@ -1,39 +1,13 @@
-[h1]Dynamic Lighting for Dwarf Fortress[/h1]
-Torchlight and magma glow with soft shadows, a day and night cycle with sun shadows, weather, animated water and glowing mushroom caverns. Open source, MIT licence.
+Torchlight, magma glow and soft shadows, day and night, weather, water and glowing caverns for Dwarf Fortress.
 
-[b]REQUIRES DFHack[/b] (free on Steam). Windows only. Built for Dwarf Fortress 53.17 with DFHack 53.17-r1.
+[b]Needs DFHack[/b] (free on Steam). Windows only. Built for DF 53.17 with DFHack 53.17-r1.
 
-[h2]What you get[/h2]
-[list]
-[*] Soft light and shadows from torches, campfires, magma, windows and glowing fungi
-[*] Day and night with sun shadows from trees, walls and towers
-[*] Clouds, rain, snow, fog and fireflies
-[*] Animated water, doors that open and close, chandeliers
-[*] Buildable wall torches, standing torches and chandeliers
-[/list]
+[b]Day and night:[/b] in fortress mode a full cycle takes about 1.4 real minutes at 100 FPS (2.8 at 50 FPS). For longer days type [i]dflight daylength 35[/i] in DFHack (about 7 minutes at 100 FPS).
 
-[h2]How to use it[/h2]
-[olist]
-[*] Install DFHack from Steam.
-[*] Subscribe to this mod.
-[*] Start the game. The lighting turns on by itself.
-[*] Optional: tick the mod when creating a world if you want the buildable torches and chandelier.
-[/olist]
-If you unsubscribe, the lighting stays off from the next start.
+[b]New in 0.6:[/b] adventure mode no longer stays on night. The sun now follows your adventurer's day.
 
-[h2]Good to know[/h2]
-[list]
-[*] After a DFHack update the mod needs an update too. Until then you get no lighting, and a message in the DFHack console says why.
-[*] Windows only.
-[*] Changing floors onto a very dense mushroom level can pause for a moment. This also happens with the mod switched off.
-[/list]
+[b]Use:[/b] install DFHack, subscribe, start the game. Tick the mod at world creation only for buildable torches and chandeliers. After a DFHack update the lighting stays off until the mod is updated.
 
-[h2]Video[/h2]
-https://www.youtube.com/watch?v=lt-tEmmxIrY
+[url=https://www.youtube.com/watch?v=lt-tEmmxIrY]Video[/url] | [url=https://github.com/LucaSammartino/open-source-dwarf-fortress-dynamic-lighting]Source and bug reports[/url]
 
-[h2]Source, install by hand and bug reports[/h2]
-https://github.com/LucaSammartino/open-source-dwarf-fortress-dynamic-lighting
-
-[b]This mod was made entirely by AI.[/b] Claude planned, built, tested and documented it, with help from Codex and Gemini. No human wrote or reviewed any code. Use it at your own risk.
-
-Unofficial fan project, not affiliated with Bay 12 Games or Kitfox Games.
+Made entirely by AI, no human reviewed the code: use at your own risk. Open source (MIT). Unofficial fan project.
