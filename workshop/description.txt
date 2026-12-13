@@ -6,6 +6,12 @@ Torchlight, magma glow and soft shadows, day and night, weather, water and glowi
 
 [b]New in 0.11:[/b] stops the lighting being painted over the 3D view of the First Person adventure mod.
 
+[b]Works with:[/b]
+[list]
+[*][b]DFHack smooth movement[/b] and walking animation mods that use it, such as Dwarf Actions: no bright boxes around units.
+[*][url=https://steamcommunity.com/sharedfiles/filedetails/?id=3840624974]Adventure Mode - First Person[/url]: the lighting switches off in the 3D view and returns on the normal map.
+[/list]
+
 [b]Use:[/b] install DFHack, subscribe, start the game. Tick the mod at world creation only for buildable torches and chandeliers. After a DFHack update the lighting stays off until the mod is updated.
 
 [url=https://www.youtube.com/watch?v=lt-tEmmxIrY]Video[/url] | [url=https://github.com/LucaSammartino/open-source-dwarf-fortress-dynamic-lighting]Source and bug reports[/url]
