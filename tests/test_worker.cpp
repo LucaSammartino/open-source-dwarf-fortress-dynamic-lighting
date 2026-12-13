@@ -1,0 +1,122 @@
+#include "worker.h"
+#include "workshop.h"
+#include "render_cleanup.h"
+
+#include <cstdlib>
+#include <cstdio>
+#include <functional>
+
+using namespace std::chrono_literals;
+
+#define CHECK(x) do { if (!(x)) { std::printf("FAIL line %d: %s\n", __LINE__, #x); std::exit(1); } } while (0)
+
+static compose::Job make_job(int revision) {
+    compose::Job j{};
+    j.w = j.h = 9;
+    j.epoch = 3;
+    j.input_revision = revision;
+    j.cells.resize(81);
+    j.cells[40].emitter = light::torch(5);
+    j.glowing = true;
+    j.bounce_strength = 0.5f;
+    return j;
+}
+
+static void check_marker() {
+    namespace fs = std::filesystem;
+    const auto dir = fs::path("marker-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    CHECK(fs::create_directory(dir));
+    const auto marker = dir / "source.txt";
+    CHECK(workshop::can_autostart(marker));
+    std::ofstream(marker) << "";
+    CHECK(!workshop::can_autostart(marker));
+    std::ofstream(marker) << dir.string() << '\n';
+    CHECK(!workshop::can_autostart(marker));
+    std::ofstream(dir / "info.txt") << "[ID:another_mod]\n";
+    CHECK(!workshop::can_autostart(marker));
+    std::ofstream(dir / "info.txt") << "[ID:df_lighting_fixtures]\n[NUMERIC_VERSION:4]\n";
+    CHECK(workshop::can_autostart(marker));
+    fs::remove(dir / "info.txt");
+    fs::remove(marker);
+    fs::remove(dir);
+}
+
+static void check_padded_job() {
+    auto input = make_job(0);
+    input.w = 5;
+    input.h = 4;
+    input.pad = 2;
+    input.cells.resize(9 * 8);
+    input.cells[20].hidden = true;
+    input.cells[51].opaque = true;
+    CHECK(input.inner_size() == 20 && input.inner_cell(0, 0).hidden && input.inner_cell(4, 3).opaque);
+    input.openings.below.emplace_back(72, char{1});
+    input.levels[-1].resize(72);
+    input.levels[-1][30].emitter = light::torch(5);
+    compose::Cache cache;
+    auto job = input;
+    const auto first = compose::run(job, cache);
+    CHECK(first->rock.front() && first->rock.back() && first->light[6].r >= vertical::KEEP);
+    CHECK(first->glow.animated());
+    CHECK(first->glow.bounce.size() == input.inner_size());
+    job = input;
+    const auto reused = compose::run(job, cache);
+    CHECK(*first == *reused);
+    input.cells[40].emitter = {};
+    const auto changed = compose::run(input, cache);
+    CHECK(!changed->glow.lights.empty() && !changed->glow.animated());
+    CHECK(changed->light[12].r < first->light[12].r);
+}
+
+int main() {
+    check_padded_job();
+    check_marker();
+    int resets = 0;
+    CHECK(!overlay::try_draw([] { throw std::bad_alloc(); }, [&] { ++resets; }));
+    CHECK(overlay::try_draw([] {}, [&] { ++resets; }));
+    CHECK(resets == 1);
+
+    overlay::Cleanup cleanup;
+    std::vector<std::function<void()>> queue;
+    int calls = 0;
+    for (int i = 0; i < 2; ++i)
+        cleanup.enqueue([&](auto fn) { queue.emplace_back(fn); }, [&] { ++calls; });
+    for (auto &fn : queue)
+        fn();
+    CHECK(calls == 2 && !cleanup.wait(0ms));
+    queue.pop_back();
+    CHECK(!cleanup.drained());
+    queue.clear();
+    CHECK(cleanup.wait(0ms));
+
+    compose::Worker worker;
+    CHECK(!worker.take() && !worker.wait(1, 0ms));
+    for (int i = 0; i < 100; ++i)
+        worker.submit(make_job(i));
+    CHECK(worker.wait(100, 5s));
+    const auto first = worker.take();
+    CHECK(first && first->compose_ms >= 0);
+    CHECK(first && first->epoch == 3 && first->input_revision == 99);
+    CHECK(first->snapshot && first->snapshot->light[40].r == 1 && !worker.take());
+
+    auto bad = make_job(100);
+    bad.openings.above.emplace_back(81, char{1}); // absent level triggers map::at
+    auto id = worker.submit(std::move(bad));
+    CHECK(worker.wait(id, 5s));
+    auto failed = worker.take();
+    CHECK(failed && failed->input_revision == 100 && !failed->snapshot);
+
+    auto fresh = make_job(101);
+    fresh.epoch = 4;
+    fresh.cells[40].emitter = {};
+    id = worker.submit(std::move(fresh));
+    CHECK(worker.wait(id, 5s));
+    auto next = worker.take();
+    CHECK(next && next->epoch == 4 && next->snapshot && next->snapshot->light[40].r == 0);
+    CHECK(first->snapshot->light[40].r == 1);
+    for (int i = 0; i < 20; ++i) {
+        compose::Worker temporary;
+        temporary.submit(make_job(i)); // join with work outstanding
+    }
+    std::puts("worker and callback lifetime tests passed");
+}

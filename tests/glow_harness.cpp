@@ -122,7 +122,7 @@ int main() {
 
         const bool in_scene = SUCCEEDED(device->BeginScene());
         CHECK(in_scene);
-        if (!glow::draw(device, scene, 100, 200, quad, clip, seconds, error)) {
+        if (!glow::draw(device, scene, 100, 200, quad, clip, seconds, error, 0.5f)) {
             std::printf("draw: %s\n", error.c_str());
             ++bad;
         }
@@ -213,6 +213,22 @@ int main() {
     render(1.0f, image);
     CHECK(red(9.5f, 5.5f) + 20 < clear_floor);
     CHECK(red(5.5f, 5.5f) == clear_magma);
+
+    // Reshaping the same linear data in an unchanged texture allocation
+    // must update row pitch and padding in both passes.
+    for (const bool fill : {false, true}) {
+        scene = {};
+        scene.w = 8;
+        scene.h = 6;
+        scene.texels.assign(48 * glow::SUB * glow::SUB, fill ? 0x00ff3f00u : 0xffff3f00u);
+        if (fill)
+            scene.bounce.assign(48, 0xffff0000u);
+        render(1, image);
+        CHECK(red(3.5f, 5.5f) > 30 && red(3.5f, 7.5f) == 30);
+        std::swap(scene.w, scene.h);
+        render(1, image);
+        CHECK(red(3.5f, 7.5f) > 30);
+    }
 
     // Any map: stand-in art as dark as DF's under the tile layer, then the glow.
     const auto map_shot = [&](int w2, int h2, int t, const std::vector<light::Cell> &lc,

@@ -4,6 +4,7 @@
 #include "light.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -51,6 +52,12 @@ struct Scene {
     std::vector<std::uint32_t> bounce; // w x h from bounce::pack, or empty
     bool has_medium = false;
     float sky_dimming = 0.3f; // glow multiplier outdoors
+
+    bool animated() const {
+        return std::any_of(lights.begin(), lights.end(), [](const Light &l) {
+            return !l.steady;
+        });
+    }
 
     bool operator==(const Scene &o) const {
         return w == o.w && h == o.h && texels == o.texels && lights == o.lights &&
@@ -130,6 +137,36 @@ struct Map {
     }
 };
 
+// Only the eight neighbours can be within one tile. Bit i means neighbour
+// i differs from the centre, so each mask has one fixed distance field for
+// open centres and one for solid centres (including rounding at 0.5).
+constexpr int NEIGHBOUR_X[] = {-1, 0, 1, -1, 1, -1, 0, 1};
+constexpr int NEIGHBOUR_Y[] = {-1, -1, -1, 0, 0, 1, 1, 1};
+using Distances = std::array<std::uint8_t, SUB * SUB>;
+
+inline const Distances &distances(bool solid, int mask) {
+    static const auto table = [] {
+        std::array<Distances, 512> data{};
+        for (int bits = 0; bits < 256; ++bits)
+            for (int i = 0; i < SUB * SUB; ++i) {
+                const float x = (i % SUB + 0.5f) / SUB, y = (i / SUB + 0.5f) / SUB;
+                float d = 1;
+                for (int j = 0; j < 8; ++j) {
+                    if (!(bits & (1 << j)))
+                        continue;
+                    const int nx = NEIGHBOUR_X[j], ny = NEIGHBOUR_Y[j];
+                    const float dx = std::max({nx - x, 0.0f, x - (nx + 1)});
+                    const float dy = std::max({ny - y, 0.0f, y - (ny + 1)});
+                    d = std::min(d, std::sqrt(dx * dx + dy * dy));
+                }
+                data[bits][i] = static_cast<std::uint8_t>(byte(0.5f + 0.5f * d));
+                data[bits + 256][i] = static_cast<std::uint8_t>(byte(0.5f - 0.5f * d));
+            }
+        return data;
+    }();
+    return table[mask + (solid ? 256 : 0)];
+}
+
 inline void fill_texels(const Map &m, Scene &s) {
     const int tw = m.w * SUB;
     s.texels.assign(static_cast<size_t>(tw) * m.h * SUB, 0);
@@ -137,10 +174,11 @@ inline void fill_texels(const Map &m, Scene &s) {
         for (int x = 0; x < m.w; ++x) {
             const light::Cell &c = m.at(x, y);
             const bool solid = m.solid(x, y);
-            bool edge = false;
-            for (int ny = y - 1; ny <= y + 1; ++ny)
-                for (int nx = x - 1; nx <= x + 1; ++nx)
-                    edge = edge || m.solid(nx, ny) != solid;
+            int mask = 0;
+            for (int i = 0; i < 8; ++i)
+                if (m.solid(x + NEIGHBOUR_X[i], y + NEIGHBOUR_Y[i]) != solid)
+                    mask |= 1 << i;
+            const auto &field = distances(solid, mask);
 
             const auto transmission = static_cast<std::uint32_t>(std::lround(63 * c.transmission));
             s.has_medium |= !c.hidden && transmission < 63u;
@@ -155,24 +193,9 @@ inline void fill_texels(const Map &m, Scene &s) {
             const std::uint32_t flags = (a << 24) | (g << 8) | b;
 
             for (int sy = 0; sy < SUB; ++sy) {
-                for (int sx = 0; sx < SUB; ++sx) {
-                    float d = 1.0f;
-                    if (edge) {
-                        const float px = x + (sx + 0.5f) / SUB, py = y + (sy + 0.5f) / SUB;
-                        for (int ny = y - 1; ny <= y + 1; ++ny) {
-                            for (int nx = x - 1; nx <= x + 1; ++nx) {
-                                if (m.solid(nx, ny) == solid)
-                                    continue;
-                                const float dx = std::max({nx - px, 0.0f, px - (nx + 1)});
-                                const float dy = std::max({ny - py, 0.0f, py - (ny + 1)});
-                                d = std::min(d, std::sqrt(dx * dx + dy * dy));
-                            }
-                        }
-                    }
-                    const float signed_d = solid ? -d : d;
-                    s.texels[static_cast<size_t>(y * SUB + sy) * tw + x * SUB + sx] =
-                        flags | (byte(0.5f + 0.5f * signed_d) << 16);
-                }
+                auto *row = s.texels.data() + static_cast<size_t>(y * SUB + sy) * tw + x * SUB;
+                for (int sx = 0; sx < SUB; ++sx)
+                    row[sx] = flags | (field[sy * SUB + sx] << 16);
             }
         }
     }
@@ -182,7 +205,8 @@ inline void fill_texels(const Map &m, Scene &s) {
 inline bool interior(const Map &m, int x, int y) {
     for (int ny = y - 1; ny <= y + 1; ++ny)
         for (int nx = x - 1; nx <= x + 1; ++nx)
-            if (nx < 0 || ny < 0 || nx >= m.w || ny >= m.h || !natural(m.at(nx, ny)))
+            if (nx < 0 || ny < 0 || nx >= m.w || ny >= m.h ||
+                !natural(m.at(nx, ny)) || !alike(m.at(x, y).emitter, m.at(nx, ny).emitter))
                 return false;
     return true;
 }
@@ -231,6 +255,7 @@ inline std::vector<Light> find_lights(const Map &m, int world_x0, int world_y0) 
                 for (int nx = std::max(0, cx - 1); nx <= std::min(m.w - 1, cx + 1); ++nx) {
                     const int j = ny * m.w + nx;
                     if (used[j] || bucket_x(nx) != bucket_x(x) || bucket_y(ny) != bucket_y(y) ||
+                        (nx != cx && ny != cy && m.solid(nx, cy) && m.solid(cx, ny)) ||
                         !clustered(m.at(nx, ny)) || !alike(m.at(nx, ny).emitter, own) ||
                         (!shaft && interior(m, nx, ny)))
                         continue;
@@ -373,6 +398,24 @@ inline Scene build(int w, int h, const std::vector<light::Cell> &cells, int worl
     return s;
 }
 
+inline void limit_lights(const std::vector<Light> &lights, std::vector<int> &found,
+                         float left, float top, float right, float bottom) {
+    if (found.size() > MAX_LIGHTS) {
+        const float cx = (left + right) * 0.5f, cy = (top + bottom) * 0.5f;
+        const auto distance = [&](int i) {
+            return (lights[i].x - cx) * (lights[i].x - cx) + (lights[i].y - cy) * (lights[i].y - cy);
+        };
+        std::stable_sort(found.begin(), found.end(), [&](int a, int b) {
+            if (lights[a].fixture != lights[b].fixture)
+                return lights[a].fixture;
+            if (lights[a].fungus != lights[b].fungus)
+                return lights[b].fungus;
+            return distance(a) < distance(b);
+        });
+        found.resize(MAX_LIGHTS);
+    }
+}
+
 // The lights that can reach a rectangle of snapshot tiles, as indices into
 // lights. The choice does not depend on the view, so scrolling changes nothing.
 // Should there ever be more than MAX_LIGHTS, fixtures come first, so that magma
@@ -389,21 +432,59 @@ inline std::vector<int> lights_for(const std::vector<Light> &lights, float left,
         if (dx * dx + dy * dy < reach * reach)
             found.push_back(static_cast<int>(i));
     }
-    if (found.size() > MAX_LIGHTS) {
-        const float cx = (left + right) * 0.5f, cy = (top + bottom) * 0.5f;
-        const auto distance = [&](int i) {
-            return (lights[i].x - cx) * (lights[i].x - cx) + (lights[i].y - cy) * (lights[i].y - cy);
-        };
-        std::stable_sort(found.begin(), found.end(), [&](int a, int b) {
-            if (lights[a].fixture != lights[b].fixture)
-                return lights[a].fixture;
-            if (lights[a].fungus != lights[b].fungus)
-                return lights[b].fungus;
-            return distance(a) < distance(b);
-        });
-        found.resize(MAX_LIGHTS);
-    }
+    limit_lights(lights, found, left, top, right, bottom);
     return found;
 }
+
+// World-aligned region lists. Visit only the small bounding box around
+// each source, in original order so that ties and summation stay stable.
+class LightGrid {
+    int x0 = 0, y0 = 0, cols = 0, rows = 0;
+    std::vector<std::vector<int>> lists;
+    std::vector<Light> lights;
+
+public:
+    void update(const Scene &scene, int wx, int wy) {
+        const int left = detail::floor_div(wx, REGION) * REGION - wx;
+        const int top = detail::floor_div(wy, REGION) * REGION - wy;
+        const int w = (scene.w - left + REGION - 1) / REGION;
+        const int h = (scene.h - top + REGION - 1) / REGION;
+        if (left == x0 && top == y0 && w == cols && h == rows && lights == scene.lights)
+            return;
+        x0 = left;
+        y0 = top;
+        cols = w;
+        rows = h;
+        lists.resize(cols * rows);
+        for (auto &row : lists)
+            row.clear();
+        lights = scene.lights;
+        for (size_t i = 0; i < lights.size(); ++i) {
+            const auto &l = lights[i];
+            const float reach = l.radius * (1 + FIRE_BREATH) + 0.1f;
+            const int end_x = std::min(cols - 1, int((l.x + reach - x0) / REGION));
+            const int end_y = std::min(rows - 1, int((l.y + reach - y0) / REGION));
+            for (int y = std::max(0, int((l.y - reach - y0) / REGION)); y <= end_y; ++y)
+                for (int x = std::max(0, int((l.x - reach - x0) / REGION)); x <= end_x; ++x) {
+                    const int px = x0 + x * REGION, py = y0 + y * REGION;
+                    const float dx = std::max({px - l.x, 0.f, l.x - (px + REGION)});
+                    const float dy = std::max({py - l.y, 0.f, l.y - (py + REGION)});
+                    if (dx * dx + dy * dy < reach * reach)
+                        lists[y * cols + x].push_back(static_cast<int>(i));
+                }
+        }
+        for (int y = 0; y < rows; ++y)
+            for (int x = 0; x < cols; ++x) {
+                const float px = float(x0 + x * REGION), py = float(y0 + y * REGION);
+                limit_lights(lights, lists[y * cols + x], px, py, px + REGION, py + REGION);
+            }
+    }
+
+    const std::vector<int> &at(int left, int top) const {
+        static const std::vector<int> empty;
+        const int x = (left - x0) / REGION, y = (top - y0) / REGION;
+        return x < 0 || x >= cols || y < 0 || y >= rows ? empty : lists[y * cols + x];
+    }
+};
 
 } // namespace glow

@@ -23,7 +23,8 @@ public:
     struct Result {
         std::uint64_t epoch = 0;
         std::uint64_t input_revision = 0;
-        std::shared_ptr<Snapshot> snapshot;
+        std::shared_ptr<Snapshot> snapshot; // null on composition failure
+        double compose_ms = 0;
     };
 
     Worker() : thread([this] { loop(); }) {}
@@ -79,14 +80,16 @@ private:
             const std::uint64_t number = submitted;
             lock.unlock();
             Result finished{job.epoch, job.input_revision, nullptr};
+            const auto start = std::chrono::steady_clock::now();
             try {
                 finished.snapshot = run(job, cache);
             } catch (...) { // out of memory: skip this one, and trust no cache
                 cache = {};
             }
+            finished.compose_ms = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - start).count();
             lock.lock();
-            if (finished.snapshot)
-                result = std::move(finished);
+            result = std::move(finished);
             completed = number;
             done.notify_all();
         }

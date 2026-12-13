@@ -130,6 +130,8 @@ Openings openings(const std::vector<light::Cell> &view, const Holes &holes) {
 template <class Cells>
 void apply_through(int w, int h, std::vector<light::Cell> &view, const Openings &o,
                    const Cells &cells) {
+    if (o.above.empty() && o.below.empty())
+        return;
     std::vector<light::Emitter> found(view.size());
     // direction is 1 for light from above, -1 for light from below.
     const auto carry = [&](const std::vector<std::vector<char>> &floor, int direction) {

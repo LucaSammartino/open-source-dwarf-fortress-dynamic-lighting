@@ -30,6 +30,7 @@ struct Values {
     int night = 38; // percent; sky::DEFAULT_MOONLIGHT
     int bounce = 50;
     bool daynight = true;
+    bool shadows = true;
     double daylength = sky::DEFAULT_CYCLE_DAYS;
     bool visitors = false;
     int burnout = 0;
@@ -40,6 +41,27 @@ struct Values {
     bool water = true;
     bool fungi = true;
 };
+
+// These switches use identical command and config names. Keep glowing and
+// enabled separate since their commands have extra side effects.
+struct Switch {
+    const char *name;
+    bool Values::*member;
+};
+
+inline constexpr Switch switches[] = {
+    {"daynight", &Values::daynight}, {"shadows", &Values::shadows},
+    {"visitors", &Values::visitors}, {"rain", &Values::rain},
+    {"clouds", &Values::clouds}, {"fog", &Values::fog},
+    {"fireflies", &Values::fireflies}, {"water", &Values::water}, {"fungi", &Values::fungi},
+};
+
+inline bool *find_switch(Values &values, const std::string &key) {
+    for (const auto &entry : switches)
+        if (key == entry.name)
+            return &(values.*entry.member);
+    return nullptr;
+}
 
 inline bool valid_daylength(double days) {
     return days >= 1.0 / sky::TICKS_PER_DAY && std::isfinite(days * sky::TICKS_PER_DAY);
@@ -89,14 +111,8 @@ inline bool load(const std::filesystem::path &path, Values &values) {
         if (integer == 0 || integer == 1) {
             if (key == "enabled") values.enabled = integer != 0;
             if (key == "glow") values.glow = integer != 0;
-            if (key == "daynight") values.daynight = integer != 0;
-            if (key == "visitors") values.visitors = integer != 0;
-            if (key == "rain") values.rain = integer != 0;
-            if (key == "clouds") values.clouds = integer != 0;
-            if (key == "fog") values.fog = integer != 0;
-            if (key == "fireflies") values.fireflies = integer != 0;
-            if (key == "water") values.water = integer != 0;
-            if (key == "fungi") values.fungi = integer != 0;
+            if (auto *setting = find_switch(values, key))
+                *setting = integer != 0;
         }
     }
     return !input.bad();
@@ -109,13 +125,11 @@ inline bool save(const std::filesystem::path &path, const Values &values) {
     output.imbue(std::locale::classic());
     output << "enabled " << values.enabled << "\nglow " << values.glow
            << "\nbackend " << backend_name(values.backend) << "\nambient " << values.ambient
-           << "\nbounce " << values.bounce << "\ndaynight " << values.daynight
+           << "\nbounce " << values.bounce
            << "\ndaylength " << std::setprecision(std::numeric_limits<double>::max_digits10)
-           << values.daylength << "\nvisitors " << values.visitors
-           << "\nburnout " << values.burnout
-           << "\nrain " << values.rain << "\nclouds " << values.clouds << "\nfog " << values.fog
-           << "\nfireflies " << values.fireflies << "\nwater " << values.water
-           << "\nnight " << values.night << "\nfungi " << values.fungi << '\n';
+           << values.daylength << "\nburnout " << values.burnout << "\nnight " << values.night << '\n';
+    for (const auto &entry : switches)
+        output << entry.name << ' ' << values.*entry.member << '\n';
     output.close();
     std::error_code ec;
     if (output) {

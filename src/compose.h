@@ -54,6 +54,14 @@ struct Job {
     int pad = 0; // the level arrays below reach this far beyond it on every side
 
     std::vector<light::Cell> cells; // the viewed level
+
+    // Snapshot-local coordinates into the padded level, before or after
+    // vertical transfer. Hidden and opaque never change during transfer.
+    const light::Cell &inner_cell(int x, int y) const {
+        return cells[static_cast<size_t>(y + pad) * (w + 2 * pad) + x + pad];
+    }
+    size_t inner_size() const { return static_cast<size_t>(w) * h; }
+
     vertical::Openings openings;    // empty if cells already has other levels' light
     std::map<int, std::vector<light::Cell>> levels; // those the openings lead to
     std::vector<std::pair<int, int>> chandeliers;
@@ -93,6 +101,7 @@ struct Cache {
     struct Shadow {
         int z = -1;
         sun_shadow::Step sun;
+        sun_shadow::TreeLayer trees;
         sun_shadow::Geometry geometry{};
         std::shared_ptr<const sun_shadow::Image> image;
     } shadow;
@@ -108,7 +117,7 @@ inline std::shared_ptr<const sun_shadow::Image> shadows(Job &job, Cache::Shadow 
         cache.z = job.z;
         cache.sun = job.sun_step;
         cache.geometry = std::move(job.geometry);
-        auto image = sun_shadow::rasterize(cache.geometry, job.sun_step);
+        auto image = sun_shadow::rasterize(cache.geometry, job.sun_step, &cache.trees);
         cache.image = image.pixels.empty() ? nullptr :
             std::make_shared<const sun_shadow::Image>(std::move(image));
     }
@@ -194,12 +203,14 @@ inline std::shared_ptr<Snapshot> run(Job &job, Cache &cache) {
     const int pad = job.pad, aw = job.w + 2 * pad, ah = job.h + 2 * pad;
     auto &cells = job.cells;
     vertical::apply_through(aw, ah, cells, job.openings,
-        [&](int dz) -> const std::vector<light::Cell> & { return job.levels.at(dz); });
+        [&](int dz) { return std::move(job.levels.at(dz)); });
 
-    std::vector<light::Cell> inner(static_cast<std::size_t>(s->w) * s->h);
-    for (int y = 0; y < s->h; ++y)
-        for (int x = 0; x < s->w; ++x)
-            inner[y * s->w + x] = cells[(y + pad) * aw + x + pad];
+    std::vector<light::Cell> inner;
+    inner.reserve(job.inner_size());
+    for (int y = 0; y < s->h; ++y) {
+        const auto row = cells.begin() + (y + pad) * aw + pad;
+        inner.insert(inner.end(), row, row + s->w);
+    }
     effects(job, cache, *s, inner);
 
     const auto glow_scene = [&] {
@@ -226,7 +237,7 @@ inline std::shared_ptr<Snapshot> run(Job &job, Cache &cache) {
         bounced.reach = reach;
         bounced.direct = light::solve(aw, ah, cells, light::Rgb{});
         bounced.field = bounce::solve(aw, ah, cells, bounced.direct, reach);
-        bounced.cells = cells;
+        bounced.cells = std::move(cells);
     }
 
     // Light combines by max, so the ambient level can be applied afterwards.
@@ -236,14 +247,14 @@ inline std::shared_ptr<Snapshot> run(Job &job, Cache &cache) {
         for (int x = 0; x < s->w; ++x) {
             const int from = (y + pad) * aw + x + pad;
             const light::Rgb &d = bounced.direct[from];
-            s->light[y * s->w + x] = cells[from].sky ? d :
+            s->light[y * s->w + x] = bounced.cells[from].sky ? d :
                 light::Rgb{std::max(d.r, ambient.r), std::max(d.g, ambient.g),
                            std::max(d.b, ambient.b)};
         }
     fill_rock(*s, inner);
     glow_scene();
     if (!s->glow.texels.empty())
-        s->glow.bounce = bounce::pack(aw, cells, bounced.field, pad, pad, s->w, s->h);
+        s->glow.bounce = bounce::pack(aw, bounced.cells, bounced.field, pad, pad, s->w, s->h);
     add_fungi(job, *s, inner);
     return s;
 }

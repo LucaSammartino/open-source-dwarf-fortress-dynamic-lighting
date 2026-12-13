@@ -1,6 +1,7 @@
 // Standalone sky and sun-shadow tests.
 // cl /nologo /std:c++17 /EHsc /W4 /WX /O2 test_sky.cpp
 #include "settings.h"
+#include "steady_sky.h"
 #include "sun_shadow.h"
 
 #include <algorithm>
@@ -75,6 +76,33 @@ void night_light() {
     std::filesystem::remove(path);
 }
 
+void settings_compatibility() {
+    const std::filesystem::path path = "legacy_settings.conf";
+    std::ofstream(path) << "enabled 0\nglow 0\nbackend sdl\nambient 52\nbounce 0\ndaynight 0\n"
+                           "daylength 2.125\nvisitors 1\nburnout 14\nrain 0\nclouds 0\nfog 0\n"
+                           "fireflies 0\nwater 0\nnight 60\nfungi 0\n";
+    settings::Values old;
+    CHECK(settings::load(path, old) && old.shadows);
+    CHECK(!old.enabled && !old.glow && old.backend == settings::GlowBackend::Sdl);
+    CHECK(old.ambient == 52 && old.bounce == 0 && old.night == 60 && old.burnout == 14);
+    CHECK(!old.daynight && old.daylength == 2.125 && old.visitors && !old.fungi);
+    CHECK(!old.rain && !old.clouds && !old.fog && !old.fireflies && !old.water);
+    CHECK(settings::find_switch(old, "shadows") == &old.shadows);
+    CHECK(!settings::find_switch(old, "enabled") && !settings::find_switch(old, "glow"));
+    old.shadows = false;
+    settings::Values loaded;
+    CHECK(settings::save(path, old) && settings::load(path, loaded));
+    for (auto entry : settings::switches)
+        CHECK(old.*entry.member == loaded.*entry.member);
+    CHECK(loaded.daylength == old.daylength && loaded.burnout == old.burnout);
+    std::ofstream(path) << "shadows 2\nambient 101\nnight -1\nbounce 55x\ndaylength 0\nwater 0 extra\n";
+    settings::Values defaults;
+    CHECK(settings::load(path, defaults) && defaults.shadows && defaults.water);
+    CHECK(defaults.night == 38 && defaults.ambient == 25 && defaults.bounce == 50);
+    CHECK(defaults.daylength == sky::DEFAULT_CYCLE_DAYS);
+    std::filesystem::remove(path);
+}
+
 void seasons() {
     const int period = 7 * sky::TICKS_PER_DAY;
     // The midpoints of summer and winter both fall on a synthetic midnight.
@@ -88,6 +116,27 @@ void seasons() {
     CHECK(sky::sample(winter + 3 * period / 4).elevation < 0);
     CHECK(summer_noon.elevation > winter_noon.elevation);
     CHECK(summer_noon.color.r > summer_noon.color.b && winter_noon.color.r < winter_noon.color.b);
+}
+
+void blinking_weather() {
+    sky::WeatherHistory history;
+    const sky::RegionSky fog{2, 3, 1, true, true};
+    CHECK(history.update(fog, 0, 1).fog);
+    CHECK(history.update(fog, 1, 1).fog);
+    CHECK(!history.update({}, 2, 1).fog);
+    for (int tick = 10; tick < 1000; ++tick) {
+        const auto sample = history.update(tick % 50 < 10 ? fog : sky::RegionSky{}, tick, 1);
+        CHECK(!sample.fog && sample.stratus == 3 && sample.cumulus == 2);
+    }
+    CHECK(history.update({}, 1058, 1).stratus == 3);
+    CHECK(history.update({}, 1059, 1).stratus == 0);
+    for (int i = 0; i < 200; ++i)
+        CHECK(!history.update(fog, 1100, 1).fog);
+    CHECK(!history.update(fog, 1199, 1).fog);
+    CHECK(history.update(fog, 1200, 1).fog);
+    CHECK(history.update({}, 1201, 2).cumulus == 0);
+    CHECK(history.update(fog, 15, 2).fog);
+    CHECK(history.update({}, 16, 2).stratus == 3);
 }
 
 void weather_and_spill() {
@@ -265,6 +314,54 @@ void tree_habits() {
     CHECK(dark(images[5]) < dark(images[0]) / 2 + dark(images[0]) / 8); // bare is sparse
     CHECK(dark(images[1]) < dark(images[0]));                           // columnar is narrow
     CHECK(!(Tree{1, 1, 1, 1, Habit::Bare} == Tree{1, 1, 1, 1})); // leaf fall redraws
+}
+
+void pan_equivalence() {
+    Geometry scene{{-5, 7, 42, 36}, {}, {}};
+    for (int i = 0; i < 80; ++i)
+        scene.trees.push_back({i % 10 * 4, i / 10 * 5, 2.6f, i % 8, habits[i % habits.size()]});
+    TreeLayer cache;
+    Step step = quantize(sun(1, 0.54f, 2));
+    const auto compare = [&](Rect view) {
+        scene.view = view;
+        scene.receivers = {view};
+        CHECK(rasterize(scene, step, &cache).pixels == rasterize(scene, step).pixels);
+    };
+    compare(scene.view);
+    compare({-4, 6, 42, 36});
+    scene.casters.push_back({{10, 10, 2, 5}, 0, 6});
+    scene.trees.push_back({-100, -100, 2, 5});
+    compare({-7, -2, 51, 42});
+    compare({0, 0, 30, 30});
+    scene.trees[23].habit = Habit::Bare;
+    scene.trees[23].radius = 1;
+    compare(scene.view);
+    scene.trees.erase(scene.trees.begin() + 43);
+    compare({-1, 3, 36, 31});
+    step.bearing += 60;
+    compare(scene.view);
+    compare({150, -50, 15, 20});
+}
+
+void pan_timing() {
+    TreeLayer cache;
+    Geometry scene{{0, 0, 200, 120}, {}, {}};
+    for (int y = 2; y < 120; y += 5)
+        for (int x = 2; x < 200; x += 5)
+            scene.trees.push_back({x, y, 1.6f, 3, habits[(x / 5 + y / 5 * 3) % habits.size()]});
+    const Step step = quantize(sun(1, 0.54f, 2));
+    std::array<double, 21> ms{};
+    for (size_t i = 0; i < ms.size(); ++i) {
+        scene.view.x = static_cast<int>(i % 2);
+        scene.receivers = {scene.view};
+        const auto start = std::chrono::steady_clock::now();
+        const auto image = rasterize(scene, step, &cache);
+        ms[i] = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - start).count();
+        CHECK(!image.pixels.empty());
+    }
+    std::sort(ms.begin(), ms.end());
+    std::printf("960 mixed trees one-tile pan: %.3f ms median\n", ms[ms.size() / 2]);
 }
 
 void tree_timing() {
@@ -470,15 +567,19 @@ void preview() {
 } // namespace
 
 int main() {
+    settings_compatibility();
     night_light();
     cycle();
     seasons();
+    blinking_weather();
     weather_and_spill();
     shadow_shapes();
     canopy_and_weather();
     tree_habits();
     timing();
     tree_timing();
+    pan_equivalence();
+    pan_timing();
     preview();
     tree_preview();
     if (failures)

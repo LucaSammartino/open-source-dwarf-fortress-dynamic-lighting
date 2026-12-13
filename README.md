@@ -17,6 +17,10 @@ Dynamic lighting for Dwarf Fortress, as a DFHack plugin (53.17-r1). MIT licence.
 and indoor areas (default 25), and `dflight night 60` brightens nights outdoors
 (default 38). Both take 0 to 100.
 
+**Dense forests slow to scroll?** Try `dflight shadows off` to keep the
+day/night cycle and lamp shadows while skipping sun shadows. Restore them
+with `dflight shadows on`. Run `dflight` to check the current settings and timings.
+
 [Install, commands and technical details](docs/DETAILS.md)
 
 ## Video

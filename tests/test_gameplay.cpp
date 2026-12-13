@@ -19,9 +19,9 @@ bool near(float actual, float expected) {
 
 void test_clock_and_burnout() {
     using namespace gameplay;
-    check(is_night(0) && is_night(299) && !is_night(300), "Dawn at 06:00");
-    check(!is_night(899) && is_night(900) && is_night(1199), "Dusk at 18:00");
-    check(is_night(1200) && !is_night(TICKS_PER_YEAR - TICKS_PER_DAY + 300), "Daily cycle");
+    check(visitor_location(true, false, sky::sample(0).elevation <= 0), "Seasonal midnight");
+    check(!visitor_location(true, false, sky::sample(0, {}, 7, 0.5).elevation <= 0),
+          "A noon preview keeps outdoor visitors unlit");
     const auto lit = game_tick(249, TICKS_PER_YEAR - 20);
     const auto expiration = game_tick(250, 2 * TICKS_PER_DAY - 20);
     check(expiration - lit == 2 * TICKS_PER_DAY, "A torch ages across New Year");

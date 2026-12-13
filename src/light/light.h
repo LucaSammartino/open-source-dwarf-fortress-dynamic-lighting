@@ -231,6 +231,16 @@ Rgb tile_point(int hx, int hy, const Light &light, const Rock &rock, const Rgb &
     const int x0 = (hx - 1) >> 1, x1 = hx >> 1, y0 = (hy - 1) >> 1, y1 = hy >> 1;
     if (rock(x0, y0) && rock(x1, y0) && rock(x0, y1) && rock(x1, y1))
         return ambient;
+    // At an integer corner all four interpolation taps are identical.
+    if (((hx | hy) & 1) == 0) {
+        Rgb c;
+        for (const auto &v : {light(x0, y0), light(x1, y0), light(x0, y1), light(x1, y1)}) {
+            c.r += v.r;
+            c.g += v.g;
+            c.b += v.b;
+        }
+        return scaled(c, 0.25f);
+    }
     // Blend of the tile corners around it, each the mean of its four tiles.
     Rgb sum;
     for (const int cy : {hy >> 1, (hy + 1) >> 1})

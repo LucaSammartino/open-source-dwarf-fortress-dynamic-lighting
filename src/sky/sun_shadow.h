@@ -361,7 +361,8 @@ inline Crown crown_shape(const Tree &tree, float dx, float dy) {
 // sun, with a soft edge, flecks of light and a short trunk shadow. All noise is
 // anchored to world tiles, so nothing crawls when scrolling.
 inline void paint_tree(const Tree &tree, const Rect &view, float dx, float dy, float run,
-                       int opacity, int w, int h, std::uint8_t *pixels) {
+                       int opacity, int stride, std::uint8_t *pixels) {
+    const int w = view.w * SAMPLES, h = view.h * SAMPLES;
     const float reach = std::min(0.6f * tree.radius + 0.18f * run * tree.levels, 3.5f) *
                         std::min(run, 1.5f);
     const float stretch = 1 + std::min(0.45f, 0.18f * run);
@@ -426,14 +427,76 @@ inline void paint_tree(const Tree &tree, const Rect &view, float dx, float dy, f
             const float shade = std::max(crown, trunk);
             if (shade <= 0)
                 continue;
-            auto &pixel = pixels[static_cast<std::size_t>(y) * w + x];
+            auto &pixel = pixels[static_cast<std::size_t>(y) * stride + x];
             pixel = std::min(pixel, static_cast<std::uint8_t>(255 - opacity * shade));
         }
     }
 }
 
 } // namespace detail
-inline Image rasterize(const Geometry &scene, const Step &sun) {
+// One byte per sample of the last tree layer. Walls and receivers can change
+// independently. Only the worker owns this data, never a published image.
+struct TreeLayer {
+    Rect view{};
+    Step step{};
+    std::vector<Tree> trees;
+    std::vector<std::uint8_t> pixels;
+
+    bool unchanged(const std::vector<Tree> &next, const Rect &r) const {
+        // Exclude halo churn outside the overlap. This encloses paint_tree's
+        // early-out even at maximum stretch (1.45) and reach (5.25).
+        const auto near = [&](const Tree &t) {
+            const float pad = 4 * t.radius + 7;
+            return t.x + pad >= r.x && t.x - pad < r.x + r.w &&
+                   t.y + pad >= r.y && t.y - pad < r.y + r.h;
+        };
+        auto a = trees.begin(), b = next.begin();
+        for (;;) {
+            a = std::find_if(a, trees.end(), near);
+            b = std::find_if(b, next.end(), near);
+            if (a == trees.end() || b == next.end())
+                return a == trees.end() && b == next.end();
+            if (!(*a++ == *b++))
+                return false;
+        }
+    }
+
+    void update(const Geometry &scene, const Step &sun, float dx, float dy) {
+        const Rect v = scene.view;
+        const int stride = v.w * SAMPLES;
+        std::vector<std::uint8_t> layer(static_cast<size_t>(stride) * v.h * SAMPLES, 255);
+        const auto offset = [](const Rect &bounds, int x, int y) {
+            return (static_cast<size_t>(y - bounds.y) * SAMPLES * bounds.w + x - bounds.x) * SAMPLES;
+        };
+        const auto paint = [&](Rect r) {
+            if (r.w <= 0 || r.h <= 0)
+                return;
+            auto *start = layer.data() + offset(v, r.x, r.y);
+            for (const auto &tree : scene.trees)
+                detail::paint_tree(tree, r, dx, dy, sun.run / 16.0f, sun.opacity, stride, start);
+        };
+        const Rect shared = intersect(view, v);
+        if (step == sun && shared.w && shared.h && unchanged(scene.trees, shared)) {
+            const auto *src = pixels.data() + offset(view, shared.x, shared.y);
+            auto *dst = layer.data() + offset(v, shared.x, shared.y);
+            for (int y = 0; y < shared.h * SAMPLES; ++y)
+                std::copy_n(src + y * view.w * SAMPLES, shared.w * SAMPLES, dst + y * stride);
+            const int bottom = shared.y + shared.h, right = shared.x + shared.w;
+            paint({v.x, v.y, v.w, shared.y - v.y});
+            paint({v.x, bottom, v.w, v.y + v.h - bottom});
+            paint({v.x, shared.y, shared.x - v.x, shared.h});
+            paint({right, shared.y, v.x + v.w - right, shared.h});
+        } else {
+            paint(v);
+        }
+        trees = scene.trees;
+        pixels = std::move(layer);
+        view = v;
+        step = sun;
+    }
+};
+
+inline Image rasterize(const Geometry &scene, const Step &sun, TreeLayer *cache = nullptr) {
     Image image{scene.view, {}, {}};
     if (!sun.opacity || (scene.casters.empty() && scene.trees.empty()) || scene.receivers.empty())
         return image;
@@ -485,9 +548,15 @@ inline Image rasterize(const Geometry &scene, const Step &sun) {
     for (const auto &stamp : stamps)
         detail::paint(stamp.stencil->solid, stamp.x, stamp.y, w, h, dark, levels.data());
     // Trees only ever darken, so a wall's shadow stays solid under a crown.
-    for (const auto &tree : scene.trees)
-        detail::paint_tree(tree, scene.view, dx, dy, sun.run / 16.0f, sun.opacity, w, h,
-                           levels.data());
+    if (cache && scene.trees.size() >= 32) {
+        cache->update(scene, sun, dx, dy);
+        std::transform(levels.begin(), levels.end(), cache->pixels.begin(), levels.begin(),
+                       [](auto wall, auto tree) { return std::min(wall, tree); });
+    } else {
+        for (const auto &tree : scene.trees)
+            detail::paint_tree(tree, scene.view, dx, dy, sun.run / 16.0f, sun.opacity, w,
+                               levels.data());
+    }
     image.pixels.resize(levels.size());
     std::transform(levels.begin(), levels.end(), image.pixels.begin(), [](std::uint8_t level) {
         return 0xff000000u | level * 0x010101u;

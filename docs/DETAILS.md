@@ -39,6 +39,7 @@ selected by DFHack 53.17-r1. The standalone solvers and harnesses use C++17.
     dflight glow on|off              switch glow on or off using the selected backend
     dflight bounce <0-100>            bounce light with glow (default 50, 0 off)
     dflight daynight on|off           seasonal day/night lighting (default on)
+    dflight shadows on|off            sun shadows from trees and walls (default on)
     dflight daylength <game days>     cycle length (default 7, fractions allowed)
     dflight time <0-1|auto>           test phase (0 midnight, 0.5 noon, auto follows time)
     dflight weather <clear|cloudy|rain|snow|fog|auto>
@@ -61,6 +62,9 @@ The plugin starts enabled with automatic glow on a first install. It saves
 the enable state, lighting settings, and effect switches in `dfhack-config/dflight.conf`. The
 time and weather overrides, alignment pattern, and test fixtures last for
 the current session. Test fixtures are cleared when the map unloads.
+
+Run `dflight` to see whether a time or weather preview is still active.
+Restore the simulation with `dflight time auto` and `dflight weather auto`.
 
 The test pattern is a checkerboard on world tiles with a magenta tile every 10
 tiles. It should stay stuck to the terrain while scrolling and zooming.
@@ -144,9 +148,14 @@ and point east in the evening. The penumbra widens with distance from the
 caster. Cloud cover softens and fades the shadows, and they disappear under
 overcast skies, rain or fog. Wall tops and underground tiles are excluded.
 
-The plugin rasterizes shadows on the core thread at eight samples per tile
-along each axis. It reuses the result until the view, geometry, or quantized
-sun or weather changes. Casters can reach 32 tiles, and tree and wall geometry
+Use `dflight shadows off` to skip sun-shadow geometry and rasterization while
+keeping the day/night cycle and lamp shadows. This can help in dense forests.
+
+The plugin reads geometry on the core thread and rasterizes shadows on the worker
+at eight samples per tile along each axis. It reuses the result until the view,
+geometry or quantized sun changes. When scrolling through dense forests under
+the same sun, unchanged trees keep their shadow samples in the overlapping area.
+Casters can reach 32 tiles, and tree and wall geometry
 is scanned up to eight levels above the viewed one. SDL2 composites the result
 with linear filtering before the glow pass. It works with either glow backend
 and with glow off. The tile solver still supplies sky colour and interior light.
@@ -204,18 +213,20 @@ is only a faint floor shadow. `mod/make_art.py` generates all the art.
 
 `dflight glow` adds soft shadows and glow over the tile lighting, with brighter
 magma and flames and gentle flicker. Outdoor glow becomes stronger at night.
-Undiscovered tiles receive no glow. Magma and fire
-are merged into one light per 3 x 3 tiles; each fixture is its own light. The
-map is drawn in squares of 8 x 8 world tiles, each with the lights that can
+Undiscovered tiles receive no glow. Connected groups of similar fire or magma
+sources share lights within 3 x 3 squares. Each fixture has its own light. The
+Direct3D pass draws squares of 8 x 8 world tiles, each with the lights that can
 reach it (at most 64, fixtures first), so there is no limit for the whole view
-and a magma lake looks the same wherever it is on screen. While lights are in
-view the map is redrawn up to 20 times a second for flicker. Automatic mode
+and a magma lake looks the same wherever it is on screen. Animated lights
+request redraws up to 20 times a second. Automatic mode
 uses the Direct3D 9 shader pass where available and switches to the SDL2 glow
 if the active renderer or shader cannot support it.
 
 `glow.h` prepares the occluder map and lights. `glow_d3d9.cpp` runs the HLSL
 pass. `glow_sdl.cpp` rasterizes at two samples per tile per axis and composites
-through streaming textures. SDL software renderers use additive bounce fill.
+through streaming textures. The SDL fallback visits each light within its
+radius without the Direct3D region cap. SDL software renderers use additive
+bounce fill.
 
 ## Bounce light
 
@@ -244,6 +255,13 @@ a worker thread. While the game is paused and the view is unchanged the map is
 only read once a second, so an edit made by a script can take that long to show.
 `dflight` prints the time of the last and worst map update.
 
+For a comparison, run `dflight`, pan across the same area for several seconds,
+then run it again. The peak map read is time on the core thread gathering inputs.
+The worker peak covers composition of snapshots the core thread collected.
+Core wait measures blocking for a new view after jumps, zooms or level changes.
+A timeout means the worker had not finished in 250 ms. These peaks reset on
+each report and can come from different frames. They exclude GPU rendering.
+
 Stepping onto a level with a dense planting of giant mushrooms can stall for
 a moment. On a test level with 130 of them, pressing the level key froze the
 game for about half a second, and the time was the same with everything on,
@@ -262,8 +280,20 @@ Players also need DFHack.
 DFHack only loads plugins from its own folder, so on startup the script copies
 the plugin and images there and loads it. It does nothing if the mod was built
 for another DFHack version (set with `-DFHackVersion` when packaging). If the
-player unsubscribes, the copied plugin stays on disk but does not turn on; delete
+player unsubscribes, the copied plugin stays on disk with lighting off. Delete
 `hack/plugins/dflight.plug.dll` and `hack/data/dflight` to remove it.
+
+The installer checks the DLL and seven images before swapping files. A lock
+or failed swap stops the update. If a retry reports leftover `.dflight-old`
+or `.dflight-new` files, close DF before inspecting them. The former are
+backups, the latter are staged files. Keep the backup if its live file is
+missing. The subscription marker is `hack/data/dflight/source.txt`. A missing
+marker indicates a manual install. A broken marker or an unrelated source
+folder keeps automatic startup off.
+
+`mod/make_art.py` regenerates art and fixture raws with Pillow. Release
+metadata lives in `mod/info.txt` and is maintained separately. Packaging
+requires the existing Workshop ID and a description without embedded colons.
 
 For each upload, raise `NUMERIC_VERSION` in `mod/info.txt`.
 
@@ -274,7 +304,7 @@ For each upload, raise `NUMERIC_VERSION` in `mod/info.txt`.
     src/glow/       glow and soft shadows (Direct3D 9 and SDL)
     src/sky/        day/night cycle and sun shadows
     src/weather/    rain, snow, fireflies, clouds, fog, water
-    src/game/       torches, burnout, visitors, build-menu icons
+    src/game/       map reads, torches, burnout, visitors, build-menu icons
     tests/          standalone tests and the glow harness
     demo/           DFHack scripts that build and play the showcase tour
     data/           images the plugin loads at run time
@@ -289,8 +319,22 @@ From a VS x64 command prompt:
 This builds and runs the standalone tests, then `glow_harness`, which compiles
 the shaders and renders test scenes on a real Direct3D 9 device. Run a single
 test with, for example, `tests\run.bat test_light`. Output goes to
-`build-tests\`, including the `.bmp` previews that `test_sky` and the harness
+`build-tests`, including the `.bmp` previews that `test_sky` and the harness
 write.
+
+Set `SDL2_INCLUDE_DIR` to the folder containing DFHack's `SDL_render.h`
+before running the suite to include the SDL CPU rasterizer tests. No SDL DLL
+is required for that test. Additional checks from the repository root are
+
+    tests\run.bat bench_render
+    tests\run.bat bench_compose
+    powershell -ExecutionPolicy Bypass -File tools\check-plugin.ps1 -Project <path-to-dflight.vcxproj>
+    lua tests\test_install.lua
+    powershell -ExecutionPolicy Bypass -File tests\test_package.ps1 -Lua <path-to-lua.exe>
+
+The syntax check uses the generated Release x64 project, with this checkout's
+sources. The Workshop tests use Lua 5.3 or later, Python and Pillow. They use
+mock DFHack commands and dummy files under `build-tests`.
 
 ## Showcase tour
 

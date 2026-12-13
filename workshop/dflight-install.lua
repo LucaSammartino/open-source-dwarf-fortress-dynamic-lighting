@@ -17,8 +17,8 @@ local function write(path, data)
     local f = io.open(path, 'wb')
     if not f then return false end
     local ok = f:write(data)
-    f:close()
-    return ok and true or false
+    local closed = f:close()
+    return ok and closed and read(path) == data
 end
 
 -- The newest copy of the mod that is still subscribed or in mods/. The copy in
@@ -47,48 +47,114 @@ local function install()
     local source = find_source()
     if not source then return end
 
-    local built_for = (read(source .. '/plugin/manifest.txt') or ''):match('dfhack=([^\r\n]+)')
+    local built_for = (read(source .. '/plugin/manifest.txt') or ''):match('^dfhack=([^\r\n]+)%s*$')
     if built_for ~= dfhack.getDFHackVersion() then
         dfhack.printerr(('dflight: not installed. This version of the mod is for DFHack %s and you have %s. ' ..
-            'Check the Workshop for an update.'):format(built_for, dfhack.getDFHackVersion()))
+            'Check the Workshop for an update.'):format(built_for or 'unknown', dfhack.getDFHackVersion()))
         return
     end
 
     local hack = tostring(dfhack.getHackPath()) .. '/'
     local files = {{'win64/dflight.plug.dll', 'plugins/dflight.plug.dll'},
                    {'data/chandelier.png', 'data/dflight/chandelier.png'}}
-    for _, f in ipairs(dfhack.filesystem.listdir_recursive(source .. '/plugin/data/icons', 0) or {}) do
-        local name = f.path:match('([^/\\]+)$')
+    for _, fixture in ipairs{'STAND_TORCH', 'WALL_TORCH_N', 'WALL_TORCH_S',
+                             'WALL_TORCH_E', 'WALL_TORCH_W', 'CHANDELIER'} do
+        local name = 'DFL_' .. fixture .. '.png'
         table.insert(files, {'data/icons/' .. name, 'data/dflight/icons/' .. name})
     end
 
-    local changed = {}
+    local fs = dfhack.filesystem
+    local changes = {}
+    local function queue(path, data)
+        if read(path) == data then return end
+        table.insert(changes, {path=path, data=data, old=fs.exists(path),
+                               stage=path..'.dflight-new', backup=path..'.dflight-old'})
+    end
     for _, f in ipairs(files) do
         local data = read(source .. '/plugin/' .. f[1])
-        if not data then
-            dfhack.printerr('dflight: the mod is missing plugin/' .. f[1])
+        if not data or #data == 0 then
+            dfhack.printerr('dflight: missing or empty plugin/' .. f[1])
             return
         end
-        if data ~= read(hack .. f[2]) then table.insert(changed, {hack .. f[2], data}) end
+        queue(hack .. f[2], data)
+    end
+    -- Commit the unsubscribe marker last, including for a moved subscription.
+    queue(hack .. 'data/dflight/source.txt', source .. '\n')
+
+    local function command(action)
+        local message, status = dfhack.run_command_silent(action, 'dflight')
+        if status == 0 then return true end
+        dfhack.printerr('dflight: '..action..' failed. '..message)
+        return false
+    end
+    if #changes == 0 then
+        command('load')
+        return
     end
 
-    dfhack.filesystem.mkdir_recursive(hack .. 'data/dflight/icons')
-    -- the plugin reads this and stays off once the folder is gone (unsubscribed)
-    write(hack .. 'data/dflight/source.txt', source .. '\n')
-
-    if #changed > 0 then
-        -- Windows locks a loaded DLL
-        if dfhack.filesystem.isfile(hack .. 'plugins/dflight.plug.dll') then
-            dfhack.run_command_silent('unload', 'dflight')
+    fs.mkdir_recursive(hack .. 'data/dflight/icons')
+    local function discard_stages()
+        for _, c in ipairs(changes) do
+            if c.staged then os.remove(c.stage) end
         end
-        for _, c in ipairs(changed) do
-            if not write(c[1], c[2]) then
-                dfhack.printerr('dflight: could not write ' .. c[1] .. '. Restart the game to finish updating.')
+    end
+    -- Never truncate live files. Stage and verify everything before unload.
+    for _, c in ipairs(changes) do
+        if fs.exists(c.backup) or fs.exists(c.stage) then
+            discard_stages()
+            dfhack.printerr('dflight: previous update interrupted. Check .dflight-old and .dflight-new files beside '..c.path)
+            return
+        end
+        c.staged = true
+        if not write(c.stage, c.data) then
+            discard_stages()
+            dfhack.printerr('dflight: could not stage '..c.path..'. Check free space and permissions.')
+            return
+        end
+    end
+
+    local dll = hack .. files[1][2]
+    local updating = fs.isfile(dll)
+    if updating and not command('unload') then
+        discard_stages()
+        return
+    end
+
+    local function rollback(path)
+        local restored = true
+        for i = #changes, 1, -1 do
+            local c = changes[i]
+            if c.installed and not os.remove(c.path) then restored = false end
+            if c.saved and not os.rename(c.backup, c.path) then restored = false end
+        end
+        discard_stages()
+        dfhack.printerr('dflight: could not replace '..path..'. Restart the game to retry.')
+        if not restored then
+            dfhack.printerr('dflight: rollback incomplete. Check .dflight-old backups before restarting.')
+        elseif updating then
+            command('load')
+        end
+    end
+
+    for _, c in ipairs(changes) do
+        if c.old then
+            -- Some Windows locks permit rename but prohibit writing.
+            local probe = io.open(c.path, 'r+b')
+            if not probe or not probe:close() or not os.rename(c.path, c.backup) then
+                return rollback(c.path)
             end
+            c.saved = true
+        end
+        if not os.rename(c.stage, c.path) then return rollback(c.path) end
+        c.staged = false
+        c.installed = true
+    end
+    for _, c in ipairs(changes) do
+        if c.saved and not os.remove(c.backup) then
+            dfhack.printerr('dflight: could not remove backup '..c.backup)
         end
     end
-    dfhack.run_command_silent('load', 'dflight')
-    if #changed > 0 then print('dflight: installed from the mod. Type "dflight" for settings.') end
+    if command('load') then print('dflight: installed from the mod. Type "dflight" for settings.') end
 end
 
 install()

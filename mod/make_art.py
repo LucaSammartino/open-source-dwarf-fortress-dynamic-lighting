@@ -285,7 +285,9 @@ def main():
     for i, (code, _, paint, _) in enumerate(FIXTURES):
         if code == 'DFL_CHANDELIER':
             unbuilt, sprite = floor_shadow(unbuilt=True), floor_shadow()
-            icon = chandelier().resize((32, 32), Image.Resampling.LANCZOS)
+            sprite_art = chandelier()
+            sprite_art.save(os.path.join(HERE, '..', 'data', 'chandelier.png'))
+            icon = sprite_art.resize((32, 32), Image.Resampling.LANCZOS)
         else:
             pixels = paint()
             unbuilt, sprite = render(pixels, unbuilt=True), render(pixels)
@@ -371,20 +373,7 @@ def main():
         f'\t[PERMITTED_REACTION:{TORCH_REACTION}]',
     ] + ['\t[PERMITTED_BUILDING:%s]' % f[0] for f in FIXTURES])
 
-    write('info.txt', [
-        '[ID:df_lighting_fixtures]',
-        '[NUMERIC_VERSION:2]',
-        '[DISPLAYED_VERSION:0.2]',
-        '[EARLIEST_COMPATIBLE_NUMERIC_VERSION:2]',
-        '[EARLIEST_COMPATIBLE_DISPLAYED_VERSION:0.2]',
-        '[AUTHOR:df-lighting]',
-        '[NAME:DF Lighting Fixtures]',
-        '[DESCRIPTION:Buildable standing torches, wall torches and chandeliers.]',
-        '[REQUIRES_ID_BEFORE_ME:vanilla_buildings]',
-        '[REQUIRES_ID_BEFORE_ME:vanilla_entities]',
-        '[REQUIRES_ID_BEFORE_ME:vanilla_items]',
-    ])
-
+    # info.txt belongs to the Workshop release, never to generated art.
     if len(sys.argv) > 1:
         # Upscaled sheet on a stone-floor-like checker, plus a 1x and 2x row.
         def floor(w, h):

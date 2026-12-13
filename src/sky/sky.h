@@ -18,6 +18,17 @@ constexpr float DEFAULT_MOONLIGHT = 0.38f; // outdoor light strength at night
 
 enum class WeatherKind { Clear, Cloudy, Rain, Snow, Fog };
 
+inline const char *weather_name(WeatherKind kind) {
+    switch (kind) {
+    case WeatherKind::Clear: return "clear";
+    case WeatherKind::Cloudy: return "cloudy";
+    case WeatherKind::Rain: return "rain";
+    case WeatherKind::Snow: return "snow";
+    case WeatherKind::Fog: return "fog";
+    }
+    return "unknown";
+}
+
 struct Weather {
     WeatherKind kind = WeatherKind::Clear;
     float coverage = 0; // Cloudy only, from 0 (clear) to 1 (overcast)

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "fixtures.h"
+#include "sky.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -9,20 +10,14 @@
 
 namespace gameplay {
 
-constexpr int TICKS_PER_DAY = 1200;
-constexpr int TICKS_PER_YEAR = 336 * TICKS_PER_DAY;
+using sky::TICKS_PER_DAY;
+using sky::TICKS_PER_YEAR;
 constexpr int DEFAULT_BURN_DAYS = 7;
 constexpr int DARK_VISION = 10000;
 constexpr float DARK_LIMIT = 0.35f;
 
 inline std::int64_t game_tick(int year, int year_tick) {
     return static_cast<std::int64_t>(year) * TICKS_PER_YEAR + year_tick;
-}
-
-// Fixed 06:00 to 18:00 daylight for the fortress clock.
-inline bool is_night(int year_tick) {
-    const int tick = year_tick % TICKS_PER_DAY;
-    return tick < TICKS_PER_DAY / 4 || tick >= 3 * TICKS_PER_DAY / 4;
 }
 
 enum class BurnPhase { Lit, BurnedOut, NeedsFuel };

@@ -42,7 +42,10 @@ struct Resources {
     IDirect3DTexture9 *map = nullptr;
     IDirect3DTexture9 *lights = nullptr; // one row of MAX_LIGHTS per region
     int light_rows = 0;
+    LightGrid grid;
+    std::vector<Frame> frames;
     int map_w = 0, map_h = 0;
+    int uploaded_width = 0, bounce_uploaded_width = 0;
     std::vector<std::uint32_t> uploaded;
     IDirect3DTexture9 *bounce = nullptr;
     int bounce_w = 0, bounce_h = 0;
@@ -142,7 +145,7 @@ bool upload_map(const Scene &s, std::string &error) {
         res.map_w = tw;
         res.map_h = th;
     }
-    if (res.uploaded == s.texels)
+    if (res.uploaded_width == w && res.uploaded == s.texels)
         return true;
     D3DLOCKED_RECT locked;
     if (failed(res.map->LockRect(0, &locked, nullptr, res.lock_flags), "LockRect (map)", error))
@@ -159,7 +162,9 @@ bool upload_map(const Scene &s, std::string &error) {
         for (; x < tw; ++x)
             row[x] = 0x0000ff00u;
     }
-    res.map->UnlockRect(0);
+    if (failed(res.map->UnlockRect(0), "UnlockRect (map)", error))
+        return false;
+    res.uploaded_width = w;
     res.uploaded = s.texels;
     return true;
 }
@@ -177,7 +182,7 @@ bool upload_bounce(const Scene &s, std::string &error) {
         res.bounce_w = tw;
         res.bounce_h = th;
     }
-    if (res.bounce_uploaded == s.bounce)
+    if (res.bounce_uploaded_width == s.w && res.bounce_uploaded == s.bounce)
         return true;
     D3DLOCKED_RECT locked;
     if (failed(res.bounce->LockRect(0, &locked, nullptr, res.lock_flags), "LockRect (bounce)", error))
@@ -189,7 +194,9 @@ bool upload_bounce(const Scene &s, std::string &error) {
             std::memcpy(row, &s.bounce[static_cast<size_t>(y) * s.w],
                         s.w * sizeof(std::uint32_t));
     }
-    res.bounce->UnlockRect(0);
+    if (failed(res.bounce->UnlockRect(0), "UnlockRect (bounce)", error))
+        return false;
+    res.bounce_uploaded_width = s.w;
     res.bounce_uploaded = s.bounce;
     return true;
 }
@@ -197,11 +204,12 @@ bool upload_bounce(const Scene &s, std::string &error) {
 // A part of the quad within one world region, and the lights that reach it.
 struct Region {
     Quad quad;
-    std::vector<int> lights;
+    const std::vector<int> *lights; // borrowed from res.grid until the draw ends
 };
 
 std::vector<Region> split(const Scene &s, int world_x0, int world_y0, const Quad &q,
                           const Clip &clip) {
+    res.grid.update(s, world_x0, world_y0);
     std::vector<Region> regions;
     const float sx = (q.right - q.left) / (q.tile_right - q.tile_left);
     const float sy = (q.bottom - q.top) / (q.tile_bottom - q.tile_top);
@@ -225,8 +233,7 @@ std::vector<Region> split(const Scene &s, int world_x0, int world_y0, const Quad
             if (r.quad.right <= clip.left || r.quad.left >= clip.right ||
                 r.quad.bottom <= clip.top || r.quad.top >= clip.bottom)
                 continue;
-            r.lights = lights_for(s.lights, static_cast<float>(x), static_cast<float>(y),
-                                  static_cast<float>(x + REGION), static_cast<float>(y + REGION));
+            r.lights = &res.grid.at(x, y);
             regions.push_back(std::move(r));
         }
     }
@@ -247,26 +254,31 @@ bool upload_lights(const Scene &s, const std::vector<Region> &regions, float sec
             return false;
         res.light_rows = rows;
     }
+    res.frames.clear();
+    res.frames.reserve(s.lights.size());
+    for (const auto &light : s.lights)
+        res.frames.push_back(animate(light, seconds));
     D3DLOCKED_RECT locked;
     if (failed(res.lights->LockRect(0, &locked, nullptr, res.lock_flags), "LockRect (lights)", error))
         return false;
     for (size_t row = 0; row < regions.size(); ++row) {
-    float *out = reinterpret_cast<float *>(static_cast<char *>(locked.pBits) +
-                                           row * locked.Pitch);
-    for (size_t i = 0; i < regions[row].lights.size(); ++i) {
-        const Frame f = animate(s.lights[regions[row].lights[i]], seconds);
-        out[i * 4 + 0] = f.x;
-        out[i * 4 + 1] = f.y;
-        out[i * 4 + 2] = f.radius;
-        out[i * 4 + 3] = f.intensity;
-        float *color = out + (MAX_LIGHTS + i) * 4;
-        color[0] = f.r;
-        color[1] = f.g;
-        color[2] = f.b;
-        color[3] = 0.0f;
+        float *out = reinterpret_cast<float *>(static_cast<char *>(locked.pBits) +
+                                               row * locked.Pitch);
+        for (size_t i = 0; i < regions[row].lights->size(); ++i) {
+            const Frame &f = res.frames[(*regions[row].lights)[i]];
+            out[i * 4 + 0] = f.x;
+            out[i * 4 + 1] = f.y;
+            out[i * 4 + 2] = f.radius;
+            out[i * 4 + 3] = f.intensity;
+            float *color = out + (MAX_LIGHTS + i) * 4;
+            color[0] = f.r;
+            color[1] = f.g;
+            color[2] = f.b;
+            color[3] = 0.0f;
+        }
     }
-    }
-    res.lights->UnlockRect(0);
+    if (failed(res.lights->UnlockRect(0), "UnlockRect (lights)", error))
+        return false;
     return true;
 }
 
@@ -341,10 +353,12 @@ bool draw(IDirect3DDevice9 *device, const Scene &scene, int world_x0, int world_
     // A lost device (alt-tab from full screen) is not an error: skip the frame.
     if (device->TestCooperativeLevel() != D3D_OK)
         return true;
+    if (!create(device, error))
+        return false;
     const std::vector<Region> regions = split(scene, world_x0, world_y0, q, clip);
     if (regions.empty())
         return true;
-    if (!create(device, error) || !upload_map(scene, error) ||
+    if (!upload_map(scene, error) ||
         !upload_lights(scene, regions, seconds, error))
         return false;
     const bool bouncing =
@@ -380,12 +394,12 @@ bool draw(IDirect3DDevice9 *device, const Scene &scene, int world_x0, int world_
     const float target_info[4] = {static_cast<float>(desc.Width),
                                   static_cast<float>(desc.Height), 0, 0};
     device->SetVertexShaderConstantF(0, target_info, 1);
-    // World coordinates are wrapped to keep the noise precise.
+    // Use the actual origin. Wrapping only the origin shifts nonperiodic magma noise.
     const float constants[8] = {
         static_cast<float>(scene.w), static_cast<float>(scene.h), 1.0f / res.map_w,
         1.0f / res.map_h,
         0.0f, seconds, // the light count is set per region
-        static_cast<float>(world_x0 & 255), static_cast<float>(world_y0 & 255)};
+        static_cast<float>(world_x0), static_cast<float>(world_y0)};
     device->SetPixelShaderConstantF(0, constants, 2);
     device->SetTexture(2, bouncing ? res.bounce : nullptr);
     // Full effect from half strength; above that mostly the reach grows.
@@ -410,7 +424,7 @@ bool draw(IDirect3DDevice9 *device, const Scene &scene, int world_x0, int world_
     }
     for (size_t row = 0; row < regions.size() && SUCCEEDED(drawn); ++row) {
         const Region &r = regions[row];
-        const float info[4] = {static_cast<float>(r.lights.size()), seconds, constants[6],
+        const float info[4] = {static_cast<float>(r.lights->size()), seconds, constants[6],
                                constants[7]};
         const float light_row[4] = {(row + 0.5f) / res.light_rows,
                                     scene.has_medium ? 1.0f : 0.0f, scene.sky_dimming, 0};
@@ -445,6 +459,8 @@ void release() {
     res.bounce_w = res.bounce_h = 0;
     res.uploaded.clear();
     res.bounce_uploaded.clear();
+    res.grid = {};
+    res.frames.clear();
 }
 
 void release_device(IDirect3DDevice9 *device) { device->Release(); }

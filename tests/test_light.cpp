@@ -6,6 +6,7 @@
 #include "fungi.h"
 #include "glow.h"
 #include "light.h"
+#include "render_view.h"
 #include "vertical.h"
 
 #include <algorithm>
@@ -286,6 +287,36 @@ void fixture_names() {
     CHECK(fixtures::emitter(fixtures::WALL_W).dx < 0);
 }
 
+void occluder_distances() {
+    // Compare every centre and neighbour pattern against direct box distances.
+    constexpr int n = glow::SUB;
+    for (int bits = 0; bits < 512; ++bits) {
+        std::vector<light::Cell> cells(9);
+        for (int i = 0; i < 9; ++i)
+            cells[i].opaque = (bits & (1 << i)) != 0;
+        const auto scene = glow::build(3, 3, cells, 0, 0);
+        for (int y = 0; y < n; ++y)
+            for (int x = 0; x < n; ++x) {
+                const float px = 1 + (x + 0.5f) / n, py = 1 + (y + 0.5f) / n;
+                float d = 1;
+                for (int i = 0; i < 9; ++i) {
+                    if (cells[i].opaque == cells[4].opaque)
+                        continue;
+                    const float dx = std::max(0.f, std::abs(px - (i % 3 + 0.5f)) - 0.5f);
+                    const float dy = std::max(0.f, std::abs(py - (i / 3 + 0.5f)) - 0.5f);
+                    d = std::min(d, std::sqrt(dx * dx + dy * dy));
+                }
+                const auto t = scene.texels[(y + n) * 3 * n + x + n];
+                CHECK(((t >> 16) & 255) == glow::detail::byte(0.5f + (cells[4].opaque ? -d : d) * 0.5f));
+            }
+    }
+    int calls = 0;
+    const auto c = light::tile_point(0, 0,
+        [&](int x, int y) { ++calls; return light::Rgb{float(x+1), float(y+1), 1}; },
+        [](int, int) { return false; }, {});
+    CHECK(calls == 4 && c.r == 0.5f && c.g == 0.5f && c.b == 1);
+}
+
 void fixture_lights() {
     // Neighbouring fixtures stay separate lights, at their own places.
     std::vector<light::Cell> cells(5 * 3);
@@ -307,6 +338,22 @@ void fixture_lights() {
 }
 
 // A big irregular magma area: far more lights than one region takes.
+void separate_sources() {
+    std::vector<light::Cell> cells(9);
+    cells[0].emitter = cells[4].emitter = light::magma();
+    CHECK(glow::build(3, 3, cells, 0, 0).lights.size() == 1);
+    cells[1].opaque = true;
+    cells[3].hidden = true;
+    CHECK(glow::build(3, 3, cells, 0, 0).lights.size() == 2);
+    for (auto &c : cells) {
+        c = {};
+        c.emitter = light::magma();
+    }
+    cells[4].emitter = light::fire();
+    const auto scene = glow::build(3, 3, cells, 0, 0);
+    CHECK(scene.lights.size() == 2 && scene.lights.back().fire);
+}
+
 void lake_lights() {
     const int w = 120, h = 80;
     std::vector<light::Cell> cells(w * h);
@@ -323,6 +370,22 @@ void lake_lights() {
                                                 float(x + glow::REGION), float(y + glow::REGION));
             CHECK(!found.empty() && found.size() < size_t(glow::MAX_LIGHTS));
         }
+    glow::LightGrid grid;
+    auto scene = s;
+    for (int offset = -8; offset <= 8; ++offset) {
+        if (offset == 0)
+            scene.lights.insert(scene.lights.end(), 80, scene.lights[0]);
+        grid.update(scene, offset, -offset);
+        const int x0 = glow::detail::floor_div(offset, 8) * 8 - offset;
+        const int y0 = glow::detail::floor_div(-offset, 8) * 8 + offset;
+        for (int y = y0; y < h; y += 8)
+            for (int x = x0; x < w; x += 8)
+                CHECK(grid.at(x, y) == glow::lights_for(scene.lights, float(x), float(y),
+                                                         float(x + 8), float(y + 8)));
+    }
+    scene.lights.clear();
+    grid.update(scene, 8, -8);
+    CHECK(grid.at(0, 0).empty());
     // A fixture survives any amount of magma.
     std::vector<glow::Light> crowd(200);
     for (glow::Light &l : crowd) {
@@ -735,6 +798,12 @@ void fungus_glow() {
 } // namespace
 
 int main() {
+    const auto view = overlay::clip(-3, 12, 4, 70, 50, 3, 5, 50, 60, 10, -8, 68);
+    CHECK(view.w == 48 && view.h == 45 && view.world_z == 4);
+    CHECK(view.world_x == 0 && view.world_y == 17 && view.tile_px == 17);
+    CHECK(view.pixel_x(-1) == 44 && view.pixel_y(18) == 94);
+    CHECK(overlay::clip(0, 0, 0, 5, 5, 6, 0, 7, 4, 0, 0, 128).w == 0);
+    CHECK(overlay::clip(0, 0, 0, 5, 5, -2, -2, 0, 0, 0, 0, 128).h == 1);
     fungus_glow();
     flicker_bounds();
     contact_shading();
@@ -748,8 +817,10 @@ int main() {
     vertical_timing("few openings", 200, 120, 24);
     vertical_timing("many openings", 200, 120, 6);
     fixture_names();
+    occluder_distances();
     fixture_lights();
     raised_bridges();
+    separate_sources();
     lake_lights();
     bounce_entrance();
     bounce_round_a_corner();

@@ -3,6 +3,7 @@
 #pragma once
 
 #include "precip.h"
+#include "render_view.h"
 
 struct SDL_Renderer;
 
@@ -11,24 +12,7 @@ namespace precip_sdl {
 // Symbol lookup callback matching DFHack::LookupPlugin(sdl, name).
 using Lookup = void *(*)(const char *name, void *user);
 
-// Clipped visible map rectangle in world tiles and its SDL screen placement.
-// Matches dflight.cpp's viewport geometry:
-//   world_x  = *window_x + first_x,        world_y  = *window_y + first_y
-//   world_z  = *window_z
-//   w        = last_x - first_x + 1,       h        = last_y - first_y + 1
-//   screen_x = renderer->origin_x + first_x * tile_px
-//   screen_y = renderer->origin_y + first_y * tile_px
-//   tile_px  = std::max(1, renderer->viewport_zoom_factor * 32 / 128)
-struct Viewport {
-    int world_x = 0;
-    int world_y = 0;
-    int world_z = 0;
-    int w = 0;
-    int h = 0;
-    int screen_x = 0;
-    int screen_y = 0;
-    int tile_px = 1;
-};
+using Viewport = overlay::Viewport;
 
 // Look up the required SDL2 functions. Call from any thread before draw().
 // Returns false if a required SDL2 symbol is missing.

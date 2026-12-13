@@ -6,14 +6,53 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot
-$out = Join-Path $repo 'dist\workshop\df_lighting'
-if (Test-Path $out) { Remove-Item $out -Recurse -Force }
+$info = Get-Content -LiteralPath "$repo\mod\info.txt"
+foreach ($token in '[ID:df_lighting_fixtures]', '[STEAM_FILE_ID:3854490667]') {
+    if ($info -cnotcontains $token) { throw "Missing $token in mod/info.txt" }
+}
+$description = @($info -cmatch '^\[STEAM_DESCRIPTION:')
+if ($description.Count -ne 1 -or $description[0] -cnotmatch '^\[STEAM_DESCRIPTION:[^:\]]+\]$') {
+    throw 'Expected one STEAM_DESCRIPTION without embedded colons'
+}
+if ($DFHackVersion -notmatch '^[a-zA-Z0-9._+-]+$') { throw 'Invalid DFHack version' }
+if (!(Test-Path -LiteralPath $Dll -PathType Leaf) -or !(Get-Item -LiteralPath $Dll).Length) {
+    throw "Missing or empty plugin file $Dll"
+}
+
+# Build beside the current package so a failed copy leaves it intact.
+$parent = Join-Path $repo 'dist\workshop'
+foreach ($dir in (Join-Path $repo 'dist'), $parent, (Join-Path $parent 'df_lighting')) {
+    if ((Test-Path -LiteralPath $dir) -and
+        ((Get-Item -LiteralPath $dir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "Refusing to replace linked directory $dir"
+    }
+}
+$live = Join-Path $parent 'df_lighting'
+$previous = Join-Path $parent 'df_lighting.previous'
+if (Test-Path -LiteralPath $previous) { throw "Check previous package at $previous before retrying" }
+$out = Join-Path $parent ("stage-" + [guid]::NewGuid())
 New-Item -ItemType Directory -Force "$out\plugin\win64", "$out\plugin\data\icons", "$out\scripts_modinstalled" | Out-Null
 Copy-Item "$repo\mod\info.txt", "$repo\mod\graphics", "$repo\mod\objects" $out -Recurse
 Copy-Item "$repo\workshop\preview.png", "$repo\LICENSE" $out
 Copy-Item "$repo\workshop\dflight-install.lua" "$out\scripts_modinstalled"
-Copy-Item $Dll "$out\plugin\win64\dflight.plug.dll"
+Copy-Item -LiteralPath $Dll -Destination "$out\plugin\win64\dflight.plug.dll"
 Copy-Item "$repo\data\chandelier.png" "$out\plugin\data"
-Copy-Item "$repo\data\icons\*.png" "$out\plugin\data\icons"
+foreach ($id in 'STAND_TORCH','WALL_TORCH_N','WALL_TORCH_S','WALL_TORCH_E','WALL_TORCH_W','CHANDELIER') {
+    Copy-Item -LiteralPath "$repo\data\icons\DFL_$id.png" -Destination "$out\plugin\data\icons"
+}
 Set-Content "$out\plugin\manifest.txt" "dfhack=$DFHackVersion" -Encoding ascii
-"packaged $out"
+if (Test-Path -LiteralPath $live) { Rename-Item -LiteralPath $live -NewName 'df_lighting.previous' }
+try {
+    Rename-Item -LiteralPath $out -NewName 'df_lighting'
+} catch {
+    if (Test-Path -LiteralPath $previous) { Rename-Item -LiteralPath $previous -NewName 'df_lighting' }
+    throw
+}
+if (Test-Path -LiteralPath $previous) {
+    $resolved = (Resolve-Path -LiteralPath $previous).ProviderPath
+    if ($resolved -ne [IO.Path]::GetFullPath("$repo\dist\workshop\df_lighting.previous")) {
+        throw "Unexpected backup path $resolved"
+    }
+    Remove-Item -LiteralPath $resolved -Recurse -Force
+}
+"packaged $live"

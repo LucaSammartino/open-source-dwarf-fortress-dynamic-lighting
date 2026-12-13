@@ -56,6 +56,9 @@ bool update(SDL_Renderer *renderer, const std::shared_ptr<const sun_shadow::Imag
         const int page_h = view.h <= max_h ? view.h : max_h - 2;
         if (page_w <= 0 || page_h <= 0)
             return false;
+        // Reserve before creating textures so recording a new page cannot throw.
+        resources.pages.reserve(static_cast<std::size_t>((view.w + page_w - 1) / page_w) *
+                                ((view.h + page_h - 1) / page_h));
         const Rect bounds{0, 0, view.w, view.h};
         for (int y = 0; y < view.h; y += page_h) {
             for (int x = 0; x < view.w; x += page_w) {

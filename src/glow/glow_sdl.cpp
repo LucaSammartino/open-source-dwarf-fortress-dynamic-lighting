@@ -811,8 +811,8 @@ void compute_glow(const glow::Scene &scene, const SceneData &sd, int world_x0, i
     const bool use_bounce =
         bounce_pixels != nullptr && bounce_pixels->size() == total_samples && bounce_add_scale > 0.0f;
     const float bounce_k = bounce_add_scale * (1.0f / 255.0f);
-    const float w_off_x = static_cast<float>(world_x0 & 255);
-    const float w_off_y = static_cast<float>(world_y0 & 255);
+    const float w_off_x = static_cast<float>(world_x0);
+    const float w_off_y = static_cast<float>(world_y0);
 
     for (int ty = ty0; ty < ty1; ++ty) {
         const size_t flag_row = static_cast<size_t>(ty) * sd.w;
@@ -1225,7 +1225,7 @@ bool draw(SDL_Renderer *renderer, const glow::Scene &scene, int world_x0, int wo
 
     const bool glow_rect_changed = tx0 != res.cached_glow_tx0 || ty0 != res.cached_glow_ty0 ||
                                    tx1 != res.cached_glow_tx1 || ty1 != res.cached_glow_ty1;
-    const bool animated = !scene.lights.empty() || res.scene_data.has_shine;
+    const bool animated = scene.animated() || res.scene_data.has_shine;
     const bool flickering = res.scene_data.has_shine ||
         std::any_of(scene.lights.begin(), scene.lights.end(),
                     [](const glow::Light &l) { return !l.fungus; });
