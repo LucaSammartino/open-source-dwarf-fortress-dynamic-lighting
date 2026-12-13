@@ -9,9 +9,11 @@
 
 #include "ColorText.h"
 #include "Core.h"
+#include "LuaTools.h"
 #include "PluginManager.h"
 #include "VTableInterpose.h"
 #include "modules/DFSDL.h"
+#include "modules/Gui.h"
 #include "modules/Maps.h"
 #include "modules/World.h"
 
@@ -22,6 +24,7 @@
 #include "df/graphic_viewportst.h"
 #include "df/renderer.h"
 #include "df/renderer_2d.h"
+#include "df/viewscreen_dungeonmodest.h"
 #include "df/viewscreen_dwarfmodest.h"
 #include "df/world.h"
 
@@ -104,6 +107,7 @@ std::shared_ptr<const Snapshot> snapshot; // guarded by snapshot_mutex
 overlay::Frame fortress_frame{};          // likewise
 
 // Written by the core thread, read by the render thread.
+std::atomic<bool> map_replaced{false}; // another mod is showing something else
 std::atomic<bool> map_loaded{false};
 std::atomic<int> ambient_percent{25};
 std::atomic<bool> test_pattern{false};
@@ -309,6 +313,21 @@ overlay::Frame current_frame() {
         return fortress_frame;
     // Adventure mode, and draws before the first fortress frame.
     return {*window_x, *window_y, *window_z, snapshot};
+}
+
+// The First Person Adventure mod draws a 3D world over the map and says so in a
+// Lua global. The global can outlive an unloaded plugin, hence the other checks.
+bool first_person_shown() {
+    auto *mod = Core::getInstance().getPluginManager()->getPluginByName("fpview");
+    if (!mod || !mod->is_enabled() || !Gui::getViewscreenByType<df::viewscreen_dungeonmodest>(0))
+        return false;
+    auto *L = Core::getInstance().getLuaState(true);
+    if (!L)
+        return false;
+    lua_getglobal(L, "fpview_view_shown");
+    const bool shown = lua_toboolean(L, -1);
+    lua_pop(L, 1);
+    return shown;
 }
 
 void unload() {
@@ -747,6 +766,12 @@ void draw_frame(df::renderer_2d *renderer, df::graphic_viewportst *vp) {
     }
     if (vp->dim_x <= 0 || vp->dim_y <= 0)
         return;
+    if (map_replaced) {
+        release_weather(target);
+        sun_shadow_sdl::release(target);
+        precip_sdl::release(target);
+        return;
+    }
     auto frame = current_frame();
     const auto view = frame.clip(vp->dim_x, vp->dim_y,
         vp->clipx[0], vp->clipy[0], vp->clipx[1], vp->clipy[1], renderer->origin_x,
@@ -1165,7 +1190,9 @@ DFhackCExport command_result plugin_onupdate(color_ostream &out) {
         }
     }
     if (is_enabled) {
-        try_update_lighting();
+        map_replaced = first_person_shown();
+        if (!map_replaced)
+            try_update_lighting();
         if (build_failed && !failure_reported) {
             out.printerr("dflight: could not build lighting. Try zooming in or disabling glow.\n");
             failure_reported = true;
@@ -1174,7 +1201,7 @@ DFhackCExport command_result plugin_onupdate(color_ostream &out) {
         icons::update(out);
     }
     // Redraw real-time effects even when the game clock is stopped.
-    if (is_enabled && !test_pattern) {
+    if (is_enabled && !test_pattern && !map_replaced) {
         const auto now = std::chrono::steady_clock::now();
         const auto s = current_snapshot();
         if (s && s->z == *window_z) {
