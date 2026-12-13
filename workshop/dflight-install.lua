@@ -140,6 +140,11 @@ local function install()
         end
     end
 
+    -- DFHack's help index leaves every script it has read open until Lua
+    -- collects the handle, and Windows will not rename an open file.
+    collectgarbage()
+    collectgarbage()
+
     for _, c in ipairs(changes) do
         if c.old then
             -- Some Windows locks permit rename but prohibit writing.

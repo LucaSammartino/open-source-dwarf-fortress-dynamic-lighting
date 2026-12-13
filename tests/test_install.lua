@@ -19,6 +19,9 @@ local function check(fault)
     if fault == 'missing' then disk[plugin..'data/icons/DFL_STAND_TORCH.png'] = nil end
     if fault ~= 'fresh' then disk[dll], disk[marker], disk[sprite] = '0.4', 'old\n', 'old' end
     local function exists(path) return disk[path] ~= nil end
+    -- DFHack's help index holds an installed script open until Lua collects it.
+    local window, held = hack..'/scripts/gui/dflight.lua', fault ~= 'fresh'
+    if held then disk[window] = 'old window' end
     local fs = {
         getBaseDir=function() return '' end, exists=exists, isfile=exists,
         mkdir_recursive=function() end,
@@ -38,10 +41,11 @@ local function check(fault)
             end,
         },
         print=function() success=success+1 end,
+        collectgarbage=function() held = false end,
         os={
             remove=function(path) disk[path]=nil return true end,
             rename=function(a,b)
-                if not exists(a) or exists(b) then return nil end
+                if not exists(a) or exists(b) or (held and a == window) then return nil end
                 if fault == 'rename' and b == marker and a:match('new$') then return nil end
                 disk[b], disk[a] = disk[a], nil
                 return true
@@ -67,7 +71,7 @@ local function check(fault)
     local calls = table.concat(commands, ',')
     if fault == 'fresh' or fault == 'update' or fault == 'load' then
         assert(disk[dll]=='new dll' and disk[marker]==source..'\n' and disk[sprite]=='new sprite')
-        assert(disk[hack..'/scripts/gui/dflight.lua']=='new window')
+        assert(disk[window]=='new window')
         assert(calls == (fault=='fresh' and 'load' or 'unload,load'))
         assert(success == (fault=='load' and 0 or 1))
         if fault == 'load' then assert(#errors > 0) return end

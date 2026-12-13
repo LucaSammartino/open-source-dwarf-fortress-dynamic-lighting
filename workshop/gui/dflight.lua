@@ -18,6 +18,21 @@ local NOT_LOADED = 'The dflight plugin is not loaded. Restart the game, or type\
 local SWITCHES = {'daynight', 'shadows', 'rain', 'clouds', 'fog', 'fireflies', 'water',
                   'fungi', 'visitors'}
 
+-- What "Reset to defaults" restores; as in src/settings.h, plus no overrides.
+local DEFAULTS = {
+    {'enabled', true}, {'daynight', true}, {'daylength', 7}, {'time', 'auto'},
+    {'weather', 'auto'}, {'shadows', true}, {'rain', true}, {'clouds', true},
+    {'fog', true}, {'fireflies', true}, {'water', true}, {'fungi', true},
+    {'visitors', false}, {'burnout', 0}, {'night', 38}, {'ambient', 25},
+    {'bounce', 50},
+}
+
+local function command_for(name, value)
+    if name == 'enabled' then return {value and 'enable' or 'disable', 'dflight'} end
+    if type(value) == 'boolean' then value = value and 'on' or 'off' end
+    return {'dflight', name, tostring(value)}
+end
+
 -- The plugin reports the adventure mode cycle (1), not the configured length,
 -- so that one is read from the saved settings.
 local function saved_daylength()
@@ -106,13 +121,13 @@ local NUMBERS = {
 DflightWindow = defclass(DflightWindow, widgets.Window)
 DflightWindow.ATTRS{
     frame_title='Dynamic lighting',
-    frame={w=71, h=32},
+    frame={w=71, h=33},
 }
 
 function DflightWindow:init()
     self.unavailable = {}
     local y = 0
-    local function row(id, key, label, options, command)
+    local function row(id, key, label, options)
         local view = widgets.CycleHotkeyLabel{
             view_id=id,
             frame={t=y, l=0},
@@ -121,7 +136,7 @@ function DflightWindow:init()
             label=label,
             label_width=18,
             options=options,
-            on_change=function(value) self:apply(command(value)) end,
+            on_change=function(value) self:apply{command_for(id, value)} end,
         }
         self:addviews{view}
         y = y + 1
@@ -131,11 +146,10 @@ function DflightWindow:init()
             {label=function() return self.unavailable[name] and 'On (unavailable)' or 'On' end,
              value=true, pen=COLOR_GREEN},
             {label='Off', value=false},
-        }, function(on) return {'dflight', name, on and 'on' or 'off'} end)
+        })
     end
     local function setting(name, key, label, options)
-        row(name, key, label, options or {{label='', value=0}},
-            function(value) return {'dflight', name, tostring(value)} end)
+        row(name, key, label, options or {{label='', value=0}})
     end
     -- All sliders are 67 wide: 60 columns of track between the stops.
     local function slider(name)
@@ -158,8 +172,7 @@ function DflightWindow:init()
     end
 
     row('enabled', 'L', 'Lighting',
-        {{label='On', value=true, pen=COLOR_GREEN}, {label='Off', value=false}},
-        function(on) return {on and 'enable' or 'disable', 'dflight'} end)
+        {{label='On', value=true, pen=COLOR_GREEN}, {label='Off', value=false}})
     y = y + 1
     switch('daynight', 'D', 'Day/night')
     setting('daylength', 'Y', 'Day length')
@@ -189,6 +202,19 @@ function DflightWindow:init()
     switch('visitors', 'V', 'Visitor torches')
     setting('burnout', 'U', 'Torch burnout')
     slider('burnout')
+    y = y + 1
+    self:addviews{widgets.HotkeyLabel{
+        view_id='reset',
+        frame={t=y, l=0},
+        key='CUSTOM_X',
+        label='Reset to defaults',
+        auto_width=true,
+        on_activate=function()
+            dialogs.showYesNoPrompt('dflight',
+                'Set every setting in this window back to its default?', COLOR_WHITE,
+                function() self:reset() end)
+        end,
+    }}
     y = y + 1
     note('Press the key, click or drag. Shift+key goes back.')
 end
@@ -225,7 +251,7 @@ function DflightWindow:commit()
     if not p or self.subviews[p.name .. '_slider'].is_dragging_target then return end
     self.pending = nil
     if p.value ~= self.state[p.name] then
-        self:apply({'dflight', p.name, tostring(p.value)})
+        self:apply{command_for(p.name, p.value)}
     end
 end
 
@@ -243,10 +269,17 @@ function DflightWindow:load(state)
     self.subviews.weather:setOption(state.weather)
 end
 
-function DflightWindow:apply(command)
-    local out, status = dfhack.run_command_silent(table.unpack(command))
-    if status ~= 0 then
-        dialogs.showMessage('dflight', 'The command failed:\n' .. out, COLOR_LIGHTRED)
+-- Runs the commands, then shows the plugin's values again.
+function DflightWindow:apply(commands)
+    local failed = {}
+    for _, command in ipairs(commands) do
+        local out, status = dfhack.run_command_silent(table.unpack(command))
+        if status ~= 0 then
+            table.insert(failed, table.concat(command, ' ') .. '\n' .. out)
+        end
+    end
+    if #failed > 0 then
+        dialogs.showMessage('dflight', 'Failed:\n' .. table.concat(failed, '\n'), COLOR_LIGHTRED)
     end
     local state = read_state()
     if state then
@@ -255,6 +288,20 @@ function DflightWindow:apply(command)
         self.parent_view:dismiss()
         dialogs.showMessage('dflight', NOT_LOADED, COLOR_LIGHTRED)
     end
+end
+
+function DflightWindow:reset()
+    self.pending = nil
+    -- read again: the console may have changed something since the last load
+    local state, commands = read_state(), {}
+    for _, default in ipairs(state and DEFAULTS or {}) do
+        local name, value = table.unpack(default)
+        local current = state[name]
+        -- a switch reported as "unavailable" is on
+        if type(value) == 'boolean' and type(current) == 'string' then current = current ~= 'off' end
+        if current ~= value then table.insert(commands, command_for(name, value)) end
+    end
+    self:apply(commands)
 end
 
 DflightScreen = defclass(DflightScreen, gui.ZScreen)
