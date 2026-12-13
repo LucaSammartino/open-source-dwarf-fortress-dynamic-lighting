@@ -448,7 +448,7 @@ void draw_lighting(SDL_Renderer *target, const overlay::Viewport &view,
                 return ambient;
             const int sx = world_x + x - s->x0, sy = world_y + y - s->y0;
             if (sx < 0 || sy < 0 || sx >= s->w || sy >= s->h)
-                return ambient;
+                return s->outside; // grey here would flash on every long pan
             return s->light[sy * s->w + sx];
         };
         const auto rock = [&](int x, int y) {

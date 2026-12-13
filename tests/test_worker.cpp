@@ -68,7 +68,27 @@ static void check_padded_job() {
     CHECK(changed->light[12].r < first->light[12].r);
 }
 
+static void check_outside_light() {
+    for (const bool bouncing : {false, true}) {
+        auto job = make_job(0);
+        job.ambient = {0.25f, 0.25f, 0.25f};
+        job.glowing = bouncing;
+        compose::Cache cache;
+        auto input = job;
+        CHECK(compose::run(input, cache)->outside == job.ambient);
+        // Night sky on a corner tile and on one beside the lamp.
+        for (const int i : {0, 41}) {
+            job.cells[i].sky = true;
+            job.cells[i].sky_color = {0.1f, 0.2f, 0.4f};
+        }
+        const auto s = compose::run(job, cache);
+        CHECK((s->outside == light::Rgb{0.1f, 0.2f, 0.4f}));
+        CHECK(s->light[0] == s->outside && s->light[41].r > s->outside.r);
+    }
+}
+
 int main() {
+    check_outside_light();
     check_padded_job();
     check_marker();
     int resets = 0;

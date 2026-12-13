@@ -36,12 +36,15 @@ struct Snapshot {
     std::shared_ptr<const clouds::Scene> atmosphere;
     precip::Field particles;
     water::Scene water;
+    // For tiles the snapshot does not reach yet, after a long pan or a zoom out:
+    // the light of the open sky, or the ambient level where none is in view.
+    light::Rgb outside;
 
     bool operator==(const Snapshot &o) const {
         return x0 == o.x0 && y0 == o.y0 && z == o.z && w == o.w && h == o.h && light == o.light &&
                rock == o.rock && contact == o.contact && chandeliers == o.chandeliers && glow == o.glow &&
                shadows == o.shadows && atmosphere == o.atmosphere && particles == o.particles &&
-               water == o.water;
+               water == o.water && outside == o.outside;
     }
 };
 
@@ -134,6 +137,14 @@ inline void fill_rock(Snapshot &s, const std::vector<light::Cell> &cells) {
     }
 }
 
+// What an open tile under the sky gets; the ambient level where none is in view.
+inline light::Rgb outside_light(const std::vector<light::Cell> &inner, const light::Rgb &ambient) {
+    for (const light::Cell &c : inner)
+        if (c.sky && !c.opaque && !c.hidden)
+            return c.sky_color;
+    return ambient;
+}
+
 // Weather and water. inner: the snapshot's tiles.
 inline void effects(Job &job, Cache &cache, Snapshot &s, const std::vector<light::Cell> &inner) {
     s.particles.any_habitat = job.any_habitat;
@@ -221,6 +232,7 @@ inline std::shared_ptr<Snapshot> run(Job &job, Cache &cache) {
     if (!job.glowing || job.bounce_strength <= 0) {
         cache.bounce = {};
         s->light = light::solve(s->w, s->h, inner, job.ambient);
+        s->outside = outside_light(inner, job.ambient);
         fill_rock(*s, inner);
         if (job.glowing)
             glow_scene();
@@ -251,6 +263,7 @@ inline std::shared_ptr<Snapshot> run(Job &job, Cache &cache) {
                 light::Rgb{std::max(d.r, ambient.r), std::max(d.g, ambient.g),
                            std::max(d.b, ambient.b)};
         }
+    s->outside = outside_light(inner, job.ambient);
     fill_rock(*s, inner);
     glow_scene();
     if (!s->glow.texels.empty())
