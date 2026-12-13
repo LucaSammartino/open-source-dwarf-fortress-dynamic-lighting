@@ -4,7 +4,7 @@ Torchlight, magma glow and soft shadows, day and night, weather, water and glowi
 
 [b]Day and night:[/b] in fortress mode a full cycle takes about 1.4 real minutes at 100 FPS (2.8 at 50 FPS). For longer days and other settings type [i]gui/dflight[/i] in DFHack (35 days is about 7 minutes).
 
-[b]New in 0.8:[/b] a Reset to defaults button in the settings window, and a fix so updates can replace that window.
+[b]New in 0.9:[/b] fixes colors changing for a moment when you move or zoom the camera.
 
 [b]Use:[/b] install DFHack, subscribe, start the game. Tick the mod at world creation only for buildable torches and chandeliers. After a DFHack update the lighting stays off until the mod is updated.
 
