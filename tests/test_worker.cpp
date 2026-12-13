@@ -1,4 +1,5 @@
 #include "worker.h"
+#include "render_view.h"
 #include "workshop.h"
 #include "render_cleanup.h"
 
@@ -87,7 +88,26 @@ static void check_outside_light() {
     }
 }
 
+static void check_deferred_zoom() {
+    // DF built a 107x60 picture at 24 px/tile. Input advances the camera and
+    // publishes new lighting before the renderer draws that picture.
+    auto first = std::make_shared<compose::Snapshot>();
+    first->x0 = -18;
+    first->y0 = 28;
+    overlay::Frame camera{-9, 37, 171, first};
+    const auto pending = camera;
+    first.reset();
+    camera = {-36, 22, 171, std::make_shared<compose::Snapshot>()};
+
+    const auto view = pending.clip(107, 60, 0, 0, 106, 59, 6, 6, 96);
+    CHECK(view.world_x == -9 && view.world_y == 37 && view.world_z == 171);
+    CHECK(view.pixel_x(0) == 222 && view.pixel_y(40) == 78);
+    CHECK(pending.lighting && pending.lighting != camera.lighting);
+    CHECK(view.world_x - pending.lighting->x0 == 9 && view.world_y - pending.lighting->y0 == 9);
+}
+
 int main() {
+    check_deferred_zoom();
     check_outside_light();
     check_padded_job();
     check_marker();

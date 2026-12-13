@@ -1,8 +1,9 @@
 // df-lighting: open-source lighting for Dwarf Fortress, as a DFHack plugin.
 //
-// Threads: the map is read in plugin_onupdate (core thread) and copied into a
-// job. A worker thread lights the copy (compose.h), the core thread publishes the
-// result, and the render thread only draws from the last published snapshot.
+// Threads: the map is read on the core thread and copied into a job. A worker
+// thread lights the copy (compose.h), the core thread publishes the result, and
+// the render thread only draws from an immutable snapshot, with the camera
+// position the map picture was made at.
 //
 // The glow pass uses Direct3D 9 or SDL2 over the same map snapshot.
 
@@ -21,6 +22,7 @@
 #include "df/graphic_viewportst.h"
 #include "df/renderer.h"
 #include "df/renderer_2d.h"
+#include "df/viewscreen_dwarfmodest.h"
 #include "df/world.h"
 
 #include "clouds_sdl.h"
@@ -35,6 +37,7 @@
 #include "map_reader.h"
 #include "precip_sdl.h"
 #include "render_cleanup.h"
+#include "render_view.h"
 #include "settings.h"
 #include "sky.h"
 #include "sun_shadow_sdl.h"
@@ -98,6 +101,7 @@ using compose::Snapshot;
 
 std::mutex snapshot_mutex;
 std::shared_ptr<const Snapshot> snapshot; // guarded by snapshot_mutex
+overlay::Frame fortress_frame{};          // likewise
 
 // Written by the core thread, read by the render thread.
 std::atomic<bool> map_loaded{false};
@@ -288,12 +292,23 @@ void request_redraw() {
 
 void publish(std::shared_ptr<const Snapshot> next) {
     std::lock_guard<std::mutex> lock(snapshot_mutex);
+    if (!next)
+        fortress_frame = {};
     snapshot.swap(next); // release the previous buffers after dropping the lock
 }
 
 std::shared_ptr<const Snapshot> current_snapshot() {
     std::lock_guard<std::mutex> lock(snapshot_mutex);
     return snapshot;
+}
+
+// What the map picture now being drawn was made with.
+overlay::Frame current_frame() {
+    std::lock_guard<std::mutex> lock(snapshot_mutex);
+    if (fortress_frame.lighting)
+        return fortress_frame;
+    // Adventure mode, and draws before the first fortress frame.
+    return {*window_x, *window_y, *window_z, snapshot};
 }
 
 void unload() {
@@ -391,6 +406,40 @@ void update_lighting() {
     last_build_ms = milliseconds_since(now);
     worst_build_ms = std::max(worst_build_ms, last_build_ms);
 }
+
+void try_update_lighting() {
+    try {
+        update_lighting();
+    } catch (const std::exception &) {
+        build_failed = true;
+    }
+}
+
+// Input moves window_x/y/z and the next snapshot can be published before the
+// renderer draws the map picture just made, so keep the two it belongs with.
+struct fortress_hook : df::viewscreen_dwarfmodest {
+    typedef df::viewscreen_dwarfmodest interpose_base;
+
+    DEFINE_VMETHOD_INTERPOSE(void, render, (uint32_t tick)) {
+        // While a zoom waits for the viewport to be resized, DF returns without
+        // drawing the map, so the previous frame still describes the picture.
+        const bool reshaping = gps->main_thread_requesting_reshape;
+        INTERPOSE_NEXT(render)(tick);
+        const auto *vp = gps->main_viewport;
+        if (reshaping || gps->main_thread_requesting_reshape || !map_loaded || !vp ||
+            Core::getInstance().isRenderThread())
+            return;
+        // The camera can also move after plugin_onupdate, just before this.
+        const View view{*window_x, *window_y, *window_z, vp->dim_x, vp->dim_y};
+        if (!(view == last_view))
+            try_update_lighting();
+        overlay::Frame frame{view.x, view.y, view.z, nullptr};
+        std::lock_guard<std::mutex> lock(snapshot_mutex);
+        frame.lighting = snapshot;
+        std::swap(fortress_frame, frame); // the old snapshot is released outside the lock
+    }
+};
+IMPLEMENT_VMETHOD_INTERPOSE_PRIO(fortress_hook, render, -100);
 
 // ---- Drawing (render thread) -----------------------------------------------
 
@@ -698,13 +747,14 @@ void draw_frame(df::renderer_2d *renderer, df::graphic_viewportst *vp) {
     }
     if (vp->dim_x <= 0 || vp->dim_y <= 0)
         return;
-    const auto view = overlay::clip(*window_x, *window_y, *window_z, vp->dim_x, vp->dim_y,
+    auto frame = current_frame();
+    const auto view = frame.clip(vp->dim_x, vp->dim_y,
         vp->clipx[0], vp->clipy[0], vp->clipx[1], vp->clipy[1], renderer->origin_x,
         renderer->origin_y, renderer->viewport_zoom_factor);
     if (!view.w || !view.h)
         return;
     const bool pattern = test_pattern.load();
-    auto s = current_snapshot();
+    auto &s = frame.lighting;
     if (pattern || (s && s->z != view.world_z))
         s.reset();
     static const auto start = std::chrono::steady_clock::now();
@@ -794,9 +844,12 @@ bool set_hook(color_ostream &out, bool enable) {
     if (enable == is_enabled)
         return true;
     if (!INTERPOSE_HOOK(viewport_hook, update_full_viewport).apply(enable) ||
-        !INTERPOSE_HOOK(overlay_hook, update_all).apply(enable)) {
-        if (enable)
+        !INTERPOSE_HOOK(overlay_hook, update_all).apply(enable) ||
+        !INTERPOSE_HOOK(fortress_hook, render).apply(enable)) {
+        if (enable) {
             INTERPOSE_HOOK(viewport_hook, update_full_viewport).remove();
+            INTERPOSE_HOOK(overlay_hook, update_all).remove();
+        }
         out.printerr("dflight: could not {} the render hooks\n", enable ? "install" : "remove");
         return false;
     }
@@ -1112,11 +1165,7 @@ DFhackCExport command_result plugin_onupdate(color_ostream &out) {
         }
     }
     if (is_enabled) {
-        try {
-            update_lighting();
-        } catch (const std::exception &) {
-            build_failed = true;
-        }
+        try_update_lighting();
         if (build_failed && !failure_reported) {
             out.printerr("dflight: could not build lighting. Try zooming in or disabling glow.\n");
             failure_reported = true;

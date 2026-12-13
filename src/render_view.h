@@ -2,6 +2,9 @@
 #pragma once
 
 #include <algorithm>
+#include <memory>
+
+namespace compose { struct Snapshot; }
 
 namespace overlay {
 
@@ -24,5 +27,17 @@ inline Viewport clip(int wx, int wy, int z, int width, int height, int left, int
             std::max(0, std::min(height - 1, bottom) - y + 1),
             origin_x + x * px, origin_y + y * px, px};
 }
+
+// A map picture keeps its own camera and lighting until SDL draws it.
+struct Frame {
+    int x, y, z;
+    std::shared_ptr<const compose::Snapshot> lighting;
+
+    Viewport clip(int width, int height, int left, int top, int right, int bottom,
+                  int origin_x, int origin_y, int zoom) const {
+        return overlay::clip(x, y, z, width, height, left, top, right, bottom,
+                             origin_x, origin_y, zoom);
+    }
+};
 
 } // namespace overlay
