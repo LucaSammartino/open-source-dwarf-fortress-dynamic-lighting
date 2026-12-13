@@ -31,10 +31,11 @@ $live = Join-Path $parent 'df_lighting'
 $previous = Join-Path $parent 'df_lighting.previous'
 if (Test-Path -LiteralPath $previous) { throw "Check previous package at $previous before retrying" }
 $out = Join-Path $parent ("stage-" + [guid]::NewGuid())
-New-Item -ItemType Directory -Force "$out\plugin\win64", "$out\plugin\data\icons", "$out\scripts_modinstalled" | Out-Null
+New-Item -ItemType Directory -Force "$out\plugin\win64", "$out\plugin\data\icons", "$out\scripts_modinstalled\gui" | Out-Null
 Copy-Item "$repo\mod\info.txt", "$repo\mod\graphics", "$repo\mod\objects" $out -Recurse
 Copy-Item "$repo\workshop\preview.png", "$repo\LICENSE" $out
 Copy-Item "$repo\workshop\dflight-install.lua" "$out\scripts_modinstalled"
+Copy-Item "$repo\workshop\gui\dflight.lua" "$out\scripts_modinstalled\gui"
 Copy-Item -LiteralPath $Dll -Destination "$out\plugin\win64\dflight.plug.dll"
 Copy-Item "$repo\data\chandelier.png" "$out\plugin\data"
 foreach ($id in 'STAND_TORCH','WALL_TORCH_N','WALL_TORCH_S','WALL_TORCH_E','WALL_TORCH_W','CHANDELIER') {

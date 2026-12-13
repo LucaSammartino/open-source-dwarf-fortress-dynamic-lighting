@@ -11,6 +11,7 @@ local function check(fault)
     disk[plugin..'manifest.txt'] = fault == 'version' and 'dfhack=other' or 'dfhack=53.17-r1\r\n'
     disk[plugin..'win64/dflight.plug.dll'] = 'new dll'
     disk[plugin..'data/chandelier.png'] = 'new sprite'
+    disk[plugin..'../scripts_modinstalled/gui/dflight.lua'] = 'new window'
     for _, name in ipairs{'STAND_TORCH','WALL_TORCH_N','WALL_TORCH_E','WALL_TORCH_S',
                           'WALL_TORCH_W','CHANDELIER'} do
         disk[plugin..'data/icons/DFL_'..name..'.png'] = name
@@ -66,6 +67,7 @@ local function check(fault)
     local calls = table.concat(commands, ',')
     if fault == 'fresh' or fault == 'update' or fault == 'load' then
         assert(disk[dll]=='new dll' and disk[marker]==source..'\n' and disk[sprite]=='new sprite')
+        assert(disk[hack..'/scripts/gui/dflight.lua']=='new window')
         assert(calls == (fault=='fresh' and 'load' or 'unload,load'))
         assert(success == (fault=='load' and 0 or 1))
         if fault == 'load' then assert(#errors > 0) return end

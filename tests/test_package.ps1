@@ -19,7 +19,8 @@ foreach ($version in 'old','new') {
         (Get-Content "$out\plugin\manifest.txt") -ne 'dfhack=53.17-r1' -or
         (Get-FileHash "$out\info.txt").Hash -ne $before -or
         @(Get-ChildItem "$out\plugin\data\icons\*.png").Count -ne 6 -or
-        !(Test-Path "$out\scripts_modinstalled\dflight-install.lua")) { throw 'Invalid package' }
+        !(Test-Path "$out\scripts_modinstalled\dflight-install.lua") -or
+        !(Test-Path "$out\scripts_modinstalled\gui\dflight.lua")) { throw 'Invalid package' }
 }
 $fresh = "$work\generated\mod"
 New-Item -ItemType Directory -Path $fresh -Force | Out-Null
@@ -31,7 +32,7 @@ if ($LASTEXITCODE) { throw 'Fixture validation failed' }
 if ($Lua) {
     $exe = (Resolve-Path -LiteralPath $Lua).ProviderPath
     $target = "$work\fake-target"
-    New-Item -ItemType Directory -Path "$target\plugins","$target\data\dflight\icons" -Force | Out-Null
+    New-Item -ItemType Directory -Path "$target\plugins","$target\data\dflight\icons","$target\scripts\gui" -Force | Out-Null
     $locked = "$target\plugins\dflight.plug.dll"
     [IO.File]::WriteAllText("$target\test-only", 'dummy')
     [IO.File]::WriteAllText($locked, 'old')

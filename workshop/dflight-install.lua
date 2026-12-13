@@ -56,7 +56,10 @@ local function install()
 
     local hack = tostring(dfhack.getHackPath()) .. '/'
     local files = {{'win64/dflight.plug.dll', 'plugins/dflight.plug.dll'},
-                   {'data/chandelier.png', 'data/dflight/chandelier.png'}}
+                   {'data/chandelier.png', 'data/dflight/chandelier.png'},
+                   -- A world with this mod active only sees the scripts of the mod
+                   -- version it was made with, so gui/dflight goes into DFHack too.
+                   {'../scripts_modinstalled/gui/dflight.lua', 'scripts/gui/dflight.lua'}}
     for _, fixture in ipairs{'STAND_TORCH', 'WALL_TORCH_N', 'WALL_TORCH_S',
                              'WALL_TORCH_E', 'WALL_TORCH_W', 'CHANDELIER'} do
         local name = 'DFL_' .. fixture .. '.png'
@@ -93,6 +96,7 @@ local function install()
     end
 
     fs.mkdir_recursive(hack .. 'data/dflight/icons')
+    fs.mkdir_recursive(hack .. 'scripts/gui')
     local function discard_stages()
         for _, c in ipairs(changes) do
             if c.staged then os.remove(c.stage) end
@@ -154,7 +158,7 @@ local function install()
             dfhack.printerr('dflight: could not remove backup '..c.backup)
         end
     end
-    if command('load') then print('dflight: installed from the mod. Type "dflight" for settings.') end
+    if command('load') then print('dflight: installed from the mod. Type "gui/dflight" for settings.') end
 end
 
 install()

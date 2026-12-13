@@ -10,6 +10,9 @@ On Windows use MSVC v143 (VS 2022), CMake, and Strawberry Perl. On Linux use
 DFHack's build toolchain and SDL2 headers. The plugin uses the C++ standard
 selected by DFHack 53.17-r1. The standalone solvers and harnesses use C++17.
 
+Native Linux support is possible future work: today it is not built, packaged or
+tested there, and the Workshop mod is Windows only.
+
 1. Clone DFHack at tag `53.17-r1` with submodules.
 2. Link this folder to `dfhack/plugins/external/df-lighting` and add
    `add_subdirectory(df-lighting)` to `dfhack/plugins/external/CMakeLists.txt`.
@@ -28,6 +31,7 @@ selected by DFHack 53.17-r1. The standalone solvers and harnesses use C++17.
 
     enable dflight                   enable and remember
     disable dflight                  disable and remember
+    gui/dflight                      settings window
     dflight                          print settings, active backend and update timings
     dflight ambient <0-100>           underground and indoor light level (default 25)
     dflight night <0-100>             outdoor light level at night (default 38)
@@ -274,17 +278,18 @@ stall comes from the game itself.
     powershell -ExecutionPolicy Bypass -File tools\package-workshop.ps1 -Dll <dflight.plug.dll>
 
 This puts the mod folder in `dist/workshop/df_lighting`: the fixture mod, the
-Windows plugin, its images and `scripts_modinstalled/dflight-install.lua`. To
+Windows plugin, its images, `scripts_modinstalled/dflight-install.lua` and the `gui/dflight` window. To
 publish, copy it to `<DF folder>/mods/mod_upload/` and upload it from the game.
 Players also need DFHack.
 
 DFHack only loads plugins from its own folder, so on startup the script copies
-the plugin and images there and loads it. It does nothing if the mod was built
+the plugin, images and `gui/dflight` there and loads the plugin. It does nothing if the mod was built
 for another DFHack version (set with `-DFHackVersion` when packaging). If the
 player unsubscribes, the copied plugin stays on disk with lighting off. Delete
-`hack/plugins/dflight.plug.dll` and `hack/data/dflight` to remove it.
+`hack/plugins/dflight.plug.dll`, `hack/data/dflight` and
+`hack/scripts/gui/dflight.lua` to remove it.
 
-The installer checks the DLL and seven images before swapping files. A lock
+The installer checks the DLL and seven images and the window script before swapping files. A lock
 or failed swap stops the update. If a retry reports leftover `.dflight-old`
 or `.dflight-new` files, close DF before inspecting them. The former are
 backups, the latter are staged files. Keep the backup if its live file is
