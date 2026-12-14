@@ -9,7 +9,7 @@ Dynamic lighting for Dwarf Fortress, as a DFHack plugin (53.17-r1). MIT licence.
 
 - Torchlight and magma glow with soft shadows, bounce light and light across z-levels
 - **Build > Lighting** with amber wall torches, three standing torch colours and two chandeliers
-- Day/night cycle with seasons and sun shadows
+- Day/night cycle with seasons and sun shadows, also from trees and buildings on lower levels
 - Rain, snow, fog, cloud shadows, fireflies and animated water
 - Bioluminescent caverns: each fungus tree its own colour, breathing slowly, with drifting spores
 
@@ -25,6 +25,8 @@ with `dflight shadows on`. Run `dflight` to check the current settings and timin
 
 [Install, commands and technical details](docs/DETAILS.md)
 
+**Get it:** [Dynamic Lighting on the Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3854490667) (needs DFHack; Windows only). The new torch colours, iron chandelier and Lighting menu entries need a newly generated world.
+
 ## Video
 
 A 2-minute tour of the effects. Click to watch.
@@ -34,6 +36,18 @@ A 2-minute tour of the effects. Click to watch.
 ## Screenshots
 
 Some scenes were set up by script to show an effect.
+
+**Lower levels:** trees and buildings on the ground below cast shadows too.
+![Shadows seen from one level up](docs/screenshots/lower-shadows.jpg)
+
+**Lighting menu:** all the lights have their own category in the Build menu.
+![Lighting category in the Build menu](docs/screenshots/lighting-menu.jpg)
+
+**Coloured torches:** wood burns amber, a copper bar green and an iron bar blue. Below them, the two chandeliers.
+![Amber, green and blue torches and two chandeliers](docs/screenshots/light-colors.jpg)
+
+**Settings window:** sliders and toggles, with a reset to defaults button.
+![Settings window](docs/screenshots/settings.jpg)
 
 **Underground:** torches, chandelier and magma, with doors and pillars blocking light.
 ![Underground fort lit by torches](docs/screenshots/underground.jpg)
