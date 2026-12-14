@@ -1,5 +1,5 @@
 -- Mushroom grove showcase (throwaway world only, never save).
-assert(df.global.world.cur_savegame.save_dir == 'region3', 'demo world only')
+assert(dfhack.getDFPath():lower():find('df%-lab'), 'lab copy of the game only')
 local map = df.global.world.map
 local cx, cy = map.x_count // 2, map.y_count // 2
 local z = df.global.world.units.active[0].pos.z - 17

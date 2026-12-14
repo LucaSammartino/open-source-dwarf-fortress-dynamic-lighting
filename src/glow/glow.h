@@ -31,7 +31,7 @@ struct Light {
     bool candle = false; // pale and steady
     bool fixture = false;
     bool fungus = false; // a cavern plant: weak, coloured, slowly breathing
-    light::Rgb tint;     // its colour; used by fungus lights only
+    light::Rgb tint;     // fungus or torch colour
 
     bool operator==(const Light &o) const {
         return x == o.x && y == o.y && radius == o.radius && intensity == o.intensity &&
@@ -235,6 +235,9 @@ inline std::vector<Light> find_lights(const Map &m, int world_x0, int world_y0) 
             l.candle = own.source == light::Source::Candle;
             l.fire = !l.candle;
             l.fixture = true;
+            // Keep the original amber glow slightly warmer than its tile.
+            if (l.fire)
+                l.tint = own.color == light::AMBER ? light::Rgb{1, 0.66f, 0.26f} : own.color;
             l.radius = static_cast<float>(own.radius);
             l.intensity = l.candle ?
                 0.6f * std::max({own.color.r, own.color.g, own.color.b}) / 0.90f : 0.75f;
@@ -323,7 +326,7 @@ constexpr float FUNGUS_PULSE = 0.30f;  // intensity
 constexpr float FUNGUS_BREATH = 0.025f; // radius
 constexpr float FUNGUS_WRAP = 3600.0f; // the backends' clock wraps here
 
-// A light as it looks at one moment. Its red is 1 except for fungi.
+// A light as it looks at one moment. Both backends consume the full RGB triple.
 struct Frame {
     float x, y, radius, intensity, g, b;
     float r = 1.0f;
@@ -334,6 +337,11 @@ inline Frame animate(const Light &l, float seconds) {
     Frame f{l.x, l.y, l.radius, l.intensity,
             l.candle ? 0.88f : l.fire ? 0.66f : 0.46f,
             l.candle ? 0.56f : l.fire ? 0.26f : 0.12f};
+    if (l.fixture && l.fire) {
+        f.r = l.tint.r;
+        f.g = l.tint.g;
+        f.b = l.tint.b;
+    }
     if (l.fungus) {
         // Whole cycles per wrap of the clock, so the wrap does not show.
         const float cycles = static_cast<float>(300 + (l.seed >> 8) % 301);

@@ -257,6 +257,19 @@ void canopy_and_weather() {
     scene.casters = {{{40, 15, 1, 3}, 0, 2}};
     const auto low = rasterize(scene, quantize(sun(1, 0, 25)));
     const auto cloudy = rasterize(scene, quantize(sun(1, 0, 25, 0.5f)));
+    // A connected wall casts the same shadow regardless of stamp order.
+    const auto core = low.pixels[(15 * SAMPLES + 4) * view.w * SAMPLES + 17 * SAMPLES];
+    CHECK((core & 255) > ((core >> 8) & 255) && ((core >> 8) & 255) > ((core >> 16) & 255));
+    const int near = shade(low, 17.5f, 14.9375f);
+    const int mid = shade(low, 17.5f, 14.8125f);
+    const int far = shade(low, 17.5f, 14.6875f);
+    CHECK(near < mid && mid < far && far < 255);
+    auto joined = scene;
+    joined.casters.push_back({{40, 17, 1, 2}, 0, 2});
+    const auto joined_step = quantize(sun(1, 0.3f, 25));
+    const auto forward = rasterize(joined, joined_step);
+    std::reverse(joined.casters.begin(), joined.casters.end());
+    CHECK(forward.pixels == rasterize(joined, joined_step).pixels);
     CHECK(shade(low, 39.5f, 14.9375f) == 255 && shade(low, 17.5f, 14.9375f) < 255);
     CHECK(shade(low, 17.5f, 14.5625f) == 255 && shade(cloudy, 17.5f, 14.5625f) < 255);
     CHECK(shade(cloudy, 17.5f, 15.5f) > shade(low, 17.5f, 15.5f));
@@ -573,6 +586,41 @@ void preview() {
     CHECK(bmp.good());
 }
 
+// Ground seen below the viewed level is shaded by what stands on it, and by
+// nothing from another level's list.
+void lower_ground() {
+    const Rect view{0, 0, 42, 36};
+    Geometry scene{view, {}, {{0, 0, 20, 36}}};
+    scene.lower.push_back({{{{30, 14, 1, 3}, 0, 2}}, {{20, 0, 10, 36}, {31, 0, 11, 36}}});
+    const Step west = quantize(sun(1, 0, 8));
+    const auto image = rasterize(scene, west);
+    CHECK(shade(image, 29.9375f, 15.5f) < 100);
+    CHECK(shade(image, 19.5f, 15.5f) == 255); // the shadow stops on its own ground
+    CHECK(shade(image, 10.5f, 15.5f) == 255);
+
+    scene.casters = {{{10, 14, 1, 3}, 0, 2}};
+    const auto both = rasterize(scene, west);
+    CHECK(shade(both, 9.9375f, 15.5f) < 100 && shade(both, 29.9375f, 15.5f) < 100);
+
+    Geometry other = scene;
+    CHECK(other == scene);
+    other.lower[0].casters.clear();
+    CHECK(!(other == scene));
+
+    scene.casters.clear();
+    scene.lower[0].casters.clear();
+    scene.lower[0].trees = {{25, 15, 1.5f, 3}};
+    CHECK(shade(rasterize(scene, west), 25.5f, 15.5f) < 255);
+
+    // A ramp at the foot of a wall is darkened, not blacked out.
+    scene.lower[0].trees.clear();
+    scene.lower[0].casters = {{{30, 14, 1, 3}, 0, 2}};
+    scene.lower[0].slopes = {{29, 15, 1, 1}};
+    const auto ramp = rasterize(scene, west);
+    CHECK(shade(ramp, 29.9375f, 15.5f) > 160 && shade(ramp, 29.9375f, 15.5f) < 255);
+    CHECK(shade(ramp, 28.5f, 15.5f) < 100);
+}
+
 } // namespace
 
 int main() {
@@ -586,6 +634,7 @@ int main() {
     shadow_shapes();
     canopy_and_weather();
     tree_habits();
+    lower_ground();
     timing();
     tree_timing();
     pan_equivalence();

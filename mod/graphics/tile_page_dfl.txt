@@ -5,4 +5,4 @@ tile_page_dfl
 [TILE_PAGE:DFL_FIXTURES]
 	[FILE:images/dfl_fixtures.png]
 	[TILE_DIM:32:32]
-	[PAGE_DIM_PIXELS:224:96]
+	[PAGE_DIM_PIXELS:320:96]

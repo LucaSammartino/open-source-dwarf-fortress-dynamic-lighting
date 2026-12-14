@@ -16,7 +16,9 @@ namespace sun_shadow {
 
 constexpr int SAMPLES = 8;       // texels per tile, each way
 constexpr int MAX_DISTANCE = 32; // horizontal tiles
-constexpr int MAX_LEVELS = 8;    // above the viewed level
+constexpr int MAX_LEVELS = 8;    // above the ground that takes the shadow
+constexpr int MAX_DEPTH = 8;     // levels seen below the viewed one
+constexpr float SLOPE_SHADE = 0.45f; // most that a ramp is darkened
 constexpr int HALO = MAX_DISTANCE + 2; // includes the widest penumbra
 
 struct Rect {
@@ -80,14 +82,29 @@ struct Tree {
     }
 };
 
+// Ground seen below the viewed level, with what shades it. Heights are counted
+// from that ground, not from the viewed level.
+struct Layer {
+    std::vector<Caster> casters;
+    std::vector<Rect> receivers;
+    std::vector<Tree> trees{};
+    std::vector<Rect> slopes{};
+    bool operator==(const Layer &o) const {
+        return casters == o.casters && receivers == o.receivers && trees == o.trees &&
+               slopes == o.slopes;
+    }
+};
+
 struct Geometry {
     Rect view;
     std::vector<Caster> casters;
     std::vector<Rect> receivers; // outdoor ground, in world tiles
     std::vector<Tree> trees{};
+    std::vector<Layer> lower{}; // no receiver tile is shared with another layer
+    std::vector<Rect> slopes{}; // receivers that rise toward what shades them
     bool operator==(const Geometry &o) const {
         return view == o.view && casters == o.casters && receivers == o.receivers &&
-               trees == o.trees;
+               trees == o.trees && lower == o.lower && slopes == o.slopes;
     }
 };
 
@@ -178,32 +195,42 @@ inline Outline outline(const Caster &caster, const Point &a, const Point &b, flo
     return result;
 }
 
-struct FringeRow { int y; Span span; };
+struct FringeRow { int y; Span span; int band; };
 struct Stencil {
     Outline solid;
     int left, right;
     std::vector<FringeRow> fringe;
 };
 
+// Concentric hulls give a graded penumbra. The fringe widens with the
+// projected distance and vanishes at ground contact. Cache only disjoint
+// spans, so a wider feather does not require multiple full shadow passes.
 inline Stencil stencil(const Caster &caster, const Point &a, const Point &b) {
-    const auto outer = outline(caster, a, b, 1);
-    auto solid = outline(caster, a, b, 0);
-    std::vector<FringeRow> fringe;
-    for (std::size_t i = 0; i < outer.rows.size(); ++i) {
-        const auto [left, right] = outer.rows[i];
-        const int y = outer.top + static_cast<int>(i);
-        const int inner = y - solid.top;
-        if (inner < 0 || inner >= static_cast<int>(solid.rows.size())) {
-            fringe.push_back({y, {left, right}});
-        } else {
-            const auto core = solid.rows[inner];
-            if (left < core.left)
-                fringe.push_back({y, {left, core.left}});
-            if (right > core.right)
-                fringe.push_back({y, {core.right, right}});
+    Stencil result;
+    result.solid = outline(caster, a, b, 0);
+    Outline previous;
+    for (int band = 0; band < 3; ++band) {
+        const auto &inner = band ? previous : result.solid;
+        auto outer = outline(caster, a, b, (band + 1) / 3.0f);
+        result.left = outer.left;
+        result.right = outer.right;
+        for (std::size_t i = 0; i < outer.rows.size(); ++i) {
+            const auto [left, right] = outer.rows[i];
+            const int y = outer.top + static_cast<int>(i);
+            const int row = y - inner.top;
+            if (row < 0 || row >= static_cast<int>(inner.rows.size())) {
+                result.fringe.push_back({y, {left, right}, band});
+            } else {
+                const auto core = inner.rows[row];
+                if (left < core.left)
+                    result.fringe.push_back({y, {left, core.left}, band});
+                if (right > core.right)
+                    result.fringe.push_back({y, {core.right, right}, band});
+            }
         }
+        previous = std::move(outer);
     }
-    return {std::move(solid), outer.left, outer.right, std::move(fringe)};
+    return result;
 }
 
 inline void paint(const Outline &outline, int x, int y, int w, int h,
@@ -278,11 +305,17 @@ inline Crown crown_shape(const Tree &tree, float dx, float dy) {
     case Habit::Mushroom: crown.ragged = 0.06f; crown.soft = 0.4f; crown.shade = 0.64f; crown.flecks = 0; break;
     default: crown.ragged = 0.32f * size; break;
     }
+    if (crown.flecks > 0) {
+        crown.shade *= random(0.78f, 1.10f);
+        crown.flecks *= random(0.65f, 1.45f);
+        crown.soft *= random(0.76f, 1.18f);
+    }
     const float margin = 0.5f * (crown.ragged + crown.soft);
     const auto limb = [&](float u0, float v0, float u1, float v1, float r0, float r1) {
         const float du = u1 - u0, dv = v1 - v0, length = du * du + dv * dv;
         const float widest = std::max(r0, r1) + margin;
-        const float reach = std::sqrt(std::max(u0 * u0 + v0 * v0, u1 * u1 + v1 * v1)) + widest;
+        const float reach = std::max(std::sqrt(u0 * u0 + v0 * v0) + r0,
+                                     std::sqrt(u1 * u1 + v1 * v1) + r1) + margin;
         crown.limbs[crown.count++] = {u0, v0, du, dv, r0, r1 - r0, length > 0 ? 1 / length : 0,
                                       widest * widest, reach};
         crown.bound = std::max(crown.bound, reach);
@@ -298,13 +331,17 @@ inline Crown crown_shape(const Tree &tree, float dx, float dy) {
     };
 
     switch (tree.habit) {
-    case Habit::Broad: { // one full body with a few unequal lumps
-        spoke(0, 0, 0, 0, 0.72f * size, 0.72f * size);
-        const int n = 3 + static_cast<int>(random(0, 2.99f));
+    case Habit::Broad: {
+        // From a dense, round crown to an open fork with unequal lobes.
+        const float gap = random(0, 1);
+        const float core = (0.78f - 0.5f * gap) * size;
+        spoke(0, 0, 0, 0, core, core);
+        const int n = 3 + static_cast<int>(random(0, 3.99f));
         for (int i = 0; i < n; ++i) {
-            const float angle = around(i, n, 0.3f), out = random(0.45f, 0.65f) * size;
-            const float r = random(0.32f, 0.52f) * size;
-            spoke(angle, out, angle, out, r, r);
+            const float angle = around(i, n, 0.32f);
+            const float out = (random(0.33f, 0.66f) + gap * 0.26f) * size;
+            const float r = random(0.27f, 0.53f) * size;
+            spoke(angle, core * 0.7f, angle, out, 0.11f * size, r);
         }
         break;
     }
@@ -312,23 +349,28 @@ inline Crown crown_shape(const Tree &tree, float dx, float dy) {
         limb(-0.5f * size, 0, random(0.55f, 0.85f) * size, random(-0.15f, 0.15f) * size,
              random(0.48f, 0.58f) * size, random(0.34f, 0.5f) * size);
         break;
-    case Habit::Conifer: { // a pointed spine with three tiers of boughs
+    case Habit::Conifer: { // a pointed spine with staggered tiers of boughs
         limb(-0.35f * size, 0, random(1.5f, 1.8f) * size, 0, 0.42f * size, 0.02f);
-        for (int tier = 0; tier < 3; ++tier) {
-            const float base = (-0.55f + 0.55f * tier) * size;
+        const int tiers = 2 + static_cast<int>(random(0, 2.99f));
+        for (int tier = 0; tier < tiers; ++tier) {
+            const float height = tier / static_cast<float>(tiers - 1);
+            const float base = (-0.55f + 1.1f * height) * size;
             for (const float side : {-1.0f, 1.0f})
                 limb(base + 0.5f * size, 0, base + random(-0.1f, 0.1f) * size,
-                     side * (0.95f - 0.22f * tier) * random(0.85f, 1.15f) * size,
-                     (0.28f - 0.04f * tier) * size, 0.02f);
+                     side * (0.95f - 0.44f * height) * random(0.85f, 1.15f) * size,
+                     (0.28f - 0.08f * height) * size, 0.02f);
         }
         break;
     }
     case Habit::Spreading: { // separate clumps on their own boughs
-        spoke(0, 0, 0, 0, 0.45f * size, 0.45f * size);
-        const int n = 3 + static_cast<int>(random(0, 2.99f));
-        for (int i = 0; i < n; ++i)
-            spoke(0, 0, around(i, n, 0.2f), random(0.8f, 1.1f) * size, 0.16f * size,
-                  random(0.36f, 0.52f) * size);
+        const int n = 3 + static_cast<int>(random(0, 3.99f));
+        const float lean = random(0.05f, 0.34f) * size;
+        for (int i = 0; i < n; ++i) {
+            const float angle = around(i, n, 0.29f);
+            const float length = random(0.61f, 1.16f) * size;
+            const float radius = random(0.28f, 0.57f) * size;
+            spoke(turn, lean, angle, length, 0.12f * size, radius);
+        }
         break;
     }
     case Habit::Palm: { // a star of narrow fronds
@@ -374,14 +416,32 @@ inline void paint_tree(const Tree &tree, const Rect &view, float dx, float dy, f
         ty + most <= view.y || ty - most >= view.y + view.h)
         return;
     const Crown shape = crown_shape(tree, dx, dy);
-    const float extent = shape.bound * stretch;
+    // Tight screen-aligned bounds avoid testing the empty corners of a
+    // long trunk/crown pair. A tapered limb lies inside the convex hull of
+    // its end disks, including the maximum displacement from leaf noise.
+    float left = tx - 0.5f, right = tx + 0.5f, top = ty - 0.5f, bottom = ty + 0.5f;
+    const auto include = [&](float u, float v, float radius) {
+        const float x = cx + dx * stretch * u - dy * v;
+        const float y = cy + dy * stretch * u + dx * v;
+        const float r = (radius + 0.5f * (shape.soft + shape.ragged)) * stretch;
+        left = std::min(left, x - r);
+        right = std::max(right, x + r);
+        top = std::min(top, y - r);
+        bottom = std::max(bottom, y + r);
+    };
+    include(0, 0, 0.45f); // end of the trunk
+    for (int i = 0; i < shape.count; ++i) {
+        const auto &l = shape.limbs[i];
+        include(l.u, l.v, l.r0);
+        include(l.u + l.du, l.v + l.dv, l.r0 + l.dr);
+    }
     const auto texel = [](float tiles, int limit) {
         return std::max(0, std::min(limit, static_cast<int>(tiles * SAMPLES)));
     };
-    const int x0 = texel(std::min(tx - 0.5f, cx - extent) - view.x, w);
-    const int x1 = texel(std::max(tx + 0.5f, cx + extent) - view.x + 1.0f / SAMPLES, w);
-    const int y0 = texel(std::min(ty - 0.5f, cy - extent) - view.y, h);
-    const int y1 = texel(std::max(ty + 0.5f, cy + extent) - view.y + 1.0f / SAMPLES, h);
+    const int x0 = texel(left - view.x, w);
+    const int x1 = texel(right - view.x + 1.0f / SAMPLES, w);
+    const int y0 = texel(top - view.y, h);
+    const int y1 = texel(bottom - view.y + 1.0f / SAMPLES, h);
     const auto smooth = [](float t) {
         t = std::max(0.0f, std::min(1.0f, t));
         return t * t * (3 - 2 * t);
@@ -407,15 +467,21 @@ inline void paint_tree(const Tree &tree, const Rect &view, float dx, float dy, f
                         (pu * limb.du + pv * limb.dv) * limb.scale));
                     const float ou = pu - limb.du * t, ov = pv - limb.dv * t;
                     const float square = ou * ou + ov * ov;
-                    if (square < limb.limit)
+                    if (square < limb.limit) {
                         inside = std::max(inside, limb.r0 + limb.dr * t - std::sqrt(square));
+                        if (inside >= 0.5f * (shape.ragged + shape.soft))
+                            break; // fully covered even at the deepest notch
+                    }
                 }
                 if (inside > -0.5f * (shape.ragged + shape.soft)) {
-                    inside += shape.ragged * (noise(wx * 1.6f, wy * 1.6f) - 0.5f);
+                    const float cluster = noise(wx * 1.6f, wy * 1.6f);
+                    inside += shape.ragged * (cluster - 0.5f);
                     crown = shape.shade * smooth(inside * inverse_soft + 0.5f);
-                    if (crown > 0 && shape.flecks > 0)
-                        crown *= 1 - shape.flecks *
-                                     smooth((noise(wx * 2.6f + 31, wy * 2.6f) - 0.58f) * 5);
+                    if (crown > 0 && shape.flecks > 0) {
+                        // Groups of small gaps beneath sparse branches.
+                        const float leaves = noise(wx * 3.7f + 31, wy * 3.7f);
+                        crown *= 1 - shape.flecks * smooth((leaves - 0.30f - cluster * 0.38f) * 4);
+                    }
                 }
             }
             const float t = reach > 0 ? std::max(0.0f, std::min(1.0f,
@@ -496,7 +562,10 @@ struct TreeLayer {
     }
 };
 
-inline Image rasterize(const Geometry &scene, const Step &sun, TreeLayer *cache = nullptr) {
+namespace detail {
+
+// The shadows on one level of ground.
+inline Image rasterize_level(const Geometry &scene, const Step &sun, TreeLayer *cache) {
     Image image{scene.view, {}, {}};
     if (!sun.opacity || (scene.casters.empty() && scene.trees.empty()) || scene.receivers.empty())
         return image;
@@ -532,7 +601,9 @@ inline Image rasterize(const Geometry &scene, const Step &sun, TreeLayer *cache 
     }
     // Paint only the fringe before painting solid coverage. Any shared edges
     // of connected geometry are covered by the solid spans.
-    const auto faint = static_cast<std::uint8_t>(255 - std::lround(sun.opacity * 0.42f));
+    std::array<std::uint8_t, 3> fringe{};
+    for (int i = 0; i < 3; ++i)
+        fringe[i] = static_cast<std::uint8_t>(255 - std::lround(sun.opacity * (0.72f - 0.30f * i)));
     for (const auto &stamp : stamps) {
         if (stamp.x + stamp.stencil->left >= w || stamp.x + stamp.stencil->right <= 0)
             continue;
@@ -540,8 +611,12 @@ inline Image rasterize(const Geometry &scene, const Step &sun, TreeLayer *cache 
             const int y = stamp.y + row.y;
             const int left = std::max(0, stamp.x + row.span.left);
             const int right = std::min(w, stamp.x + row.span.right);
-            if (y >= 0 && y < h && left < right)
-                std::fill_n(levels.data() + static_cast<std::size_t>(y) * w + left, right - left, faint);
+            if (y >= 0 && y < h && left < right) {
+                auto *p = levels.data() + static_cast<std::size_t>(y) * w + left;
+                const auto shade = fringe[row.band];
+                for (int i = 0; i < right - left; ++i)
+                    p[i] = std::min(p[i], shade);
+            }
         }
     }
     const auto dark = static_cast<std::uint8_t>(255 - sun.opacity);
@@ -557,10 +632,70 @@ inline Image rasterize(const Geometry &scene, const Step &sun, TreeLayer *cache 
             detail::paint_tree(tree, scene.view, dx, dy, sun.run / 16.0f, sun.opacity, w,
                                levels.data());
     }
+    // A ramp climbs toward its neighbour, so a wall there cannot blacken it.
+    const auto slope = static_cast<std::uint8_t>(255 - std::lround(sun.opacity * SLOPE_SHADE));
+    for (const Rect &ramp : scene.slopes) {
+        const Rect r = intersect(ramp, scene.view);
+        for (int y = 0; y < r.h * SAMPLES; ++y) {
+            auto *row = levels.data() + static_cast<std::size_t>((r.y - scene.view.y) * SAMPLES + y) * w +
+                        (r.x - scene.view.x) * SAMPLES;
+            std::transform(row, row + r.w * SAMPLES, row,
+                           [slope](std::uint8_t v) { return std::max(v, slope); });
+        }
+    }
+    // Ambient skylight leaves a little more blue than red in deep shade.
+    static constexpr auto palette = [] {
+        std::array<std::uint32_t, 256> colors{};
+        for (unsigned i = 0; i < colors.size(); ++i) {
+            const unsigned loss = 255 - i;
+            colors[i] = 0xff000000u | (i << 16) | ((i + loss / 32) << 8) | (i + loss / 10);
+        }
+        return colors;
+    }();
     image.pixels.resize(levels.size());
-    std::transform(levels.begin(), levels.end(), image.pixels.begin(), [](std::uint8_t level) {
-        return 0xff000000u | level * 0x010101u;
-    });
+    std::transform(levels.begin(), levels.end(), image.pixels.begin(),
+                   [](std::uint8_t level) { return palette[level]; });
+    return image;
+}
+
+} // namespace detail
+
+// Each level of ground is shaded on its own, then copied into one picture.
+inline Image rasterize(const Geometry &scene, const Step &sun, TreeLayer *cache = nullptr) {
+    Image image = detail::rasterize_level(scene, sun, cache);
+    const int stride = scene.view.w * SAMPLES;
+    for (const auto &layer : scene.lower) {
+        // Only as much of the picture as this level shows through.
+        int x0 = scene.view.x + scene.view.w, y0 = scene.view.y + scene.view.h;
+        int x1 = scene.view.x, y1 = scene.view.y;
+        for (const Rect &receiver : layer.receivers) {
+            const Rect r = intersect(receiver, scene.view);
+            if (!r.w || !r.h)
+                continue;
+            x0 = std::min(x0, r.x), y0 = std::min(y0, r.y);
+            x1 = std::max(x1, r.x + r.w), y1 = std::max(y1, r.y + r.h);
+        }
+        if (x1 <= x0 || y1 <= y0)
+            continue;
+        const Rect box{x0, y0, x1 - x0, y1 - y0};
+        const Image part = detail::rasterize_level(
+            {box, layer.casters, layer.receivers, layer.trees, {}, layer.slopes}, sun, nullptr);
+        if (part.pixels.empty())
+            continue;
+        if (image.pixels.empty())
+            image.pixels.assign(static_cast<std::size_t>(stride) * scene.view.h * SAMPLES, 0xffffffffu);
+        for (const Rect &receiver : layer.receivers) {
+            const Rect r = intersect(receiver, scene.view);
+            for (int y = 0; y < r.h * SAMPLES; ++y) {
+                const auto from = static_cast<std::size_t>((r.y - box.y) * SAMPLES + y) * box.w * SAMPLES +
+                                  (r.x - box.x) * SAMPLES;
+                const auto to = static_cast<std::size_t>((r.y - scene.view.y) * SAMPLES + y) * stride +
+                                (r.x - scene.view.x) * SAMPLES;
+                std::copy_n(part.pixels.begin() + from, r.w * SAMPLES, image.pixels.begin() + to);
+            }
+        }
+        image.receivers.insert(image.receivers.end(), layer.receivers.begin(), layer.receivers.end());
+    }
     return image;
 }
 

@@ -29,6 +29,7 @@
 #include "steady_sky.h"
 
 #include <array>
+#include <climits>
 #include <map>
 #include <set>
 #include <unordered_map>
@@ -251,7 +252,7 @@ void for_blocks(const Area &a, const Visit &visit) {
 }
 
 // One pass for fires and light-absorbing flows.
-void add_flows(std::vector<light::Cell> &cells, const Area &s) {
+void add_flows(std::vector<light::Cell> &cells, const Area &s, compose::Job *viewed) {
     for (int by = std::max(0, s.y0) >> 4; by <= (s.y0 + s.h - 1) >> 4; ++by) {
         for (int bx = std::max(0, s.x0) >> 4; bx <= (s.x0 + s.w - 1) >> 4; ++bx) {
             df::map_block *block = Maps::getTileBlock(bx << 4, by << 4, s.z);
@@ -267,6 +268,17 @@ void add_flows(std::vector<light::Cell> &cells, const Area &s) {
                 if (cell.hidden)
                     continue;
                 cell.transmission *= gameplay::flow_transmission(*flow);
+                if (viewed && (flow->type == df::flow_type::Mist || flow->type == df::flow_type::Steam)) {
+                    // Padded light grid -> unpadded, viewed-level weather mask.
+                    const int mx = x - viewed->pad, my = y - viewed->pad;
+                    if (mx >= 0 && my >= 0 && mx < viewed->w && my < viewed->h) {
+                        if (viewed->mist.empty())
+                            viewed->mist.resize(viewed->inner_size());
+                        auto &v = viewed->mist[my * viewed->w + mx];
+                        const int density = std::clamp<int>(flow->density, 0, 100);
+                        v = std::max(v, static_cast<std::uint8_t>(density * 255 / 100));
+                    }
+                }
                 if (flow->type == df::flow_type::Fire || flow->type == df::flow_type::Dragonfire)
                     cell.emitter = light::fire();
             }
@@ -309,16 +321,18 @@ class ShadowBlocks {
         bool looked_up = false;
     };
     int x0, y0, width, z0;
-    std::vector<std::array<Entry, sun_shadow::MAX_LEVELS + 1>> columns;
+    static constexpr int SPAN = sun_shadow::MAX_DEPTH + sun_shadow::MAX_LEVELS + 1;
+    std::vector<std::array<Entry, SPAN>> columns;
 
 public:
     ShadowBlocks(const sun_shadow::Rect &r, int z)
         : x0(r.x / 16), y0(r.y / 16), width((r.x + r.w - 1) / 16 - x0 + 1), z0(z),
           columns(static_cast<size_t>(width) * ((r.y + r.h - 1) / 16 - y0 + 1)) {}
 
+    // dz from -MAX_DEPTH to MAX_LEVELS.
     const df::map_block *get(int x, int y, int dz) {
         const int bx = x / 16, by = y / 16;
-        auto &entry = columns[(by - y0) * width + bx - x0][dz];
+        auto &entry = columns[(by - y0) * width + bx - x0][dz + sun_shadow::MAX_DEPTH];
         if (!entry.looked_up) {
             entry.block = Maps::getBlock(bx, by, z0 + dz);
             entry.looked_up = true;
@@ -371,8 +385,8 @@ sun_shadow::Habit shadow_habit(const df::plant &plant, int year_tick) {
     return raw->max_trunk_diameter > 1 || wide.count(raw->id) ? Habit::Spreading : Habit::Broad;
 }
 
-// Each visible tree above ground becomes one soft crown, sized from the
-// plant's own branch and leaf layout.
+// Each tree above ground becomes one soft crown, sized from the plant's own
+// branch and leaf layout. One rooted below z counts if its crown rises above it.
 void read_shadow_trees(sun_shadow::Geometry &scene, const sun_shadow::Rect &bounds, int z) {
     if (!world->map.column_index)
         return;
@@ -395,8 +409,8 @@ void read_shadow_trees(sun_shadow::Geometry &scene, const sun_shadow::Rect &boun
                     continue;
                 const int x = plant->pos.x, y = plant->pos.y, base = plant->pos.z - z;
                 const sun_shadow::Rect here{x, y, 1, 1};
-                if (sun_shadow::intersect(here, bounds).w <= 0 || base < 0 ||
-                    base >= sun_shadow::MAX_LEVELS)
+                if (sun_shadow::intersect(here, bounds).w <= 0 ||
+                    base + tree->body_height <= 0 || base >= sun_shadow::MAX_LEVELS)
                     continue;
                 const auto *des = Maps::getTileDesignation(plant->pos);
                 if (!des || des->bits.hidden || des->bits.subterranean)
@@ -414,6 +428,8 @@ void read_shadow_trees(sun_shadow::Geometry &scene, const sun_shadow::Rect &boun
                         }
                     }
                 }
+                if (base < 0 && base + top <= 0)
+                    continue;
                 const auto area = std::count(covered.begin(), covered.end(), std::uint8_t{1});
                 // Saplings and bare trunks still get a small shadow.
                 const float radius = std::max(0.7f, std::min(2.6f,
@@ -425,71 +441,38 @@ void read_shadow_trees(sun_shadow::Geometry &scene, const sun_shadow::Rect &boun
     }
 }
 
-sun_shadow::Geometry read_shadow_geometry(const sun_shadow::Rect &area, int z) {
+// The walls and trees that shade the ground at z, within reach of "lit", the
+// tiles of the view whose ground is at that level.
+void read_shadow_casters(sun_shadow::Geometry &scene, const sun_shadow::Rect &lit,
+                         std::vector<std::uint8_t> &receivers, ShadowBlocks &blocks,
+                         int z, int depth) {
     using sun_shadow::Rect;
     const Rect map{0, 0, world->map.x_count, world->map.y_count};
-    // An extra tile of texture keeps filtering world-aligned at clipping edges.
-    sun_shadow::Geometry scene{{area.x - 1, area.y - 1, area.w + 2, area.h + 2}, {}, {}};
-    const Rect visible = sun_shadow::intersect(map, area);
-    if (visible.w <= 0 || visible.h <= 0)
-        return scene;
-
     constexpr int pad = sun_shadow::HALO;
-    const Rect bounds = sun_shadow::intersect(map, {scene.view.x - pad, scene.view.y - pad,
-        scene.view.w + 2 * pad, scene.view.h + 2 * pad});
-    ShadowBlocks blocks(bounds, z);
-    std::vector<std::uint8_t> receivers(static_cast<size_t>(visible.w) * visible.h);
+    const Rect bounds = sun_shadow::intersect(map,
+        {lit.x - pad, lit.y - pad, lit.w + 2 * pad, lit.h + 2 * pad});
     const auto receiver_at = [&](int x, int y) -> std::uint8_t & {
-        return receivers[(y - visible.y) * visible.w + x - visible.x];
+        return receivers[(y - lit.y) * lit.w + x - lit.x];
     };
-    bool outdoors = false;
-    for (int by = visible.y & ~15; by < visible.y + visible.h; by += 16) {
-        for (int bx = visible.x & ~15; bx < visible.x + visible.w; bx += 16) {
-            const Rect part = sun_shadow::intersect(visible, {bx, by, 16, 16});
-            const auto *block = blocks.get(part.x, part.y, 0);
-            if (!block)
-                continue;
-            const auto *above = blocks.get(part.x, part.y, 1);
-            for (int x = part.x; x < part.x + part.w; ++x) {
-                for (int y = part.y; y < part.y + part.h; ++y) {
-                    const auto des = block->designation[x & 15][y & 15];
-                    const auto tt = block->tiletype[x & 15][y & 15];
-                    // Trunks take shadows too, or they show as bright squares inside them.
-                    const bool tree = tileMaterial(tt) == df::tiletype_material::TREE;
-                    if (open_sky(des, tt, x, y, above) && !des.bits.hidden &&
-                        !des.bits.subterranean) {
-                        const auto shape = tileShape(tt);
-                        receiver_at(x, y) = tree ||
-                            tileShapeBasic(shape) != df::tiletype_shape_basic::Wall ||
-                            shape == df::tiletype_shape::FORTIFICATION;
-                        outdoors |= receiver_at(x, y) != 0;
-                    }
-                }
-            }
-        }
-    }
-    if (!outdoors)
-        return scene;
-
     std::vector<std::uint8_t> walls(static_cast<size_t>(bounds.w) * bounds.h);
     visit_blockers(z, [&](int x, int y) {
         if (x >= bounds.x && y >= bounds.y && x < bounds.x + bounds.w && y < bounds.y + bounds.h &&
             Maps::isTileVisible(x, y, z)) {
             walls[(y - bounds.y) * bounds.w + x - bounds.x] = 1;
-            if (x >= visible.x && y >= visible.y && x < visible.x + visible.w && y < visible.y + visible.h)
+            if (x >= lit.x && y >= lit.y && x < lit.x + lit.w && y < lit.y + lit.h)
                 receiver_at(x, y) = 0;
         }
     });
-    sun_shadow::rectangles(visible, receivers, [&](const Rect &r, std::uint8_t) {
+    sun_shadow::rectangles(lit, receivers, [&](const Rect &r, std::uint8_t) {
         scene.receivers.push_back(r);
     });
     if (scene.receivers.empty())
-        return scene;
+        return;
 
     for (int by = bounds.y & ~15; by < bounds.y + bounds.h; by += 16) {
         for (int bx = bounds.x & ~15; bx < bounds.x + bounds.w; bx += 16) {
             const Rect scan = sun_shadow::intersect(bounds, {bx, by, 16, 16});
-            const auto *block = blocks.get(scan.x, scan.y, 0);
+            const auto *block = blocks.get(scan.x, scan.y, -depth);
             if (!block)
                 continue;
             // DF stores block columns contiguously in y.
@@ -500,7 +483,7 @@ sun_shadow::Geometry read_shadow_geometry(const sun_shadow::Rect &area, int z) {
                         continue;
                     int height = 1;
                     for (; height <= sun_shadow::MAX_LEVELS; ++height) {
-                        const auto *upper = blocks.get(x, y, height);
+                        const auto *upper = blocks.get(x, y, height - depth);
                         if (!upper || upper->designation[x & 15][y & 15].bits.hidden ||
                             !shadow_wall(upper->tiletype[x & 15][y & 15]))
                             break;
@@ -514,6 +497,90 @@ sun_shadow::Geometry read_shadow_geometry(const sun_shadow::Rect &area, int z) {
         scene.casters.push_back({r, 0, 2 * height});
     });
     read_shadow_trees(scene, bounds, z);
+}
+
+sun_shadow::Geometry read_shadow_geometry(const sun_shadow::Rect &area, int z) {
+    using sun_shadow::Rect;
+    const Rect map{0, 0, world->map.x_count, world->map.y_count};
+    // An extra tile of texture keeps filtering world-aligned at clipping edges.
+    sun_shadow::Geometry scene{{area.x - 1, area.y - 1, area.w + 2, area.h + 2}, {}, {}};
+    const Rect visible = sun_shadow::intersect(map, area);
+    if (visible.w <= 0 || visible.h <= 0)
+        return scene;
+
+    constexpr int pad = sun_shadow::HALO;
+    const Rect reach = sun_shadow::intersect(map, {scene.view.x - pad, scene.view.y - pad,
+        scene.view.w + 2 * pad, scene.view.h + 2 * pad});
+    ShadowBlocks blocks(reach, z);
+
+    // The ground seen at each tile: on the viewed level, or below open space.
+    struct Level {
+        std::vector<std::uint8_t> receivers;
+        std::vector<sun_shadow::Rect> slopes;
+        int x0 = INT_MAX, y0 = INT_MAX, x1 = INT_MIN, y1 = INT_MIN;
+    };
+    std::array<Level, sun_shadow::MAX_DEPTH + 1> levels;
+    for (int by = visible.y & ~15; by < visible.y + visible.h; by += 16) {
+        for (int bx = visible.x & ~15; bx < visible.x + visible.w; bx += 16) {
+            const Rect part = sun_shadow::intersect(visible, {bx, by, 16, 16});
+            for (int x = part.x; x < part.x + part.w; ++x) {
+                for (int y = part.y; y < part.y + part.h; ++y) {
+                    for (int depth = 0; depth <= sun_shadow::MAX_DEPTH && depth <= z; ++depth) {
+                        const auto *block = blocks.get(x, y, -depth);
+                        if (!block)
+                            break;
+                        const auto des = block->designation[x & 15][y & 15];
+                        const auto tt = block->tiletype[x & 15][y & 15];
+                        if (des.bits.hidden)
+                            break;
+                        const auto shape = tileShape(tt);
+                        if (tileShapeBasic(shape) == df::tiletype_shape_basic::Open)
+                            continue;
+                        // Trunks take shadows too, or they show as bright squares inside them.
+                        const bool tree = tileMaterial(tt) == df::tiletype_material::TREE;
+                        if (!des.bits.subterranean &&
+                            open_sky(des, tt, x, y, blocks.get(x, y, 1 - depth)) &&
+                            (tree || tileShapeBasic(shape) != df::tiletype_shape_basic::Wall ||
+                             shape == df::tiletype_shape::FORTIFICATION)) {
+                            auto &level = levels[depth];
+                            if (level.receivers.empty())
+                                level.receivers.assign(static_cast<size_t>(visible.w) * visible.h, 0);
+                            level.receivers[(y - visible.y) * visible.w + x - visible.x] = 1;
+                            if (tileShape(tt) == df::tiletype_shape::RAMP)
+                                level.slopes.push_back({x, y, 1, 1});
+                            level.x0 = std::min(level.x0, x);
+                            level.y0 = std::min(level.y0, y);
+                            level.x1 = std::max(level.x1, x + 1);
+                            level.y1 = std::max(level.y1, y + 1);
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    for (int depth = 0; depth <= sun_shadow::MAX_DEPTH; ++depth) {
+        auto &level = levels[depth];
+        if (level.receivers.empty())
+            continue;
+        const Rect lit{level.x0, level.y0, level.x1 - level.x0, level.y1 - level.y0};
+        std::vector<std::uint8_t> receivers(static_cast<size_t>(lit.w) * lit.h);
+        for (int y = 0; y < lit.h; ++y)
+            std::copy_n(level.receivers.begin() + (lit.y - visible.y + y) * visible.w + lit.x - visible.x,
+                        lit.w, receivers.begin() + y * lit.w);
+        sun_shadow::Geometry part{scene.view, {}, {}};
+        read_shadow_casters(part, lit, receivers, blocks, z - depth, depth);
+        if (depth == 0) {
+            scene.casters = std::move(part.casters);
+            scene.receivers = std::move(part.receivers);
+            scene.trees = std::move(part.trees);
+            scene.slopes = std::move(level.slopes);
+        } else if (!part.receivers.empty()) {
+            scene.lower.push_back({std::move(part.casters), std::move(part.receivers),
+                                   std::move(part.trees), std::move(level.slopes)});
+        }
+    }
     return scene;
 }
 
@@ -521,13 +588,13 @@ sun_shadow::Geometry read_shadow_geometry(const sun_shadow::Rect &area, int z) {
 // draw.
 void add_fixtures(std::vector<light::Cell> &cells, const Area &s,
                   const std::vector<TestLight> &test_lights,
-                  std::vector<std::pair<int, int>> *chandeliers) {
+                  std::vector<compose::Chandelier> *chandeliers) {
     const auto add = [&](int x, int y, fixtures::Kind kind) {
         light::Cell *c = cell_at(cells, s, x, y);
         if (!c || c->hidden)
             return;
-        if (kind == fixtures::CHANDELIER && chandeliers)
-            chandeliers->emplace_back(x, y);
+        if (chandeliers && (kind == fixtures::CHANDELIER || kind == fixtures::IRON_CHANDELIER))
+            chandeliers->push_back({x, y, kind == fixtures::IRON_CHANDELIER});
         if (c->emitter.radius == 0)
             c->emitter = fixtures::emitter(kind);
     };
@@ -544,10 +611,10 @@ void add_fixtures(std::vector<light::Cell> &cells, const Area &s,
             add(t.pos.x, t.pos.y, t.kind);
 }
 
-// Everything on one level; chandeliers lists those to draw there.
+// Only the viewed level collects overhead sprites and local mist.
 std::vector<light::Cell> read_level(const Area &a, const Inputs &inputs,
                                     const std::set<df::coord> &covers,
-                                    std::vector<std::pair<int, int>> *chandeliers,
+                                    compose::Job *viewed,
                                     const gameplay::Sources &sources, const sky::State &sun) {
     std::vector<light::Cell> cells(static_cast<size_t>(a.w) * a.h);
     FlowFactors below_factors;
@@ -566,7 +633,7 @@ std::vector<light::Cell> read_level(const Area &a, const Inputs &inputs,
             for (int x = x0; x < x1; ++x) {
                 auto &cell = cells[(y - a.y0) * a.w + x - a.x0];
                 cell = read_cell(blocks, above, x, y, a.z, covers,
-                                 chandeliers ? &below_factors : nullptr);
+                                 viewed ? &below_factors : nullptr);
                 if (inputs.config.daynight && cell.sky) {
                     cell.sky_color = outside;
                     if (!cell.opaque)
@@ -574,13 +641,13 @@ std::vector<light::Cell> read_level(const Area &a, const Inputs &inputs,
                 }
             }
     });
-    add_flows(cells, a);
+    add_flows(cells, a, inputs.clouds_ready && inputs.config.fog ? viewed : nullptr);
     visit_blockers(a.z, [&](int x, int y) {
         if (auto *cell = cell_at(cells, a, x, y))
             cell->opaque = true;
     });
     sources.add_emitters(a.z, cells);
-    add_fixtures(cells, a, inputs.test_lights, chandeliers);
+    add_fixtures(cells, a, inputs.test_lights, viewed ? &viewed->chandeliers : nullptr);
     return cells;
 }
 
@@ -972,7 +1039,7 @@ compose::Job read_job(const View &view, const Inputs &inputs) {
         return a;
     };
     const auto read = [&](int z) {
-        return read_level(level(z), inputs, covers, z == area.z ? &job.chandeliers : nullptr,
+        return read_level(level(z), inputs, covers, z == area.z ? &job : nullptr,
                           sources, sun);
     };
     using Cells = std::vector<light::Cell>;

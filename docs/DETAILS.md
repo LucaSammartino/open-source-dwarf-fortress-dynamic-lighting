@@ -21,7 +21,7 @@ tested there, and the Workshop mod is Windows only.
    5.42), replace its last line, `exit $errorlevel;`, with
    `STDOUT->flush(); require POSIX; POSIX::_exit($errorlevel);`.
 4. The install rules place the plugin in `hack/plugins/`, `data/chandelier.png`
-   in `hack/data/dflight/`, and the six PNGs from `data/icons/` in
+   in `hack/data/dflight/`, and the ten PNGs from `data/icons/` in
    `hack/data/dflight/icons/`. Use the same paths for a manual install.
 5. For craftable torches and fixtures, install `mod/` as a Dwarf Fortress mod
    and select it when creating a world. The plugin's lighting also works
@@ -51,7 +51,7 @@ tested there, and the Workshop mod is Windows only.
                                      preview sky lighting and weather effects
     dflight rain on|off               rain, splashes, and snow (default on)
     dflight clouds on|off             drifting cloud shadows (default on)
-    dflight fog on|off                outdoor fog (default on)
+    dflight fog on|off                outdoor fog and local mist (default on)
     dflight fireflies on|off          warm-season fireflies (default on)
     dflight water on|off              water tint, ripples, and shimmer (default on)
     dflight visitors on|off           visitor torches (default off)
@@ -60,7 +60,8 @@ tested there, and the Workshop mod is Windows only.
     dflight test                     toggle the alignment test pattern
     dflight testlight stand <x> <y> <z>
                             light a tile as a fixture would, without the mod
-                            (stand, wall_n, wall_s, wall_e, wall_w, chandelier)
+                            (stand, copper, iron, wall_n, wall_s, wall_e, wall_w,
+                             chandelier, iron_chandelier)
     dflight testlight clear remove the test lights (they are never saved)
 
 The plugin starts enabled with automatic glow on a first install. It saves
@@ -130,7 +131,8 @@ Status: checked in game on Windows (2026-12-08).
 
 Rain, splashes, snow, drifting cloud shadows, fog, and fireflies appear on
 discovered outdoor tiles. Fog thins near lights that reach it, including when
-glow is off. Fireflies favor grass, plants, and water on clear, warm nights.
+glow is off. Visible mist and steam flows also carry local haze, even indoors.
+Fireflies favor grass, plants, and water on clear, warm nights.
 `dflight weather auto` follows the embark, and the other weather modes preview
 the chosen conditions with the effect switches applied. Weather overlays can
 run with day/night lighting off. Fireflies use the day/night cycle.
@@ -150,7 +152,10 @@ Walls cast straight-edged shadows from their bases. Tree trunks connect the
 base to a canopy projected from the branches, twigs and leaf cells above.
 The shadows point west in the morning, are shorter and point north at noon,
 and point east in the evening. The penumbra widens with distance from the
-caster. Cloud cover softens and fades the shadows, and they disappear under
+caster, fading through three bands into direct light. Shadows retain a cool
+skylight tint. Each visible ground level receives its own shadows, up to eight
+levels below the camera. Ramps limit the darkness at a wall base.
+Cloud cover softens and fades the shadows, and they disappear under
 overcast skies, rain or fog. Wall tops and underground tiles are excluded.
 
 Use `dflight shadows off` to skip sun-shadow geometry and rasterization while
@@ -188,16 +193,22 @@ game is not measured. `dflight` prints the time of the last and worst map update
 
 The `mod` folder adds buildings (custom workshops) that the plugin lights once
 they are fully built on a discovered tile. The Carpenter's **make torches**
-reaction makes two torch items from one log. A standing or wall torch uses
-one torch item. A chandelier uses one wood log. Wall torches require a wall
-on the indicated side. Each fixture has an icon under **Build > Workshops**.
-North is the top of the screen.
+reaction makes two torch items from one log. With the plugin enabled in
+graphics mode, open **Build > Lighting** using the lantern icon. Wall torches
+light up beside a wall on the indicated side. North is the top of the screen.
 
-| Building | Light | Radius |
-| --- | --- | --- |
-| `DFL_STAND_TORCH` | warm, flickering | 7 |
-| `DFL_WALL_TORCH_N`, `_S`, `_E`, `_W` (wall on that side) | warm, flickering | 6 |
-| `DFL_CHANDELIER` | pale, soft, steady | 8 |
+| Building | Materials | Light | Radius |
+| --- | --- | --- | --- |
+| Standing Torch | 1 torch | amber | 7 |
+| Green Copper Torch | 1 torch and 1 copper bar | green | 7 |
+| Blue Iron Torch | 1 torch and 1 iron bar | blue | 7 |
+| Wall Torch (north, south, east or west) | 1 torch | amber | 6 |
+| Chandelier | 1 log | warm white | 8 |
+| Iron Chandelier | 1 log and 1 iron bar | warm white | 8 |
+
+DF stores building definitions in the world. Create a new world with these
+raws for the extra recipes. Older worlds keep their original building codes,
+materials and tooltips. Disabling the plugin returns the entries to Workshops.
 
 Fixtures cast no shadows themselves. The flicker, and a wall torch's glow
 sitting towards its wall, need `dflight glow`; the tile lighting is steady and
@@ -211,8 +222,8 @@ fixture can relight by consuming a spare torch from fort stock. Torch ages are
 stored with the fortress site. Chandeliers burn indefinitely.
 
 A chandelier hangs above dwarves and items, so the plugin draws it itself, over
-2 x 2 tiles, from `hack/data/dflight/chandelier.png`; the building's own graphic
-is only a faint floor shadow. `mod/make_art.py` generates all the art.
+2 x 2 tiles, from a 64-pixel frame in `hack/data/dflight/chandelier.png`.
+The building graphic is only a faint floor shadow. `mod/make_art.py` generates all the art.
 
 ## Glow
 

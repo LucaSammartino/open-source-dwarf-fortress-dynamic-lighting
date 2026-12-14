@@ -418,6 +418,20 @@ struct CloudMap {
                 const float cx = static_cast<float>(gx * 32) + rng.range(4.0f, 28.0f);
                 const float cy = static_cast<float>(gy * 32) + rng.range(4.0f, 28.0f);
                 if (streaks) {
+                    // Some high bands break into parallel, tapering ripples
+                    // across the wind. Stamp only at map creation.
+                    if (rng.next() < 0.36f) {
+                        const float bend = rng.range(-0.8f, 0.8f);
+                        for (int i = -2; i <= 2; ++i) {
+                            const float along = 4.6f * i;
+                            const float side = bend * i * i;
+                            stamp(cx + along * WIND_X - side * WIND_Y,
+                                  cy + along * WIND_Y + side * WIND_X,
+                                  6.5f - 1.1f * std::abs(i), rng.range(0.7f, 1.45f),
+                                  -WIND_Y, WIND_X);
+                        }
+                        continue;
+                    }
                     // Long thin bands: a few overlapping slivers along the wind.
                     const int parts = 2 + static_cast<int>(rng.next() * 2.0f);
                     float along = 0.0f;
@@ -431,8 +445,17 @@ struct CloudMap {
                     }
                     continue;
                 }
-                // Alternate banks and puff clusters so both are always in view.
-                if (((gx + gy) & 1) == 0) {
+                // A curved bank shedding progressively smaller tufts.
+                if (rng.next() < 0.25f) {
+                    const float bend = rng.range(-0.28f, 0.28f);
+                    for (int i = 0; i < 7; ++i) {
+                        const float along = (i - 2) * 4.0f;
+                        const float side = bend * i * i + rng.range(-1.4f, 1.4f);
+                        const float r = 6.0f - 0.76f * i;
+                        stamp(cx + along * WIND_X - side * WIND_Y,
+                              cy + along * WIND_Y + side * WIND_X, r, r * 0.85f, WIND_X, WIND_Y);
+                    }
+                } else if (((gx + gy) & 1) == 0) {
                     const float scale = rng.range(0.75f, 1.2f);
                     const int lobes = 6 + static_cast<int>(rng.next() * 4.0f);
                     for (int i = 0; i < lobes; ++i) {
@@ -536,7 +559,7 @@ inline float cloud_mask(float value, float threshold, float overcast) {
     const float shape = smooth(threshold - edge, threshold + edge, value);
     // Slightly thicker toward the middle of a cloud.
     const float core = smooth(threshold, threshold + 3.0f * PER_TILE, value);
-    const float patch = shape * (0.84f + 0.16f * core);
+    const float patch = shape * (0.73f + 0.27f * core);
     // Overcast: a continuous deck with the same shapes showing as heavier lumps.
     const float soft = smooth(threshold - 3.0f * PER_TILE, threshold + 3.0f * PER_TILE, value);
     const float deck = 0.35f + 0.30f * shape + 0.35f * soft;
@@ -550,9 +573,11 @@ inline float eval_fog_noise(double wx, double wy, const DriftPhase &ph, const No
     const float va = frac_phase(wy, ph.off_ay, INV_A);
     const float ub = frac_phase(wx, ph.off_bx, INV_B);
     const float vb = frac_phase(wy, ph.off_by, INV_B);
-    const float combined = 0.60f * sample_lut(lut.a.data(), ua, va) +
-                           0.40f * sample_lut(lut.b.data(), ub, vb);
-    return clamp01((combined - 0.5f) * 1.25f + 0.5f);
+    // A second, elongated layer folds around the slower banks. Integer
+    // shears keep the LUT periodic as either drift phase wraps.
+    const float bank = sample_lut(lut.a.data(), ua, va);
+    const float wisp = sample_lut(lut.b.data(), ub, vb - ub + 0.18f * bank);
+    return clamp01(0.5f + 1.85f * (0.68f * bank + 0.32f * wisp - 0.5f));
 }
 
 inline bool is_interior_natural(int w, int h, const std::vector<light::Cell> &cells, int x, int y) {
@@ -1044,7 +1069,7 @@ inline void rasterize_fog(const Scene &scene, const FogField &field, double seco
             const float n =
                 detail::eval_fog_noise(static_cast<double>(region.x + rx) + 0.5, dwy, ph, lut);
             // Continuous pale haze with drifting wisps and denser rolling banks.
-            const float alpha = detail::clamp01(base * (0.38f + 0.62f * n) * MAX_FOG_ALPHA);
+            const float alpha = detail::clamp01(base * (0.27f + 0.73f * n) * MAX_FOG_ALPHA);
             const std::uint32_t a = detail::to_byte(alpha);
             const std::uint32_t rgb = field.outdoor[idx] != 0u ? fog_rgb : mist_rgb;
             pixels[idx] = (a << 24) | rgb;

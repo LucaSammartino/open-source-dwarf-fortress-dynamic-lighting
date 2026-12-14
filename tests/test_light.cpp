@@ -270,7 +270,12 @@ void wall_fades_in_tile_layer() {
 }
 
 void fixture_names() {
+    bool menu_slots[fixtures::KINDS] = {};
     for (int k = 0; k < fixtures::KINDS; ++k) {
+        const int slot = fixtures::INFO[k].menu_order;
+        CHECK(slot >= 0 && slot < fixtures::KINDS && !menu_slots[slot]);
+        if (slot >= 0 && slot < fixtures::KINDS)
+            menu_slots[slot] = true;
         const auto kind = static_cast<fixtures::Kind>(k);
         CHECK(fixtures::from_code(fixtures::INFO[k].code) == kind);
         CHECK(fixtures::from_command(fixtures::INFO[k].command) == kind);
@@ -318,6 +323,26 @@ void occluder_distances() {
 }
 
 void fixture_lights() {
+    // Both the fallback tile solver and the animated glow must carry the dye.
+    for (auto kind : {fixtures::COPPER_TORCH, fixtures::IRON_TORCH}) {
+        std::vector<light::Cell> grid(9);
+        grid[4].emitter = fixtures::emitter(kind);
+        const auto tile = light::solve(3, 3, grid, {})[3];
+        const auto scene = glow::build(3, 3, grid, 21, 18);
+        CHECK(scene.lights.size() == 1);
+        for (float t : {0.0f, 0.15f, 1.0f, 9.5f}) {
+            const auto f = glow::animate(scene.lights.front(), t);
+            if (kind == fixtures::COPPER_TORCH) {
+                CHECK(tile.g > tile.b && tile.b > tile.r);
+                CHECK(f.g > f.b && f.b > f.r);
+            } else {
+                CHECK(tile.b > tile.g && tile.g > tile.r);
+                CHECK(f.b > f.g && f.g > f.r);
+            }
+        }
+    }
+    CHECK(fixtures::emitter(fixtures::IRON_CHANDELIER) == light::chandelier());
+
     // Neighbouring fixtures stay separate lights, at their own places.
     std::vector<light::Cell> cells(5 * 3);
     cells[5 + 1].emitter = fixtures::emitter(fixtures::WALL_W);

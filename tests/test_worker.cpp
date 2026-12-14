@@ -106,7 +106,24 @@ static void check_deferred_zoom() {
     CHECK(view.world_x - pending.lighting->x0 == 9 && view.world_y - pending.lighting->y0 == 9);
 }
 
+static void check_local_mist() {
+    compose::Cache cache;
+    auto job = make_job(0);
+    job.mist.resize(job.inner_size());
+    job.mist[1] = 180;
+    job.mist[2] = 255;
+    job.cells[2].hidden = true;
+    job.weather = {sky::WeatherKind::Cloudy, 0.9f};
+    job.atmosphere = false; // local mist can appear underground with clouds off
+    const auto s = compose::run(job, cache);
+    CHECK(s->atmosphere && s->atmosphere->fog_active() && !s->atmosphere->clouds_active());
+    CHECK(s->atmosphere->mist[1] == 180 && s->atmosphere->mist[2] == 0);
+    job = make_job(1);
+    CHECK(!compose::run(job, cache)->atmosphere);
+}
+
 int main() {
+    check_local_mist();
     check_deferred_zoom();
     check_outside_light();
     check_padded_job();

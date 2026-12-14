@@ -1,7 +1,8 @@
 -- Live showcase tour (throwaway world only, never save after running).
---   dflight-demo setup | start | stop | surface | lab | water | fort | grove | cave
+--   dflight-demo setup | start | stop | tour | gui | surface | lower | menu | colors | lab | water | fort | grove | cave
+--   "start" loops the tour, "tour" plays it once.
 -- Run dflight-grove once after setup to build the mushroom grove.
-assert(df.global.world.cur_savegame.save_dir == 'region3', 'demo world only')
+assert(dfhack.getDFPath():lower():find('df%-lab'), 'lab copy of the game only')
 local gui = require('gui')
 local widgets = require('gui.widgets')
 local arg = ({...})[1] or 'start'
@@ -28,9 +29,11 @@ local function fill(x1, x2, y1, y2, z, tt, liquid, depth)
 end
 
 local codes = {stand = 'DFL_STAND_TORCH', wall_n = 'DFL_WALL_TORCH_N', wall_s = 'DFL_WALL_TORCH_S',
-               wall_e = 'DFL_WALL_TORCH_E', wall_w = 'DFL_WALL_TORCH_W', chandelier = 'DFL_CHANDELIER'}
+               wall_e = 'DFL_WALL_TORCH_E', wall_w = 'DFL_WALL_TORCH_W', chandelier = 'DFL_CHANDELIER',
+               copper = 'DFL_COPPER_TORCH', iron = 'DFL_IRON_TORCH', iron_chandelier = 'DFL_IRON_CHANDELIER'}
+local metals = {copper = 'COPPER', iron = 'IRON', iron_chandelier = 'IRON'}
 local function light(kind, x, y, z)
-    local wood, id
+    local wood, id, torch
     for _, p in ipairs(df.global.world.raws.plants.trees) do
         wood = dfhack.matinfo.find('PLANT:' .. p.id .. ':WOOD')
         if wood then break end
@@ -38,12 +41,22 @@ local function light(kind, x, y, z)
     for _, def in ipairs(df.global.world.raws.buildings.workshops) do
         if def.code == codes[kind] then id = def.id end
     end
+    for _, def in ipairs(df.global.world.raws.itemdefs.tools) do
+        if def.id == 'ITEM_TOOL_DFL_TORCH' then torch = def.subtype end
+    end
     local pos = xyz2pos(S.cx + x, S.cy + y, z)
-    local item = dfhack.items.createItem(df.global.world.units.active[0], df.item_type.WOOD, -1, wood.type, wood.index)
-    item = item[1] or item
-    dfhack.items.moveToGround(item, pos)
+    local items = {}
+    local function make(item_type, subtype, mat)
+        local item = dfhack.items.createItem(df.global.world.units.active[0], item_type, subtype, mat.type, mat.index)
+        item = item[1] or item
+        dfhack.items.moveToGround(item, pos)
+        table.insert(items, item)
+    end
+    if kind:find('chandelier') then make(df.item_type.WOOD, -1, wood)
+    else make(df.item_type.TOOL, torch, wood) end
+    if metals[kind] then make(df.item_type.BAR, -1, dfhack.matinfo.find('INORGANIC:' .. metals[kind])) end
     local b = dfhack.buildings.constructBuilding{type = df.building_type.Workshop,
-        subtype = df.workshop_type.Custom, custom = id, pos = pos, items = {item}}
+        subtype = df.workshop_type.Custom, custom = id, pos = pos, items = items}
     if not b then print('could not place', kind, x, y, z) end
     dfhack.run_command_silent('build-now')
 end
@@ -172,6 +185,20 @@ local function water()
     })
 end
 
+-- one bay per light: the three torch colours above, the two chandeliers below
+local function colors()
+    local z = S.colors
+    fill(-22, 22, -14, 14, z, 'StoneWall')
+    fill(-21, 21, -13, 13, z)
+    for _, x in ipairs({-7, 7}) do fill(x, x, -13, -3, z, 'StoneWall') end
+    fill(0, 0, 3, 13, z, 'StoneWall')
+    for _, p in ipairs({{-14, -6, 'stand'}, {0, -6, 'copper'}, {14, -6, 'iron'},
+                        {-11, 7, 'chandelier'}, {11, 7, 'iron_chandelier'}}) do
+        light(p[3], p[1], p[2], z)
+        for _, d in ipairs({{-3, 0}, {3, 0}}) do at(p[1] + d[1], p[2] + d[2], z, 'StoneWall') end
+    end
+end
+
 local function cavern()
     local z = S.cave
     local blobs = {{-16, -3, 9}, {-4, 2, 8}, {9, -2, 10}, {19, 4, 6}, {-20, 6, 5}}
@@ -201,12 +228,13 @@ local function setup()
     local u = df.global.world.units.active[0]
     S.cx, S.cy, S.z = u.pos.x, u.pos.y, u.pos.z
     S.lab, S.water, S.fort, S.cave = S.z - 7, S.z - 11, S.z - 15, S.z - 19
+    S.colors = S.z - 4
     S.year_tick = df.global.cur_year_tick
     df.global.pause_state = true
     S.sx, S.sy = find_site()
     local hx, hy = S.cx, S.cy
     S.cx, S.cy = S.sx, S.sy; surface(); S.cx, S.cy = hx, hy
-    lab(); water(); cavern()
+    lab(); water(); cavern(); colors()
     reveal(S.fort + 7)
     dfhack.run_script('dflight-fortreal')
     local spots = {{-4, 3}, {3, 1}, {-9, 1}, {8, 9}, {-15, 8}, {2, -8}, {14, 6}}
@@ -216,6 +244,8 @@ local function setup()
     end
     df.global.world.reindex_pathfinding = true
     reveal(S.z)
+    -- the Lighting button on the first page of the build menu, in text tiles
+    S.button = {95, 51}
 end
 
 local Caption = defclass(Caption, gui.ZScreen)
@@ -223,7 +253,7 @@ Caption.ATTRS{focus_path = 'dflight-demo', initial_pause = false, force_pause = 
               pass_pause = true, pass_movement_keys = true, pass_mouse_clicks = true}
 function Caption:init()
     self.label = widgets.Label{frame = {t = 0, l = 0}, text = ' '}
-    local window = widgets.Window{frame = {w = 90, h = 5, b = 5}, frame_title = 'dflight tour'}
+    local window = widgets.Window{frame = {w = 90, h = 5, t = 5}, frame_title = 'dflight tour'}
     window:addviews{self.label}
     self:addviews{window}
 end
@@ -242,13 +272,45 @@ local function wind(east)
     w.east_1, w.east_2, w.west_1, w.west_2 = east, east, not east, not east
 end
 
+local function settings_window()
+    local view = dfhack.script_environment('gui/dflight').view
+    return view and view:isActive() and view.subviews[1] or nil
+end
+
+local function settings(open)
+    if open then dfhack.run_script('gui/dflight')
+    else
+        local view = dfhack.script_environment('gui/dflight').view
+        if view and view:isActive() then view:dismiss() end
+    end
+end
+
+-- the build menu, on its Lighting page
+local function menu(open)
+    local function press(key) gui.simulateInput(dfhack.gui.getDFViewscreen(true), key) end
+    if not open then
+        if S.menu then S.menu = false; press('LEAVESCREEN'); press('LEAVESCREEN') end
+        return
+    end
+    S.menu = true
+    press('D_BUILDING')
+    dfhack.timeout(30, 'frames', function()
+        if not S.menu then return end
+        local gps = df.global.gps
+        gps.mouse_x, gps.mouse_y = S.button[1], S.button[2]
+        df.global.enabler.mouse_lbut, df.global.enabler.mouse_lbut_down = 1, 1
+        press('_MOUSE_L')
+        df.global.enabler.mouse_lbut, df.global.enabler.mouse_lbut_down = 0, 0
+    end)
+end
+
 local function doors(closed)
     for _, b in ipairs(df.global.world.buildings.other.DOOR) do
         if b.z == S.fort then b.door_flags.closed = closed end
     end
 end
 
-local function play(only)
+local function play(only, once)
     S.run = S.run + 1
     local run, steps = S.run, {}
     -- enter() runs once; update(t) gets the progress from 0 to 1
@@ -257,51 +319,88 @@ local function play(only)
             steps[#steps + 1] = {seconds = seconds, text = text, enter = enter, update = update}
         end
     end
-    local function sky(weather, time, season)
+    local function sky(weather, time, season, up)
         return function()
-            reveal(S.z)
+            menu(false); settings(false)
+            reveal(S.z + (up or 0))
             df.global.cur_year_tick = season or S.year_tick
             cmd('weather', weather); cmd('time', time)
         end
     end
-    step('surface', 16, 'A whole day: sun shadows of trees, walls and the tower turn', sky('clear', '0.4'),
-         function(t) cmd('time', ('%.4f'):format((0.4 + t) % 1)) end)
-    step('surface', 5, 'Drifting cloud shadows', sky('cloudy', '0.5'))
-    step('surface', 5, 'Rain with the wind blowing east', function() sky('rain', '0.45')(); wind(true) end)
-    step('surface', 5, 'Rain with the wind blowing west', function() sky('rain', '0.45')(); wind(false) end)
-    step('surface', 6, 'Snow', sky('snow', '0.6'))
-    step('surface', 6, 'Morning fog, thinning near torches', sky('fog', '0.27'))
-    step('surface', 6, 'Night: torches, campfire, lit windows, pond', sky('clear', '0.0'))
-    step('surface', 7, 'Summer night: fireflies', sky('clear', '0.0', 151200))
-    local function under(z)
-        return function() df.global.cur_year_tick = S.year_tick; cmd('weather', 'clear'); cmd('time', '0.0'); reveal(z) end
+    -- drag one slider through the given values, evenly over a share of the step
+    local function slide(t, from, to, name, values)
+        if t < from or t >= to then return end
+        local w = settings_window()
+        if not w then return end
+        local v = values[1 + math.floor((t - from) / (to - from) * #values)]
+        if v ~= S.slid then S.slid = v; w:drag(name, v) end
     end
-    step('lab', 13, 'Top: four pillars with torch / magma / campfire.  Bottom: torch / magma / both',
+    local asked, confirmed
+    step('gui', 20, 'gui/dflight: drag the sliders, then "Reset to defaults"', function()
+        sky('clear', '0.0')(); settings(true); S.slid, asked, confirmed = nil, false, false
+    end, function(t)
+        slide(t, 0.06, 0.24, 'night', {30, 40, 55, 70, 85, 100, 85, 70})
+        slide(t, 0.26, 0.42, 'ambient', {25, 40, 55, 70, 85, 100})
+        slide(t, 0.44, 0.56, 'bounce', {60, 75, 90, 100, 70, 40, 10, 0})
+        slide(t, 0.58, 0.68, 'daylength', {3, 7, 14, 28, 35, 70})
+        local w = settings_window()
+        if t >= 0.72 and not asked and w then
+            asked = true
+            w.subviews.reset.on_activate()
+        end
+        if t >= 0.87 and not confirmed then
+            confirmed = true
+            gui.simulateInput(dfhack.gui.getCurViewscreen(true), 'SELECT')
+        end
+    end)
+    step('surface', 10, 'A whole day: sun shadows of trees, walls and the tower turn', sky('clear', '0.4'),
+         function(t) cmd('time', ('%.4f'):format((0.4 + t) % 1)) end)
+    step('lower', 7, 'One level up: trees and buildings on the ground below cast shadows too',
+         sky('clear', '0.35', nil, 1), function(t) cmd('time', ('%.4f'):format(0.3 + 0.35 * t)) end)
+    step('surface', 4, 'Drifting clouds and their shadows', sky('cloudy', '0.5'))
+    step('surface', 3, 'Rain with the wind blowing east', function() sky('rain', '0.45')(); wind(true) end)
+    step('surface', 3, '... and west', function() sky('rain', '0.45')(); wind(false) end)
+    step('surface', 3, 'Snow', sky('snow', '0.6'))
+    step('surface', 4, 'Morning fog, thinning near torches', sky('fog', '0.27'))
+    step('surface', 5, 'Night: torches, campfire, lit windows, pond', sky('clear', '0.0'))
+    step('surface', 4, 'Summer night: fireflies', sky('clear', '0.0', 151200))
+    local function under(z)
+        return function()
+            menu(false); settings(false)
+            df.global.cur_year_tick = S.year_tick; cmd('weather', 'clear'); cmd('time', '0.0'); reveal(z)
+        end
+    end
+    step('menu', 6, 'Build menu: every light now lives in its own "Lighting" category',
+         function() sky('clear', '0.5')(); menu(true) end)
+    step('colors', 8, 'Top: wooden, green copper, blue iron torch.  Bottom: wooden and iron chandelier',
+         under(S.colors))
+    step('lab', 8, 'Top: four pillars with torch / magma / campfire.  Bottom: torch / magma / both',
          under(S.lab))
-    step('water', 13, 'Top: lit water / dark water / water by magma.  Bottom: slits / chandelier / maze',
+    step('water', 8, 'Top: lit water / dark water / water by magma.  Bottom: slits / chandelier / maze',
          under(S.water))
     local closed
-    step('fort', 12, 'Fort: doors opening and closing', under(S.fort), function(t)
-        local now = math.floor(t * 8) % 2 == 1
+    step('fort', 6, 'Fort: doors opening and closing', under(S.fort), function(t)
+        local now = math.floor(t * 4) % 2 == 1
         if now ~= closed then closed = now; doors(now); df.global.gps.force_full_display_count = 1 end
     end)
-    step('fort', 7, 'A dwarf walking the lit hallway', function() under(S.fort)(); doors(false) end, function(t)
+    step('fort', 4, 'A dwarf walking the lit hallway', function() under(S.fort)(); doors(false) end, function(t)
         local u = df.global.world.units.active[0]
         dfhack.units.teleport(u, xyz2pos(S.cx - 16 + math.floor(t * 32), S.cy, S.fort))
     end)
-    step('grove', 12, 'Mushroom grove: every glowing colour, with magma and torches', function()
+    step('grove', 7, 'Mushroom grove: every glowing colour, with magma and torches', function()
         under(S.z)()
         local map = df.global.world.map
         dfhack.gui.revealInDwarfmodeMap(xyz2pos(map.x_count // 2, map.y_count // 2, S.z - 17), true)
         df.global.gps.force_full_display_count = 1
     end)
-    step('cave', 8, 'Cavern: magma river, lake, campfires and rock pillars', under(S.cave))
+    step('cave', 6, 'Cavern: magma river, lake, campfires and rock pillars', under(S.cave))
 
     local n, started = 0, nil
     local function tick()
         if S.run ~= run or not dfhack.isMapLoaded() then return end
         local s = steps[n]
         if not s or dfhack.getTickCount() - started >= s.seconds * 1000 then
+            if once and n == #steps then caption('dflight: open-source dynamic lighting'); return end
             n = n % #steps + 1
             s, started = steps[n], dfhack.getTickCount()
             s.enter(); caption(s.text)
@@ -318,5 +417,6 @@ elseif arg == 'stop' then
     S.run = S.run + 1
     if S.screen and S.screen:isActive() then S.screen:dismiss() end
 elseif arg == 'start' then play()
-else play(arg) end
+elseif arg == 'tour' then play(nil, true)
+else play(arg, true) end
 print('demo ' .. arg)

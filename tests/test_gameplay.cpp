@@ -68,6 +68,8 @@ void test_visitors_and_walls() {
           "Wall mounts check the north or south neighbour");
     check(east.dx == 1 && east.dy == 0 && west.dx == -1 && west.dy == 0,
           "Wall mounts check the east or west neighbour");
+    check(is_torch(fixtures::COPPER_TORCH) && is_torch(fixtures::IRON_TORCH) &&
+          !is_torch(fixtures::IRON_CHANDELIER), "Only torches consume replacement fuel");
     const auto stand = wall_offset(fixtures::STAND);
     const auto chandelier = wall_offset(fixtures::CHANDELIER);
     check(stand.dx == 0 && stand.dy == 0 && chandelier.dx == 0 && chandelier.dy == 0,

@@ -16,6 +16,10 @@ TORCH_REACTION = 'DFL_MAKE_TORCHES'
 PAL = {
     # flame
     'r': (216, 58, 16), 'o': (255, 132, 16), 'y': (255, 214, 40), 'w': (255, 252, 210),
+    # Verdigris, ice-blue enamel and hammered copper
+    'v': (5, 112, 91), 'm': (20, 224, 139), 'a': (165, 255, 193),
+    'u': (44, 64, 208), 't': (38, 156, 255), 's': (130, 235, 255),
+    'x': (126, 52, 38), 'X': (213, 102, 53), 'P': (255, 178, 97),
     # wood
     'D': (74, 44, 22), 'W': (130, 82, 40), 'L': (176, 120, 62),
     # iron
@@ -26,7 +30,7 @@ PAL = {
     'c': (236, 228, 200), 'C': (190, 176, 146),
 }
 OUTLINE = (22, 14, 12)
-FLAME_KEYS = set('rowy')
+FLAME_KEYS = set('rowyvmauts')
 
 BIG_FLAME = [
     "....r.....",
@@ -86,12 +90,58 @@ def standing_torch():
     ])
     put(px, 14, 15, ["LWD"] * 11)
     # iron basket
-    put(px, 11, 12, [
-        "HHIIIIIIk",
-        ".IkIkIkk.",
-        "..HIIIk..",
-    ])
+    put(px, 11, 12, ['GGBBBBBBb', '.bBIBIBb.', '..GBBBb..'])
+    put(px, 14, 21, ['GBb', 'bBb'])
     put(px, 11, 1, BIG_FLAME)
+    return px
+
+
+def copper_torch():
+    # Flared bowl on a verdigris-inlaid stem and stepped copper plinth.
+    px = {}
+    put(px, 13, 15, ['PXXXx', '.PXx.', '.PHx.', '.PXx.', 'PXHXx',
+                     '.PXx.', '.PXx.', '.PXx.', 'PXXXx'])
+    put(px, 9, 24, ['...PPPPXXx...', '..PXXXXXXxx..', '..XxXxXxXxx..',
+                    '.PPPPPPXXXXx.', 'PXXXXXXXXXXxx', 'xxxxxxxxxxxxx'])
+    put(px, 9, 12, ['PXXXXXXXXXXXx', '.XPXHXHXHPXx.', '..XxXXXXXxx..', '....PXXXx....'])
+    put(px, 10, 1, ['.......m...', '......am...', '..v..mam...', '..m..mam.v.',
+                    '..vmmaam.m.', '.vmaawammv.', '.mmaawwamm.', 'vmaawwwaamv',
+                    'vmawwwaaamv', '.vmaaaaamv.', '..vmmmmmvv.'])
+    return px
+
+
+def iron_torch():
+    # Twin swept prongs and a cold, split flame.
+    px = {}
+    put(px, 14, 15, ['HIk'] * 11)
+    put(px, 8, 8, ['H.............H', 'HI...........Ik', 'HI...........Ik',
+                   '.HI.........Ik.', '.HIIIIIIIIIIIk.', '..kIHIkIkIHIk..',
+                   '...kIkIkIkIk...', '....kIIIIIk....', '.....HHIIk.....'])
+    put(px, 11, 18, ['....H....', '...HIk...', '..HIHIk..', '...HIk...', '....k....'])
+    put(px, 9, 25, ['.H...HIk...H.', '.Ik.HHIIk.Ik.', '..HHIIkIIIk..',
+                    '.HIkk...kIIk.', 'HIk.......IIk'])
+    put(px, 10, 1, ['....t......', '....st.....', '..u.tst...t', '.tt.tstu.t.',
+                    '.tsttssttt.', '.utsswsstu.', '.ttsswwstt.', 'utsswwwsstu',
+                    'utsswwwsstu', '.utsswsstu.', '..utttttu..'])
+    return px
+
+
+def lighting_badge():
+    # Hanging lantern framed by rays. Readable against the dark Build panel.
+    px = {}
+    put(px, 12, 1, ['..BBBB..', '.G....b.', '.B....b.', '..BBBB..'])
+    for i in range(5):
+        rect(px, 13-i*2, 5+i, 18+i*2, 5+i, 'G' if i == 4 else 'B')
+    for x in (7, 22):
+        rect(px, x, 10, x+1, 24, 'B')
+        rect(px, x, 10, x, 24, 'G')
+    put(px, 11, 12, BIG_FLAME)
+    rect(px, 6, 24, 25, 25, 'G')
+    rect(px, 8, 26, 23, 27, 'B')
+    rect(px, 12, 28, 19, 29, 'b')
+    for x in (1, 27):
+        for y in (11, 17, 23):
+            rect(px, x, y, x+3, y, 'y')
     return px
 
 
@@ -117,11 +167,8 @@ def wall_torch_n():
     rect(px, 8, 0, 23, 0, 'H')
     rect(px, 8, 3, 23, 3, 'k')
     px[(10, 1)] = px[(21, 1)] = 'k'
-    put(px, 11, 2, BIG_FLAME)
-    put(px, 12, 13, [
-        "HIIIIIk",
-        ".IkkkI.",
-    ])
+    put(px, 11, 2, [row[::-1] for row in BIG_FLAME])
+    put(px, 12, 13, ['GGBBBBb', '.bBBBb.'])
     put(px, 14, 15, ["LWD", "LWD", "LWD", "HIk", "LWD", "LWD", ".D."])
     return px
 
@@ -134,6 +181,7 @@ def wall_torch_s():
     rect(px, 8, 31, 23, 31, 'k')
     px[(10, 30)] = px[(21, 30)] = 'k'
     put(px, 11, 10, BIG_FLAME)
+    put(px, 9, 29, ['GBb.......GBb'])
     put(px, 12, 21, [
         "HIIIIIk",
         ".IkkkI.",
@@ -163,6 +211,7 @@ def wall_torch_w():
         ".IkkkI.",
     ])
     put(px, 5, 2, BIG_FLAME)
+    put(px, 3, 19, ['GBBBb', 'bBBbb'])
     return px
 
 
@@ -175,7 +224,7 @@ RING = 22             # radius of the wheel, in pixels
 CANDLES = 6
 
 
-def chandelier():
+def chandelier(iron=False):
     """A wheel chandelier seen from above: chains, candles and flames. Mostly
     see-through, so that whatever stands underneath stays visible."""
     img = Image.new('RGBA', (CHANDELIER_SIZE, CHANDELIER_SIZE), (0, 0, 0, 0))
@@ -190,25 +239,39 @@ def chandelier():
         a = math.radians(angle)
         return int(round(c + r * math.cos(a))), int(round(c + r * math.sin(a)))
 
-    # wheel: dark rim, brass band with a highlight, and thin spokes
-    circle(RING + 3, OUTLINE, 150, 1)
-    circle(RING + 2, PAL['b'], 190, 2)
-    circle(RING, PAL['B'], 190, 2)
-    circle(RING - 2, OUTLINE, 120, 1)
-    for i in range(CANDLES):
-        angle = 30 + i * 360 / CANDLES
-        draw.line([at(angle, 6), at(angle, RING - 3)], fill=PAL['b'] + (140,), width=1)
-    # chains up to the ceiling: alternating links meeting at a hook
-    for angle in (0, 120, 240):
-        draw.line([at(angle, 5), at(angle, RING - 2)], fill=OUTLINE + (150,), width=3)
-        for r in range(7, RING - 2, 3):
-            x, y = at(angle, r)
-            draw.rectangle((x - 1, y - 1, x, y), fill=PAL['H' if r % 2 else 'I'] + (220,))
+    if iron:
+        # A forged diamond with four suspended lights and gilt corner studs.
+        for r, colour, width in [(26, 'k', 6), (25, 'I', 4), (24, 'H', 1), (19, 'b', 1)]:
+            draw.polygon([at(a, r) for a in range(0, 360, 90)],
+                         outline=PAL[colour] + (225,), width=width)
+        for a in range(45, 360, 90):
+            draw.line([at(a, 4), at(a, 16)], fill=PAL['I'] + (210,), width=2)
+            x, y = at(a, 16)
+            draw.ellipse((x-2, y-2, x+2, y+2), fill=PAL['G'], outline=PAL['b'])
+    else:
+        # wheel: dark rim, brass band with a highlight, and thin spokes
+        circle(RING + 3, OUTLINE, 150, 1)
+        circle(RING + 2, PAL['b'], 190, 2)
+        circle(RING, PAL['B'], 190, 2)
+        circle(RING - 2, OUTLINE, 120, 1)
+        for i in range(CANDLES):
+            angle = 30 + i * 360 / CANDLES
+            draw.line([at(angle, 6), at(angle, RING - 3)], fill=PAL['b'] + (140,), width=1)
+        # chains up to the ceiling: alternating links meeting at a hook
+        for angle in (0, 120, 240):
+            draw.line([at(angle, 5), at(angle, RING - 2)], fill=OUTLINE + (150,), width=3)
+            for r in range(7, RING - 2, 3):
+                x, y = at(angle, r)
+                draw.rectangle((x - 1, y - 1, x, y), fill=PAL['H' if r % 2 else 'I'] + (220,))
     circle(6, PAL['k'], 210, 2)
     circle(3, PAL['H'], 220, 1)
     # candles on the rim: drip pan, wax, and a flame leaning up the screen
-    for i in range(CANDLES):
-        x, y = at(i * 360 / CANDLES, RING)
+    count = 4 if iron else CANDLES
+    for i in range(count):
+        x, y = at(i * 360 / count, RING)
+        if not iron:
+            sx, sy = at((i + 0.5) * 360 / count, RING)
+            draw.ellipse((sx-2, sy-2, sx+2, sy+2), fill=PAL['G'], outline=PAL['b'])
         draw.ellipse((x - 4, y - 3, x + 3, y + 4), fill=PAL['B'] + (215,),
                      outline=OUTLINE + (170,))
         draw.rectangle((x - 2, y - 1, x + 1, y + 2), fill=PAL['c'] + (235,))
@@ -229,20 +292,24 @@ def floor_shadow(unbuilt=False):
     return img
 
 
+# Append new definitions after the six legacy fixtures. Material filters are
+# separate BUILD_ITEMs so the game's picker checks both parts of each recipe.
 FIXTURES = [
-    # code, name, painter, tooltip
+    # code, name, painter (None for an overhead light), tooltip, extra bar
     ('DFL_STAND_TORCH', 'Standing Torch', standing_torch,
-     'A free-standing torch. Dwarves can walk past it.'),
-    ('DFL_WALL_TORCH_N', 'Wall Torch (North Wall)', wall_torch_n,
-     'A torch mounted on the wall north of this tile. Build it next to that wall.'),
-    ('DFL_WALL_TORCH_S', 'Wall Torch (South Wall)', wall_torch_s,
-     'A torch mounted on the wall south of this tile. Build it next to that wall.'),
-    ('DFL_WALL_TORCH_E', 'Wall Torch (East Wall)', lambda: mirror(wall_torch_w()),
-     'A torch mounted on the wall east of this tile. Build it next to that wall.'),
-    ('DFL_WALL_TORCH_W', 'Wall Torch (West Wall)', wall_torch_w,
-     'A torch mounted on the wall west of this tile. Build it next to that wall.'),
+     'Amber light. Needs one torch from a carpenter.', None),
+    *[('DFL_WALL_TORCH_' + side[0].upper(), f'Wall Torch ({side.title()} Wall)', painter,
+       f'Needs one torch from a carpenter and a wall to the {side}.', None)
+      for side, painter in [('north', wall_torch_n), ('south', wall_torch_s),
+                            ('east', lambda: mirror(wall_torch_w())), ('west', wall_torch_w)]],
     ('DFL_CHANDELIER', 'Chandelier', None,
-     'A wheel of candles hung from the cave ceiling. Needs the dflight plugin to show.'),
+     'A wheel of six candles. Needs one log.', None),
+    ('DFL_COPPER_TORCH', 'Green Copper Torch', copper_torch,
+     'Green light. Needs one torch from a carpenter and one copper bar.', 'COPPER'),
+    ('DFL_IRON_TORCH', 'Blue Iron Torch', iron_torch,
+     'Blue light. Needs one torch from a carpenter and one iron bar.', 'IRON'),
+    ('DFL_IRON_CHANDELIER', 'Iron Chandelier', None,
+     'Four candles in a diamond frame. Needs one log and one iron bar.', 'IRON'),
 ]
 
 
@@ -265,7 +332,7 @@ def render(px, unbuilt=False):
 
 
 def write(rel, lines):
-    with open(os.path.join(HERE, rel), 'w', encoding='ascii', newline='\r\n') as f:
+    with open(os.path.join(HERE, rel), 'w', encoding='ascii', newline='\n') as f:
         f.write('\n'.join(lines) + '\n')
 
 
@@ -281,12 +348,14 @@ def main():
     # The last column holds the handheld torch item in row 0.
     torch_column = len(FIXTURES)
     page = Image.new('RGBA', (32 * (torch_column + 1), 96), (0, 0, 0, 0))
+    render(lighting_badge()).save(os.path.join(icons_dir, 'DFL_LIGHTING.png'))
+    atlas = Image.new('RGBA', (128, 64))
     built = []
-    for i, (code, _, paint, _) in enumerate(FIXTURES):
-        if code == 'DFL_CHANDELIER':
+    for i, (code, _, paint, _, bar) in enumerate(FIXTURES):
+        if paint is None:
             unbuilt, sprite = floor_shadow(unbuilt=True), floor_shadow()
-            sprite_art = chandelier()
-            sprite_art.save(os.path.join(HERE, '..', 'data', 'chandelier.png'))
+            sprite_art = chandelier(iron=bool(bar))
+            atlas.paste(sprite_art, (64 if bar else 0, 0))
             icon = sprite_art.resize((32, 32), Image.Resampling.LANCZOS)
         else:
             pixels = paint()
@@ -295,7 +364,8 @@ def main():
         page.paste(unbuilt, (32 * i, 32))
         page.paste(sprite, (32 * i, 64))
         icon.save(os.path.join(icons_dir, code + '.png'))
-        built.append(sprite)
+        built.append(icon)
+    atlas.save(os.path.join(HERE, '..', 'data', 'chandelier.png'))
     page.paste(render(handheld_torch()), (32 * torch_column, 0))
     page.save(os.path.join(sprites_dir, 'dfl_fixtures.png'))
 
@@ -309,13 +379,13 @@ def main():
 
     gfx = ['graphics_dfl', '', '[OBJECT:GRAPHICS]']
     raws = ['building_dfl', '', '[OBJECT:BUILDING]']
-    for i, (code, name, _, tip) in enumerate(FIXTURES):
+    for i, (code, name, paint, tip, bar) in enumerate(FIXTURES):
         gfx.append('')
         for stage, row in ((0, 1), (1, 2)):
             for dy, y in ((0, 0), (1, row)):
                 gfx.append('[TILE_GRAPHICS:DFL_FIXTURES:%d:%d:WORKSHOP_CUSTOM:%s:%d:0:%d]'
                            % (i, y, code, stage, dy))
-        glyph = "'Y'" if code == 'DFL_CHANDELIER' else '19' if code == 'DFL_STAND_TORCH' else "'!'"
+        glyph = "'Y'" if paint is None else '19' if 'WALL' not in code else "'!'"
         raws += [
             '',
             '[BUILDING_WORKSHOP:%s]' % code,
@@ -330,10 +400,12 @@ def main():
             '\t[TILE:1:1:%s]' % glyph,
             '\t[COLOR:1:1:6:0:1]',
         ]
-        if code == 'DFL_CHANDELIER':
+        if paint is None:
             raws.append('\t[BUILD_ITEM:1:WOOD:NONE:NONE:NONE]')
         else:
             raws.append(f'\t[BUILD_ITEM:1:TOOL:{TORCH_ITEM}:NONE:NONE]')
+        if bar:
+            raws.append(f'\t[BUILD_ITEM:1:BAR:NONE:INORGANIC:{bar}]')
         raws.append('\t[TOOLTIP:%s]' % tip)
     gfx += [
         '',
@@ -384,14 +456,15 @@ def main():
                     im.putpixel((x, y), (v, v - 6, v - 12, 255))
             return im
         n = len(built)
-        sheet = Image.new('RGBA', (3 * 264, 2 * 264 + 80), (20, 20, 20, 255))
+        base = ((n + 2) // 3) * 264
+        sheet = Image.new('RGBA', (3 * 264, base + 116), (20, 20, 20, 255))
         for i, s in enumerate(built):
             t = floor(32, 32)
             t.alpha_composite(s)
             at = ((i % 3) * 264 + 4, (i // 3) * 264 + 4)
             sheet.paste(t.resize((256, 256), Image.NEAREST), at)
-            sheet.paste(t, (8 + i * 40, 2 * 264 + 8))
-            sheet.paste(t.resize((64, 64), Image.NEAREST), (280 + i * 72, 2 * 264 + 8))
+            sheet.paste(t, (8 + i * 40, base + 4))
+            sheet.paste(t.resize((64, 64), Image.NEAREST), (8 + i * 72, base + 44))
         sheet.save(sys.argv[1])
 
 

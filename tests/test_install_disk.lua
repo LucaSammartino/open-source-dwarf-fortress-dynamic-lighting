@@ -40,6 +40,10 @@ if mode == 'locked' then
 else
     assert(#errors == 0 and dll == read(source..'/plugin/win64/dflight.plug.dll'))
     assert(marker == source..'\n' and sprite == read(source..'/plugin/data/chandelier.png'))
+    for _, name in ipairs{'LIGHTING', 'COPPER_TORCH', 'IRON_TORCH', 'IRON_CHANDELIER'} do
+        local file = '/icons/DFL_'..name..'.png'
+        assert(read(target..'/data/dflight'..file) == assert(read(source..'/plugin/data'..file)))
+    end
 end
 assert(table.concat(calls, ',') == (mode == 'repeat' and 'load' or 'unload,load'))
 print('Disk installer '..mode..' passed')

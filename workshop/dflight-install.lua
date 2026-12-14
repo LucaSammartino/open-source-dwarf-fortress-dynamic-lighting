@@ -61,7 +61,8 @@ local function install()
                    -- version it was made with, so gui/dflight goes into DFHack too.
                    {'../scripts_modinstalled/gui/dflight.lua', 'scripts/gui/dflight.lua'}}
     for _, fixture in ipairs{'STAND_TORCH', 'WALL_TORCH_N', 'WALL_TORCH_S',
-                             'WALL_TORCH_E', 'WALL_TORCH_W', 'CHANDELIER'} do
+                             'WALL_TORCH_E', 'WALL_TORCH_W', 'CHANDELIER',
+                             'COPPER_TORCH', 'IRON_TORCH', 'IRON_CHANDELIER', 'LIGHTING'} do
         local name = 'DFL_' .. fixture .. '.png'
         table.insert(files, {'data/icons/' .. name, 'data/dflight/icons/' .. name})
     end

@@ -62,13 +62,14 @@ inline Emitter magma(int depth = 0) {
     return {{1.0f * k, 0.52f * k, 0.18f * k}, MAGMA_RADIUS - depth};
 }
 
+constexpr Rgb AMBER{1.0f, 0.76f, 0.40f};
 constexpr int STAND_TORCH_RADIUS = 7;
 constexpr int WALL_TORCH_RADIUS = 6;
 constexpr int CHANDELIER_RADIUS = 8;
 
 // (dx, dy) points towards the wall a torch hangs on; zero for a standing torch.
 inline Emitter torch(int radius, float dx = 0, float dy = 0) {
-    return {{1.0f, 0.76f, 0.40f}, radius, Source::Torch, dx, dy};
+    return {AMBER, radius, Source::Torch, dx, dy};
 }
 
 inline Emitter chandelier() {

@@ -12,10 +12,7 @@ namespace icons {
 // plugin_init().
 void init();
 
-// Keep the six DFL_* workshop entries in the open Build menu pointing at their
-// custom 32x32 PNG icons, and restore the game's original texpos values as soon
-// as the Build menu closes. Call from plugin_onupdate() while the plugin is
-// enabled.
+// Split Lighting from Workshops while Build is open. Called from plugin_onupdate.
 void update(DFHack::color_ostream &out);
 
 // Restore any patched Build menu entries immediately. Safe to call repeatedly

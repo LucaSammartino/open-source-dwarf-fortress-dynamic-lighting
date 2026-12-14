@@ -45,7 +45,7 @@ inline WallOffset wall_offset(fixtures::Kind kind) {
 }
 
 inline bool is_torch(fixtures::Kind kind) {
-    return kind == fixtures::STAND || (kind >= fixtures::WALL_N && kind <= fixtures::WALL_W);
+    return fixtures::emitter(kind).source == light::Source::Torch;
 }
 
 inline bool visitor_eligible(bool visiting, bool sentient, bool citizen, bool hostile,

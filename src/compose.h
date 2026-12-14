@@ -24,13 +24,21 @@
 
 namespace compose {
 
+struct Chandelier {
+    int x, y;
+    bool iron;
+    bool operator==(const Chandelier &o) const {
+        return x == o.x && y == o.y && iron == o.iron;
+    }
+};
+
 // Light for a rectangle of world tiles on one z-level. Immutable once published.
 struct Snapshot {
     int x0, y0, z, w, h;
     std::vector<light::Rgb> light;
     std::vector<char> rock; // walls and undiscovered tiles not open to the sky
     std::vector<char> contact; // for contact shading: 1 wall, 2 floor under a roof
-    std::vector<std::pair<int, int>> chandeliers; // world x, y
+    std::vector<Chandelier> chandeliers; // world x, y
     glow::Scene glow; // empty while the glow pass is off
     std::shared_ptr<const sun_shadow::Image> shadows;
     std::shared_ptr<const clouds::Scene> atmosphere;
@@ -67,7 +75,7 @@ struct Job {
 
     vertical::Openings openings;    // empty if cells already has other levels' light
     std::map<int, std::vector<light::Cell>> levels; // those the openings lead to
-    std::vector<std::pair<int, int>> chandeliers;
+    std::vector<Chandelier> chandeliers;
 
     light::Rgb ambient;
     float bounce_strength = 0; // 0 to 1
@@ -81,7 +89,8 @@ struct Job {
     sun_shadow::Geometry geometry{};
 
     // The rest is snapshot sized.
-    bool atmosphere = false;
+    bool atmosphere = false; // regional weather
+    std::vector<std::uint8_t> mist; // viewed-level steam and spray, empty when absent
     std::vector<std::uint8_t> outdoor; // precip::TILE_* bits, or empty
     std::vector<std::size_t> trunks;   // tree tiles, open to the weather
     bool any_habitat = false;
@@ -148,13 +157,14 @@ inline light::Rgb outside_light(const std::vector<light::Cell> &inner, const lig
 // Weather and water. inner: the snapshot's tiles.
 inline void effects(Job &job, Cache &cache, Snapshot &s, const std::vector<light::Cell> &inner) {
     s.particles.any_habitat = job.any_habitat;
-    if (job.atmosphere && !job.outdoor.empty()) {
+    if ((job.atmosphere && !job.outdoor.empty()) || !job.mist.empty()) {
         // Tree trunks block lamp light but stand under the same weather as the ground.
         std::vector<light::Cell> open_air = inner;
         for (const std::size_t i : job.trunks)
             open_air[i].opaque = false;
-        auto scene = clouds::build(s.w, s.h, open_air, s.x0, s.y0, job.weather, job.sun, nullptr,
-                                   &job.outdoor);
+        const auto weather = job.atmosphere ? job.weather : sky::Weather{};
+        auto scene = clouds::build(s.w, s.h, open_air, s.x0, s.y0, weather, job.sun,
+                                   &job.mist, &job.outdoor);
         if (!cache.atmosphere || !(*cache.atmosphere == scene))
             cache.atmosphere = std::make_shared<const clouds::Scene>(std::move(scene));
         s.atmosphere = cache.atmosphere;

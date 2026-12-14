@@ -38,7 +38,8 @@ Copy-Item "$repo\workshop\dflight-install.lua" "$out\scripts_modinstalled"
 Copy-Item "$repo\workshop\gui\dflight.lua" "$out\scripts_modinstalled\gui"
 Copy-Item -LiteralPath $Dll -Destination "$out\plugin\win64\dflight.plug.dll"
 Copy-Item "$repo\data\chandelier.png" "$out\plugin\data"
-foreach ($id in 'STAND_TORCH','WALL_TORCH_N','WALL_TORCH_S','WALL_TORCH_E','WALL_TORCH_W','CHANDELIER') {
+foreach ($id in 'STAND_TORCH','WALL_TORCH_N','WALL_TORCH_S','WALL_TORCH_E','WALL_TORCH_W',
+                 'CHANDELIER','COPPER_TORCH','IRON_TORCH','IRON_CHANDELIER','LIGHTING') {
     Copy-Item -LiteralPath "$repo\data\icons\DFL_$id.png" -Destination "$out\plugin\data\icons"
 }
 Set-Content "$out\plugin\manifest.txt" "dfhack=$DFHackVersion" -Encoding ascii

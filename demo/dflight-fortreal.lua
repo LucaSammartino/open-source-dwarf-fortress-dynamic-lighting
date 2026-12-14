@@ -1,7 +1,6 @@
 -- In-memory showcase (never save after running): an underground fort with
 -- hallways, rooms, doors, several kinds of light and plenty of darkness.
-assert(df.global.world.cur_savegame.save_dir == 'region3', 'demo world only')
-assert(df.global.world.cur_savegame.save_dir ~= 'Light', 'refusing to alter a real save')
+assert(dfhack.getDFPath():lower():find('df%-lab'), 'lab copy of the game only')
 local vp = df.global.gps.main_viewport
 local cx = df.global.window_x + vp.dim_x // 2
 local cy = df.global.window_y + vp.dim_y // 2

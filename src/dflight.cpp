@@ -729,13 +729,14 @@ void draw_chandeliers(SDL_Renderer *target, const overlay::Viewport &view, const
     }
     if (set_clip_rect(target, &clip) != 0)
         return;
-    for (const auto &[x, y] : s.chandeliers) {
+    for (const auto &[x, y, iron] : s.chandeliers) {
         // Two tiles each way, centred on its tile.
         const SDL_Rect dst{
             view.pixel_x(x) - tile_px / 2,
             view.pixel_y(y) - tile_px / 2,
             2 * tile_px, 2 * tile_px};
-        render_copy(target, texture, nullptr, &dst);
+        const SDL_Rect src{iron ? 64 : 0, 0, 64, 64};
+        render_copy(target, texture, &src, &dst);
     }
     set_clip_rect(target, clipped ? &before : nullptr);
 }
@@ -1131,7 +1132,7 @@ DFhackCExport command_result plugin_init(color_ostream &out, std::vector<PluginC
         "dflight weather <clear|cloudy|rain|snow|fog|auto>; dflight visitors <on|off>; "
         "dflight <rain|clouds|fog|fireflies|water> <on|off>; "
         "dflight burnout <on|off|days>; dflight fixtures; "
-        "dflight testlight <stand|wall_n|wall_s|wall_e|wall_w|chandelier> <x> <y> <z>; "
+        "dflight testlight <stand|wall_n|wall_s|wall_e|wall_w|chandelier|copper|iron|iron_chandelier> <x> <y> <z>; "
         "dflight testlight clear",
         dflight));
     const auto path =

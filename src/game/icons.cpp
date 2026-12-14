@@ -1,25 +1,16 @@
-// df-lighting: custom 32x32 icons for the DFL_* workshops in the Build menu.
-//
-// In DF 53.17, custom workshop icons in Build > Workshops come from two places:
-//   1. df::building_def_workshopst::list_icon_texpos (df.building_def.xml)
-//      which DF copies into menu buttons when building a page.
-//   2. df::bb_buttonst::texpos inside game->main_interface.construction.page
-//      (codegen.out.xml / df/bb_buttonst.h), which DF draws for each button.
-//
-// While game->main_interface.bottom_mode_selected == BUILDING (and in graphics
-// mode with a loaded map), we load hack/data/dflight/icons/<CODE>.png once via
-// DFHack::Textures::loadTileset(..., 32, 32, true) and patch both fields so
-// newly created and already-open buttons show the custom icon without render-
-// time overdraw. The instant the Build menu closes (or the plugin is disabled),
-// both fields are restored to their saved original values; while the menu is
-// closed, nothing in DF is modified.
-
+// DF 53.17 builds the fortress menu from construction.page, not the
+// interface_button_* selectors. Use a second native WORKSHOPS route and split
+// the actual permitted buttons by the selected parent. DF retains control of
+// positioning, hotkeys, tooltips, placement, material selection and back.
 #include "icons.h"
 
 #include "fixtures.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
+#include <memory>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -32,9 +23,10 @@
 
 #include "df/bb_buttonst.h"
 #include "df/building_def.h"
-#include "df/building_def_workshopst.h"
+#include "df/entity_raw.h"
+#include "df/historical_entity.h"
+#include "df/plotinfost.h"
 #include "df/building_type.h"
-#include "df/construction_interface_page_status_type.h"
 #include "df/construction_interface_pagest.h"
 #include "df/construction_interfacest.h"
 #include "df/gamest.h"
@@ -56,18 +48,25 @@ constexpr int ICON_PX = 32;
 // leaves stale entries in g_tileset_to_handles; Textures::cleanup() frees all
 // surfaces on exit, and loadTileset() reuses cached handles on plugin reload.
 std::filesystem::path icon_dir;
-TexposHandle handles[fixtures::KINDS] = {};
-bool load_attempted[fixtures::KINDS] = {};
+constexpr int CATEGORY = fixtures::KINDS;
+TexposHandle handles[CATEGORY + 1] = {};
+bool load_attempted[CATEGORY + 1] = {};
 
-// Per-world / per-open-menu patch state (no raw DF pointers stored).
+using Button = df::bb_buttonst;
+using Page = df::construction_interface_pagest;
+using Category = df::construction_category_type;
+
+// The page owns displayed buttons. We own the detached half until the page
+// closes (destroy them) or the plugin is disabled (return them to DF).
+struct Detached {
+    size_t index;
+    std::unique_ptr<Button> button;
+};
+std::vector<Detached> hidden;
+size_t original_order[fixtures::KINDS] = {};
+int original[fixtures::KINDS] = {};
+int patched[fixtures::KINDS] = {};
 bool applied = false;
-bool has_orig_def[fixtures::KINDS] = {};
-int32_t orig_def_texpos[fixtures::KINDS] = {};
-int32_t applied_def_texpos[fixtures::KINDS] = {};
-
-bool has_orig_btn[fixtures::KINDS] = {};
-int32_t orig_btn_texpos[fixtures::KINDS] = {};
-int32_t applied_btn_texpos[fixtures::KINDS] = {};
 
 std::string path_to_utf8(const std::filesystem::path &path) {
     const auto u8 = path.u8string();
@@ -76,14 +75,8 @@ std::string path_to_utf8(const std::filesystem::path &path) {
 
 void clear_applied_state() {
     applied = false;
-    for (int k = 0; k < fixtures::KINDS; ++k) {
-        has_orig_def[k] = false;
-        orig_def_texpos[k] = 0;
-        applied_def_texpos[k] = 0;
-        has_orig_btn[k] = false;
-        orig_btn_texpos[k] = 0;
-        applied_btn_texpos[k] = 0;
-    }
+    hidden.clear();
+    std::fill_n(patched, fixtures::KINDS, 0);
 }
 
 bool is_build_menu_open() {
@@ -106,21 +99,38 @@ fixtures::Kind button_fixture_kind(const df::bb_buttonst *btn) {
     return def ? fixtures::from_code(def->code) : fixtures::KINDS;
 }
 
+// The installer that runs after a mod update can be the older copy DF cached
+// with a world, which does not know the newer icons. source.txt names the mod
+// folder the plugin came from, so read a missing icon from there.
+std::filesystem::path mod_icon(const std::string &file) {
+    std::ifstream marker(icon_dir.parent_path() / "source.txt");
+    std::string source;
+    if (!std::getline(marker, source) || source.empty())
+        return {};
+    if (source.back() == '\r')
+        source.pop_back();
+    return std::filesystem::path(source) / "plugin" / "data" / "icons" / file;
+}
+
 void ensure_loaded(DFHack::color_ostream &out) {
     if (!df::global::enabler)
         return;
     if (icon_dir.empty())
         icon_dir = DFHack::Core::getInstance().getHackPath() / "data" / "dflight" / "icons";
 
-    for (int k = 0; k < fixtures::KINDS; ++k) {
+    for (int k = 0; k <= CATEGORY; ++k) {
         if (load_attempted[k])
             continue;
         load_attempted[k] = true;
 
-        const std::filesystem::path path = icon_dir / (std::string(fixtures::INFO[k].code) + ".png");
+        const char *code = k == CATEGORY ? "DFL_LIGHTING" : fixtures::INFO[k].code;
+        const std::string file = std::string(code) + ".png";
+        auto path = icon_dir / file;
         std::error_code ec;
-        if (!std::filesystem::is_regular_file(path, ec) || ec) {
-            out.printerr("dflight: build menu icon missing: {}\n", path_to_utf8(path));
+        if (!std::filesystem::is_regular_file(path, ec))
+            path = mod_icon(file);
+        if (!std::filesystem::is_regular_file(path, ec)) {
+            out.printerr("dflight: build menu icon missing: {}\n", file);
             continue;
         }
 
@@ -138,62 +148,122 @@ void ensure_loaded(DFHack::color_ostream &out) {
     }
 }
 
+bool permitted() {
+    const auto *info = df::global::plotinfo;
+    const auto *civ = info ? df::historical_entity::find(info->civ_id) : nullptr;
+    if (!civ || !civ->entity_raw)
+        return false;
+    for (int id : civ->entity_raw->workshops.permitted_building_id) {
+        auto *def = df::building_def::find(id);
+        if (def && fixtures::from_code(def->code) != fixtures::KINDS)
+            return true;
+    }
+    return false;
+}
+
+bool lighting_button(const Button *b) {
+    return b && b->category == Category::WORKSHOPS &&
+           b->hotkey == df::interface_key::NONE && b->str == "Lighting";
+}
+
+void relayout(df::construction_interfacest &menu) {
+    menu.must_update_buttons = true;
+    if (df::global::gps)
+        ++df::global::gps->force_full_display_count;
+}
+
+Page *workshop_page(df::construction_interfacest &menu) {
+    return menu.page.size() > 1 && menu.page[1] && menu.page[1]->category == Category::WORKSHOPS
+        ? menu.page[1] : nullptr;
+}
+
+// DF generates a fresh, combined list whenever a different route opens.
+// A list already containing just one side has already been processed.
+bool split(Page &page, bool lighting, const int *texpos) {
+    auto &buttons = page.bb_button;
+    const auto fixture = [](Button *b) { return b && button_fixture_kind(b) != fixtures::KINDS; };
+    if (std::none_of(buttons.begin(), buttons.end(), fixture) ||
+        std::all_of(buttons.begin(), buttons.end(), fixture))
+        return false;
+
+    hidden.clear();
+    hidden.reserve(buttons.size());
+    size_t kept = 0;
+    for (size_t i = 0; i < buttons.size(); ++i) {
+        Button *b = buttons[i];
+        const auto k = b ? button_fixture_kind(b) : fixtures::KINDS;
+        if ((k != fixtures::KINDS) != lighting) {
+            if (page.selected_button == b)
+                page.selected_button = nullptr;
+            hidden.push_back({i, std::unique_ptr<Button>(b)});
+            continue;
+        }
+        if (lighting) {
+            original_order[k] = i;
+            original[k] = b->texpos;
+            if (texpos[k] > 0)
+                patched[k] = b->texpos = texpos[k];
+        }
+        buttons[kept++] = b;
+    }
+    buttons.resize(kept);
+    if (lighting) {
+        std::sort(buttons.begin(), buttons.end(), [](Button *a, Button *b) {
+            return fixtures::INFO[button_fixture_kind(a)].menu_order <
+                   fixtures::INFO[button_fixture_kind(b)].menu_order;
+        });
+    }
+    page.scroll_position = 0;
+    return true;
+}
+
 void restore() {
     if (!applied)
         return;
-
-    bool changed = false;
-    bool need_button_rebuild = false;
-
-    if (df::global::world) {
-        for (df::building_def_workshopst *def : df::global::world->raws.buildings.workshops) {
-            if (!def)
-                continue;
-            const fixtures::Kind kind = fixtures::from_code(def->code);
-            if (kind == fixtures::KINDS || !has_orig_def[kind])
-                continue;
-            if (def->list_icon_texpos == applied_def_texpos[kind]) {
-                def->list_icon_texpos = orig_def_texpos[kind];
-                changed = true;
-            }
-        }
-    }
-
     if (df::global::game && df::global::world) {
-        auto &construction = df::global::game->main_interface.construction;
-        for (df::construction_interface_pagest *page : construction.page) {
-            if (!page)
-                continue;
-            for (df::bb_buttonst *btn : page->bb_button) {
-                if (!btn)
-                    continue;
-                const fixtures::Kind kind = button_fixture_kind(btn);
-                if (kind == fixtures::KINDS)
-                    continue;
-                if (has_orig_btn[kind] && btn->texpos == applied_btn_texpos[kind]) {
-                    btn->texpos = orig_btn_texpos[kind];
-                    changed = true;
-                } else if (!has_orig_btn[kind] && has_orig_def[kind] &&
-                           btn->texpos == applied_def_texpos[kind]) {
-                    // DF created this button directly from our patched
-                    // list_icon_texpos, so we never observed DF's fallback
-                    // texpos; let DF rebuild the buttons from the restored
-                    // list_icon_texpos.
-                    need_button_rebuild = true;
-                    changed = true;
+        auto &menu = df::global::game->main_interface.construction;
+        if (!menu.page.empty() && menu.page[0]) {
+            Page &root = *menu.page[0];
+            auto &buttons = root.bb_button;
+            auto it = std::find_if(buttons.begin(), buttons.end(), lighting_button);
+            if (it != buttons.end()) {
+                if (Page *page = workshop_page(menu)) {
+                    auto &list = page->bb_button;
+                    const bool lighting = root.selected_button == *it;
+                    // A freshly rebuilt (mixed) page already has both halves.
+                    bool filtered = !list.empty();
+                    for (Button *b : list) {
+                        const auto k = b ? button_fixture_kind(b) : fixtures::KINDS;
+                        if ((k != fixtures::KINDS) != lighting)
+                            filtered = false;
+                        if (k != fixtures::KINDS && patched[k] && b->texpos == patched[k])
+                            b->texpos = original[k];
+                    }
+                    if (filtered) {
+                        if (lighting)
+                            std::sort(list.begin(), list.end(), [](Button *a, Button *b) {
+                                return original_order[button_fixture_kind(a)] <
+                                       original_order[button_fixture_kind(b)];
+                            });
+                        for (auto &entry : hidden)
+                            list.insert(list.begin() + std::min(entry.index, list.size()),
+                                        entry.button.release());
+                    }
                 }
+                Button *extra = *it;
+                buttons.erase(it);
+                if (root.selected_button == extra) {
+                    root.selected_button = nullptr;
+                    for (auto *b : buttons)
+                        if (b && b->category == Category::WORKSHOPS)
+                            root.selected_button = b;
+                }
+                delete extra;
+                relayout(menu);
             }
         }
-        if (need_button_rebuild)
-            construction.must_update_buttons = true;
     }
-
     clear_applied_state();
-
-    if (changed && df::global::gps && df::global::game &&
-        df::global::game->main_interface.bottom_mode_selected ==
-            df::main_bottom_mode_type::BUILDING)
-        ++df::global::gps->force_full_display_count;
 }
 
 } // namespace
@@ -207,68 +277,43 @@ void update(DFHack::color_ostream &out) {
         restore();
         return;
     }
-
-    ensure_loaded(out);
-
-    int32_t texpos[fixtures::KINDS] = {};
-    bool any_ready = false;
-    for (int k = 0; k < fixtures::KINDS; ++k) {
-        if (!handles[k])
-            continue;
-        const long t = DFHack::Textures::getTexposByHandle(handles[k]);
-        if (t > 0 && static_cast<int64_t>(t) <= INT32_MAX) {
-            texpos[k] = static_cast<int32_t>(t);
-            any_ready = true;
-        }
+    auto &menu = df::global::game->main_interface.construction;
+    if (menu.page.empty() || !menu.page[0] || menu.page[0]->category != Category::MAIN)
+        return;
+    auto &root = *menu.page[0];
+    Button *workshops = nullptr, *lighting = nullptr;
+    for (auto *b : root.bb_button) {
+        if (lighting_button(b))
+            lighting = b;
+        else if (b && b->category == Category::WORKSHOPS)
+            workshops = b;
     }
-    if (!any_ready)
+    if (!workshops || (!lighting && !permitted()))
         return;
 
-    bool changed = false;
+    ensure_loaded(out);
+    int texpos[CATEGORY + 1] = {};
+    for (int k = 0; k <= CATEGORY; ++k)
+        if (handles[k])
+            texpos[k] = DFHack::Textures::getTexposByHandle(handles[k]);
 
-    for (df::building_def_workshopst *def : df::global::world->raws.buildings.workshops) {
-        if (!def)
-            continue;
-        const fixtures::Kind kind = fixtures::from_code(def->code);
-        if (kind == fixtures::KINDS || texpos[kind] <= 0)
-            continue;
-        if (def->list_icon_texpos != texpos[kind]) {
-            if (!has_orig_def[kind]) {
-                orig_def_texpos[kind] = def->list_icon_texpos;
-                has_orig_def[kind] = true;
-            }
-            def->list_icon_texpos = texpos[kind];
-            applied_def_texpos[kind] = texpos[kind];
-            applied = true;
-            changed = true;
-        }
+    if (!lighting) {
+        auto extra = std::make_unique<Button>(*workshops);
+        extra->str = "Lighting";
+        extra->hotkey = df::interface_key::NONE;
+        if (texpos[CATEGORY] > 0)
+            extra->texpos = texpos[CATEGORY];
+        root.bb_button.push_back(extra.get());
+        lighting = extra.release();
+        applied = true;
+        relayout(menu);
     }
-
-    auto &construction = df::global::game->main_interface.construction;
-    for (df::construction_interface_pagest *page : construction.page) {
-        if (!page || page->page_status == df::construction_interface_page_status_type::OFF)
-            continue;
-        for (df::bb_buttonst *btn : page->bb_button) {
-            if (!btn)
-                continue;
-            const fixtures::Kind kind = button_fixture_kind(btn);
-            if (kind == fixtures::KINDS || texpos[kind] <= 0)
-                continue;
-            if (btn->texpos != texpos[kind]) {
-                if (!has_orig_btn[kind]) {
-                    orig_btn_texpos[kind] = btn->texpos;
-                    has_orig_btn[kind] = true;
-                }
-                btn->texpos = texpos[kind];
-                applied_btn_texpos[kind] = texpos[kind];
-                applied = true;
-                changed = true;
-            }
-        }
+    if (Page *page = workshop_page(menu)) {
+        if (split(*page, root.selected_button == lighting, texpos))
+            relayout(menu);
+    } else {
+        hidden.clear();
     }
-
-    if (changed)
-        ++df::global::gps->force_full_display_count;
 }
 
 void disable() {
@@ -277,6 +322,10 @@ void disable() {
 
 void on_unload() {
     clear_applied_state();
+    // The next world's installer may bring icons that were missing.
+    for (int k = 0; k <= CATEGORY; ++k)
+        if (!handles[k])
+            load_attempted[k] = false;
 }
 
 } // namespace icons
