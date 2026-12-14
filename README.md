@@ -29,9 +29,9 @@ with `dflight shadows on`. Run `dflight` to check the current settings and timin
 
 ## Video
 
-A 2-minute tour of the effects. Click to watch.
+A 2-minute tour: the settings window, then the effects. Click to watch.
 
-[![Watch the tour](docs/screenshots/tour-thumb.jpg)](https://www.youtube.com/watch?v=lt-tEmmxIrY)
+[![Watch the tour](docs/screenshots/tour-thumb.jpg)](https://www.youtube.com/watch?v=MatLbc4JQTo)
 
 ## Screenshots
 
