@@ -5,7 +5,7 @@
 > wrote or reviewed any code; a human only asked for features. Use it at your
 > own risk.
 
-Dynamic lighting for Dwarf Fortress, as a DFHack plugin (53.17-r1). MIT licence.
+Dynamic lighting for Dwarf Fortress, as a DFHack plugin (53.17-r2). MIT licence.
 
 - Torchlight and magma glow with soft shadows, bounce light and light across z-levels
 - **Build > Lighting** with amber wall torches, three standing torch colours and two chandeliers

@@ -16,7 +16,7 @@ foreach ($version in 'old','new') {
     Set-Content -LiteralPath $dll -Value $version
     & $package -Dll $dll
     if ((Get-Content "$out\plugin\win64\dflight.plug.dll") -ne $version -or
-        (Get-Content "$out\plugin\manifest.txt") -ne 'dfhack=53.17-r1' -or
+        (Get-Content "$out\plugin\manifest.txt") -ne 'dfhack=53.17-r2' -or
         (Get-FileHash "$out\info.txt").Hash -ne $before -or
         @(Get-ChildItem "$out\plugin\data\icons\*.png").Count -ne 10 -or
         !(Test-Path "$out\scripts_modinstalled\dflight-install.lua") -or
