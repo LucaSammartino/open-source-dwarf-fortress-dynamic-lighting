@@ -25,7 +25,7 @@ with `dflight shadows on`. Run `dflight` to check the current settings and timin
 
 [Install, commands and technical details](docs/DETAILS.md)
 
-**Get it:** [Dynamic Lighting on the Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3854490667) (needs DFHack; Windows only). The new torch colours, iron chandelier and Lighting menu entries need a newly generated world.
+**Get it:** [Dynamic Lighting on the Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3854490667) (needs DFHack; Windows only). The newer torch colours, wall torches, iron chandelier and Lighting menu entries need a newly generated world.
 
 ## Video
 
@@ -40,7 +40,10 @@ Some scenes were set up by script to show an effect.
 **Lower levels:** trees and buildings on the ground below cast shadows too.
 ![Shadows seen from one level up](docs/screenshots/lower-shadows.jpg)
 
-**Lighting menu:** all the lights have their own category in the Build menu.
+**Wall torches:** every colour comes as a standing torch and as wall torches for all four wall sides. Amber, green, blue and red rooms.
+![Wall torches in four colours](docs/screenshots/wall-torches.jpg)
+
+**Lighting menu:** all 22 lights have their own category in the Build menu.
 ![Lighting category in the Build menu](docs/screenshots/lighting-menu.jpg)
 
 **Coloured torches:** wood burns amber, a copper bar green and an iron bar blue. Below them, the two chandeliers.
