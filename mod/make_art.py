@@ -3,6 +3,7 @@
 Original art, defined entirely in this file. Needs Pillow.
 Usage: python make_art.py [preview.png]
 """
+from functools import partial
 import math
 import os
 import sys
@@ -20,6 +21,12 @@ PAL = {
     'v': (5, 112, 91), 'm': (20, 224, 139), 'a': (165, 255, 193),
     'u': (44, 64, 208), 't': (38, 156, 255), 's': (130, 235, 255),
     'x': (126, 52, 38), 'X': (213, 102, 53), 'P': (255, 178, 97),
+    # Green and blue enamel in the wall torch stems
+    'j': (15, 193, 119), 'J': (7, 76, 59),
+    'i': (48, 129, 235), 'n': (25, 49, 117),
+    # Scarlet flame and red enamel on polished tin
+    'R': (187, 4, 39), 'F': (255, 24, 42), 'h': (255, 115, 122),
+    'T': (229, 237, 248), 'e': (193, 31, 52), 'd': (92, 15, 38),
     # wood
     'D': (74, 44, 22), 'W': (130, 82, 40), 'L': (176, 120, 62),
     # iron
@@ -30,7 +37,7 @@ PAL = {
     'c': (236, 228, 200), 'C': (190, 176, 146),
 }
 OUTLINE = (22, 14, 12)
-FLAME_KEYS = set('rowyvmauts')
+FLAME_KEYS = set('rowyvmautsRFh')
 
 BIG_FLAME = [
     "....r.....",
@@ -123,6 +130,21 @@ def iron_torch():
     put(px, 10, 1, ['....t......', '....st.....', '..u.tst...t', '.tt.tstu.t.',
                     '.tsttssttt.', '.utsswsstu.', '.ttsswwstt.', 'utsswwwsstu',
                     'utsswwwsstu', '.utsswsstu.', '..utttttu..'])
+    return px
+
+
+def tin_torch():
+    # A fluted silver cup, enamel stem and wide, scalloped foot.
+    px = {}
+    put(px, 13, 16, ['THHIk', '.Ted.', '.Ted.', 'THeIk', 'Heeed',
+                     'HeTed', 'Heeed', '.Ted.', '.Ted.', '.TIk.'])
+    put(px, 8, 26, ['....TTHHHIk....', '..TTIIeeeHIIk..',
+                    '.THHeddddeHHIk.', 'TTHHHHHHHHIIIIk', 'kkkkkkkkkkkkkkk'])
+    put(px, 8, 12, ['TTHHHHHHHHIIIIk', '.HeeTeeTeeTeed.', '..HeeTeTeTeed..',
+                    '...TTHHHHIIk...', '.....Heeed.....'])
+    put(px, 10, 1, ['.....F.....', '....FF.....', '....FhF..F.', '.F.RFhF..F.',
+                    '.FRFFhFFFF.', '.FFhhhhFFFR', 'RFhhwwhhFFR', 'RFhwwwwhhFR',
+                    'RFhhwwwhhFR', '.RFhhhhhFR.', '..RFFFFFR..'])
     return px
 
 
@@ -292,16 +314,40 @@ def floor_shadow(unbuilt=False):
     return img
 
 
-# Append new definitions after the six legacy fixtures. Material filters are
+# Keep the exact mounting points of the wooden brackets. Colour the flame,
+# shaft, bowl and fasteners. Enamel stays visible on unlit construction sites.
+WALL_PALETTES = {
+    'COPPER': dict(zip('royLWDGBbHIk', 'vmaPjJPXxPXx')),
+    'IRON': dict(zip('royLWDGBb', 'utsHinHIk')),
+    'TIN': dict(zip('royLWDGBbHIk', 'RFhTedTedTHk')),
+}
+
+
+def wall_art(painter, bar):
+    palette = WALL_PALETTES[bar]
+    return {pos: palette.get(ch, ch) for pos, ch in painter().items()}
+
+
+def wall_set(colour, bar=None):
+    prefix = bar + '_' if bar else ''
+    extra = f' and one {bar.lower()} bar' if bar else ''
+    for side, painter in [('north', wall_torch_n), ('south', wall_torch_s),
+                          ('east', lambda: mirror(wall_torch_w())), ('west', wall_torch_w)]:
+        letter = side[0].upper()
+        yield (f'DFL_{prefix}WALL_TORCH_{letter}', f'{colour} Wall Torch ({letter})',
+               partial(wall_art, painter, bar) if bar else painter,
+               f'{colour} light. Place beside a wall to the {side}. '
+               f'Needs one torch from a carpenter{extra}.',
+               bar)
+
+
+# Append new definitions after the nine legacy fixtures. Material filters are
 # separate BUILD_ITEMs so the game's picker checks both parts of each recipe.
 FIXTURES = [
     # code, name, painter (None for an overhead light), tooltip, extra bar
-    ('DFL_STAND_TORCH', 'Standing Torch', standing_torch,
+    ('DFL_STAND_TORCH', 'Amber Wood Torch', standing_torch,
      'Amber light. Needs one torch from a carpenter.', None),
-    *[('DFL_WALL_TORCH_' + side[0].upper(), f'Wall Torch ({side.title()} Wall)', painter,
-       f'Needs one torch from a carpenter and a wall to the {side}.', None)
-      for side, painter in [('north', wall_torch_n), ('south', wall_torch_s),
-                            ('east', lambda: mirror(wall_torch_w())), ('west', wall_torch_w)]],
+    *wall_set('Amber'),
     ('DFL_CHANDELIER', 'Chandelier', None,
      'A wheel of six candles. Needs one log.', None),
     ('DFL_COPPER_TORCH', 'Green Copper Torch', copper_torch,
@@ -310,6 +356,11 @@ FIXTURES = [
      'Blue light. Needs one torch from a carpenter and one iron bar.', 'IRON'),
     ('DFL_IRON_CHANDELIER', 'Iron Chandelier', None,
      'Four candles in a diamond frame. Needs one log and one iron bar.', 'IRON'),
+    ('DFL_TIN_TORCH', 'Red Tin Torch', tin_torch,
+     'Red light. Needs one torch from a carpenter and one tin bar.', 'TIN'),
+    *wall_set('Green', 'COPPER'),
+    *wall_set('Blue', 'IRON'),
+    *wall_set('Red', 'TIN'),
 ]
 
 
@@ -456,12 +507,13 @@ def main():
                     im.putpixel((x, y), (v, v - 6, v - 12, 255))
             return im
         n = len(built)
-        base = ((n + 2) // 3) * 264
-        sheet = Image.new('RGBA', (3 * 264, base + 116), (20, 20, 20, 255))
+        cols = max(3, (8 + n * 72 + 263) // 264)
+        base = ((n + cols - 1) // cols) * 264
+        sheet = Image.new('RGBA', (cols * 264, base + 116), (20, 20, 20, 255))
         for i, s in enumerate(built):
             t = floor(32, 32)
             t.alpha_composite(s)
-            at = ((i % 3) * 264 + 4, (i // 3) * 264 + 4)
+            at = ((i % cols) * 264 + 4, (i // cols) * 264 + 4)
             sheet.paste(t.resize((256, 256), Image.NEAREST), at)
             sheet.paste(t, (8 + i * 40, base + 4))
             sheet.paste(t.resize((64, 64), Image.NEAREST), (8 + i * 72, base + 44))

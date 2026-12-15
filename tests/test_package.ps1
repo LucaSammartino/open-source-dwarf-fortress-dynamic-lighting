@@ -18,7 +18,7 @@ foreach ($version in 'old','new') {
     if ((Get-Content "$out\plugin\win64\dflight.plug.dll") -ne $version -or
         (Get-Content "$out\plugin\manifest.txt") -ne 'dfhack=53.17-r2' -or
         (Get-FileHash "$out\info.txt").Hash -ne $before -or
-        @(Get-ChildItem "$out\plugin\data\icons\*.png").Count -ne 10 -or
+        @(Get-ChildItem "$out\plugin\data\icons\*.png").Count -ne 23 -or
         !(Test-Path "$out\scripts_modinstalled\dflight-install.lua") -or
         !(Test-Path "$out\scripts_modinstalled\gui\dflight.lua")) { throw 'Invalid package' }
 }
@@ -59,9 +59,9 @@ foreach ($problem in 'missing input','missing icon','bad metadata') {
     $inputPath = $dll
     switch ($problem) {
         'missing input' { $inputPath = "$work\absent.dll" }
-        'missing icon' { Rename-Item "$work\data\icons\DFL_CHANDELIER.png" 'hidden.png' }
+        'missing icon' { Rename-Item "$work\data\icons\DFL_TIN_WALL_TORCH_W.png" 'hidden.png' }
         'bad metadata' {
-            Rename-Item "$work\data\icons\hidden.png" 'DFL_CHANDELIER.png'
+            Rename-Item "$work\data\icons\hidden.png" 'DFL_TIN_WALL_TORCH_W.png'
             (Get-Content $info) -replace 'STEAM_DESCRIPTION:', 'STEAM_DESCRIPTION:oops:' | Set-Content $info
         }
     }

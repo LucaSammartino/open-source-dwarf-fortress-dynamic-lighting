@@ -60,9 +60,14 @@ local function install()
                    -- A world with this mod active only sees the scripts of the mod
                    -- version it was made with, so gui/dflight goes into DFHack too.
                    {'../scripts_modinstalled/gui/dflight.lua', 'scripts/gui/dflight.lua'}}
-    for _, fixture in ipairs{'STAND_TORCH', 'WALL_TORCH_N', 'WALL_TORCH_S',
-                             'WALL_TORCH_E', 'WALL_TORCH_W', 'CHANDELIER',
-                             'COPPER_TORCH', 'IRON_TORCH', 'IRON_CHANDELIER', 'LIGHTING'} do
+    local icons = {'LIGHTING', 'STAND_TORCH', 'COPPER_TORCH', 'IRON_TORCH', 'TIN_TORCH',
+                   'CHANDELIER', 'IRON_CHANDELIER'}
+    for _, prefix in ipairs{'', 'COPPER_', 'IRON_', 'TIN_'} do
+        for _, side in ipairs{'N', 'S', 'E', 'W'} do
+            table.insert(icons, prefix..'WALL_TORCH_'..side)
+        end
+    end
+    for _, fixture in ipairs(icons) do
         local name = 'DFL_' .. fixture .. '.png'
         table.insert(files, {'data/icons/' .. name, 'data/dflight/icons/' .. name})
     end

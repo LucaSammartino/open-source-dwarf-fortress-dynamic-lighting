@@ -12,9 +12,14 @@ local function check(fault)
     disk[plugin..'win64/dflight.plug.dll'] = 'new dll'
     disk[plugin..'data/chandelier.png'] = 'new sprite'
     disk[plugin..'../scripts_modinstalled/gui/dflight.lua'] = 'new window'
-    for _, name in ipairs{'STAND_TORCH','WALL_TORCH_N','WALL_TORCH_E','WALL_TORCH_S',
-                          'WALL_TORCH_W','CHANDELIER',
-                          'COPPER_TORCH','IRON_TORCH','IRON_CHANDELIER','LIGHTING'} do
+    local icons = {'LIGHTING', 'STAND_TORCH', 'COPPER_TORCH', 'IRON_TORCH', 'TIN_TORCH',
+                   'CHANDELIER', 'IRON_CHANDELIER'}
+    for _, prefix in ipairs{'', 'COPPER_', 'IRON_', 'TIN_'} do
+        for _, side in ipairs{'N', 'S', 'E', 'W'} do
+            table.insert(icons, prefix..'WALL_TORCH_'..side)
+        end
+    end
+    for _, name in ipairs(icons) do
         disk[plugin..'data/icons/DFL_'..name..'.png'] = name
     end
     if fault == 'missing' then disk[plugin..'data/icons/DFL_STAND_TORCH.png'] = nil end

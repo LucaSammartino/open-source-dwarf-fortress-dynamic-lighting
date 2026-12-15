@@ -324,7 +324,7 @@ void occluder_distances() {
 
 void fixture_lights() {
     // Both the fallback tile solver and the animated glow must carry the dye.
-    for (auto kind : {fixtures::COPPER_TORCH, fixtures::IRON_TORCH}) {
+    for (auto kind : {fixtures::COPPER_TORCH, fixtures::IRON_TORCH, fixtures::TIN_TORCH}) {
         std::vector<light::Cell> grid(9);
         grid[4].emitter = fixtures::emitter(kind);
         const auto tile = light::solve(3, 3, grid, {})[3];
@@ -335,6 +335,9 @@ void fixture_lights() {
             if (kind == fixtures::COPPER_TORCH) {
                 CHECK(tile.g > tile.b && tile.b > tile.r);
                 CHECK(f.g > f.b && f.b > f.r);
+            } else if (kind == fixtures::TIN_TORCH) {
+                CHECK(tile.r > tile.b && tile.b > tile.g);
+                CHECK(f.r > f.b && f.b > f.g);
             } else {
                 CHECK(tile.b > tile.g && tile.g > tile.r);
                 CHECK(f.b > f.g && f.g > f.r);

@@ -60,8 +60,9 @@ tested there, and the Workshop mod is Windows only.
     dflight test                     toggle the alignment test pattern
     dflight testlight stand <x> <y> <z>
                             light a tile as a fixture would, without the mod
-                            (stand, copper, iron, wall_n, wall_s, wall_e, wall_w,
-                             chandelier, iron_chandelier)
+                            (stand, copper, iron, tin, chandelier, iron_chandelier,
+                             wall_n, wall_s, wall_e, wall_w or a wall name
+                             prefixed with copper_, iron_ or tin_, e.g. tin_wall_n)
     dflight testlight clear remove the test lights (they are never saved)
 
 The plugin starts enabled with automatic glow on a first install. It saves
@@ -194,15 +195,21 @@ game is not measured. `dflight` prints the time of the last and worst map update
 The `mod` folder adds buildings (custom workshops) that the plugin lights once
 they are fully built on a discovered tile. The Carpenter's **make torches**
 reaction makes two torch items from one log. With the plugin enabled in
-graphics mode, open **Build > Lighting** using the lantern icon. Wall torches
-light up beside a wall on the indicated side. North is the top of the screen.
+graphics mode, open **Build > Lighting** using the lantern icon. Standing torches
+come first, then wall torches by colour, then chandeliers. Pick the side with
+the supporting wall. For example, place a **Red Wall Torch (N)** on the floor
+immediately south of the wall. Smelt cassiterite for tin bars.
 
 | Building | Materials | Light | Radius |
 | --- | --- | --- | --- |
-| Standing Torch | 1 torch | amber | 7 |
+| Amber Wood Torch | 1 torch | amber | 7 |
 | Green Copper Torch | 1 torch and 1 copper bar | green | 7 |
 | Blue Iron Torch | 1 torch and 1 iron bar | blue | 7 |
-| Wall Torch (north, south, east or west) | 1 torch | amber | 6 |
+| Red Tin Torch | 1 torch and 1 tin bar | red | 7 |
+| Amber Wall Torch (N/S/E/W) | 1 torch | amber | 6 |
+| Green Wall Torch (N/S/E/W) | 1 torch and 1 copper bar | green | 6 |
+| Blue Wall Torch (N/S/E/W) | 1 torch and 1 iron bar | blue | 6 |
+| Red Wall Torch (N/S/E/W) | 1 torch and 1 tin bar | red | 6 |
 | Chandelier | 1 log | warm white | 8 |
 | Iron Chandelier | 1 log and 1 iron bar | warm white | 8 |
 

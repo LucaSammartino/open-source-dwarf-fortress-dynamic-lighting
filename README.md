@@ -8,7 +8,7 @@
 Dynamic lighting for Dwarf Fortress, as a DFHack plugin (53.17-r2). MIT licence.
 
 - Torchlight and magma glow with soft shadows, bounce light and light across z-levels
-- **Build > Lighting** with amber wall torches, three standing torch colours and two chandeliers
+- **Build > Lighting** with standing and wall torches in amber, green, blue and red, plus two chandeliers
 - Day/night cycle with seasons and sun shadows, also from trees and buildings on lower levels
 - Rain, snow, fog, cloud shadows, fireflies and animated water
 - Bioluminescent caverns: each fungus tree its own colour, breathing slowly, with drifting spores

@@ -32,17 +32,7 @@ inline BurnPhase burn_phase(std::int64_t now, std::int64_t last_lit, int days,
     return now - last_lit < lifetime ? BurnPhase::Lit : BurnPhase::BurnedOut;
 }
 
-struct WallOffset { int dx, dy; };
-
-inline WallOffset wall_offset(fixtures::Kind kind) {
-    switch (kind) {
-    case fixtures::WALL_N: return {0, -1};
-    case fixtures::WALL_S: return {0, 1};
-    case fixtures::WALL_E: return {1, 0};
-    case fixtures::WALL_W: return {-1, 0};
-    default: return {0, 0};
-    }
-}
+using fixtures::wall_offset;
 
 inline bool is_torch(fixtures::Kind kind) {
     return fixtures::emitter(kind).source == light::Source::Torch;

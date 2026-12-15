@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <string>
 
 namespace {
 
@@ -60,16 +61,29 @@ void test_visitors_and_walls() {
     check(visitor_needs_light(false, {}), "A dark underground tile needs light");
     check(!visitor_needs_light(false, {0.0f, DARK_LIMIT, 0.0f}), "Sufficient direct light wins");
 
-    const auto north = wall_offset(fixtures::WALL_N);
-    const auto south = wall_offset(fixtures::WALL_S);
-    const auto east = wall_offset(fixtures::WALL_E);
-    const auto west = wall_offset(fixtures::WALL_W);
-    check(north.dx == 0 && north.dy == -1 && south.dx == 0 && south.dy == 1,
-          "Wall mounts check the north or south neighbour");
-    check(east.dx == 1 && east.dy == 0 && west.dx == -1 && west.dy == 0,
-          "Wall mounts check the east or west neighbour");
-    check(is_torch(fixtures::COPPER_TORCH) && is_torch(fixtures::IRON_TORCH) &&
-          !is_torch(fixtures::IRON_CHANDELIER), "Only torches consume replacement fuel");
+    const char *sides[] = {"N", "S", "E", "W"};
+    const fixtures::WallOffset offsets[] = {{0, -1}, {0, 1}, {1, 0}, {-1, 0}};
+    int slot = 4;
+    for (std::string metal : {"", "COPPER_", "IRON_", "TIN_"}) {
+        const std::string prefix = "DFL_" + metal;
+        const auto standing = fixtures::from_code(metal.empty() ? "DFL_STAND_TORCH" : prefix + "TORCH");
+        const auto lamp = fixtures::emitter(standing);
+        check(is_torch(standing) && lamp.radius == light::STAND_TORCH_RADIUS &&
+              lamp.dx == 0 && lamp.dy == 0, "Standing lights burn fuel at the tile centre");
+        for (int i = 0; i < 4; ++i) {
+            const auto kind = fixtures::from_code(prefix + "WALL_TORCH_" + sides[i]);
+            check(is_torch(kind), "Every wall colour consumes replacement fuel");
+            check(fixtures::INFO[kind].menu_order == slot++, "Wall colours group in N/S/E/W order");
+            const auto wall = wall_offset(kind);
+            check(wall.dx == offsets[i].dx && wall.dy == offsets[i].dy, "Correct supporting wall");
+            const auto glow = fixtures::emitter(kind);
+            check(glow.color == lamp.color && glow.radius == light::WALL_TORCH_RADIUS &&
+                  near(glow.dx, wall.dx * fixtures::WALL_OFFSET) &&
+                  near(glow.dy, wall.dy * fixtures::WALL_OFFSET), "Glow follows colour and mount");
+        }
+    }
+    check(!is_torch(fixtures::IRON_CHANDELIER) && !is_torch(fixtures::KINDS),
+          "Chandeliers and unrelated buildings do not consume fuel");
     const auto stand = wall_offset(fixtures::STAND);
     const auto chandelier = wall_offset(fixtures::CHANDELIER);
     check(stand.dx == 0 && stand.dy == 0 && chandelier.dx == 0 && chandelier.dy == 0,

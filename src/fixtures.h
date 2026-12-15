@@ -9,27 +9,52 @@
 namespace fixtures {
 
 enum Kind { STAND, WALL_N, WALL_S, WALL_E, WALL_W, CHANDELIER,
-            COPPER_TORCH, IRON_TORCH, IRON_CHANDELIER, KINDS };
+            COPPER_TORCH, IRON_TORCH, IRON_CHANDELIER, TIN_TORCH,
+            COPPER_WALL_N, COPPER_WALL_S, COPPER_WALL_E, COPPER_WALL_W,
+            IRON_WALL_N, IRON_WALL_S, IRON_WALL_E, IRON_WALL_W,
+            TIN_WALL_N, TIN_WALL_S, TIN_WALL_E, TIN_WALL_W, KINDS };
 
 // How far a wall torch's glow sits from the tile centre, towards its wall.
 constexpr float WALL_OFFSET = 0.35f;
+
+constexpr light::Rgb GREEN{0.14f, 1.0f, 0.52f};
+constexpr light::Rgb BLUE{0.21f, 0.55f, 1.0f};
+constexpr light::Rgb RED{1.0f, 0.075f, 0.12f};
+
+// North is towards smaller y. The support check and the glow use the same side.
+struct WallOffset { int dx, dy; };
 
 struct Info {
     const char *code;    // the custom workshop's raw token
     const char *command; // its name in "dflight testlight"
     int menu_order;      // standing torches, wall brackets, then ceiling lights
+    light::Rgb torch_color = light::AMBER;
+    WallOffset wall = {0, 0};
 };
 
 constexpr Info INFO[KINDS] = {
     {"DFL_STAND_TORCH", "stand", 0},
-    {"DFL_WALL_TORCH_N", "wall_n", 3},
-    {"DFL_WALL_TORCH_S", "wall_s", 4},
-    {"DFL_WALL_TORCH_E", "wall_e", 5},
-    {"DFL_WALL_TORCH_W", "wall_w", 6},
-    {"DFL_CHANDELIER", "chandelier", 7},
-    {"DFL_COPPER_TORCH", "copper", 1},
-    {"DFL_IRON_TORCH", "iron", 2},
-    {"DFL_IRON_CHANDELIER", "iron_chandelier", 8},
+    {"DFL_WALL_TORCH_N", "wall_n", 4, light::AMBER, {0, -1}},
+    {"DFL_WALL_TORCH_S", "wall_s", 5, light::AMBER, {0, 1}},
+    {"DFL_WALL_TORCH_E", "wall_e", 6, light::AMBER, {1, 0}},
+    {"DFL_WALL_TORCH_W", "wall_w", 7, light::AMBER, {-1, 0}},
+    {"DFL_CHANDELIER", "chandelier", 20},
+    {"DFL_COPPER_TORCH", "copper", 1, GREEN},
+    {"DFL_IRON_TORCH", "iron", 2, BLUE},
+    {"DFL_IRON_CHANDELIER", "iron_chandelier", 21},
+    {"DFL_TIN_TORCH", "tin", 3, RED},
+    {"DFL_COPPER_WALL_TORCH_N", "copper_wall_n", 8, GREEN, {0, -1}},
+    {"DFL_COPPER_WALL_TORCH_S", "copper_wall_s", 9, GREEN, {0, 1}},
+    {"DFL_COPPER_WALL_TORCH_E", "copper_wall_e", 10, GREEN, {1, 0}},
+    {"DFL_COPPER_WALL_TORCH_W", "copper_wall_w", 11, GREEN, {-1, 0}},
+    {"DFL_IRON_WALL_TORCH_N", "iron_wall_n", 12, BLUE, {0, -1}},
+    {"DFL_IRON_WALL_TORCH_S", "iron_wall_s", 13, BLUE, {0, 1}},
+    {"DFL_IRON_WALL_TORCH_E", "iron_wall_e", 14, BLUE, {1, 0}},
+    {"DFL_IRON_WALL_TORCH_W", "iron_wall_w", 15, BLUE, {-1, 0}},
+    {"DFL_TIN_WALL_TORCH_N", "tin_wall_n", 16, RED, {0, -1}},
+    {"DFL_TIN_WALL_TORCH_S", "tin_wall_s", 17, RED, {0, 1}},
+    {"DFL_TIN_WALL_TORCH_E", "tin_wall_e", 18, RED, {1, 0}},
+    {"DFL_TIN_WALL_TORCH_W", "tin_wall_w", 19, RED, {-1, 0}},
 };
 
 // KINDS when the name is none of ours.
@@ -47,29 +72,19 @@ inline Kind from_command(const std::string &name) {
     return KINDS;
 }
 
-// North is towards smaller y.
+inline WallOffset wall_offset(Kind kind) {
+    return kind == KINDS ? WallOffset{} : INFO[kind].wall;
+}
+
 inline light::Emitter emitter(Kind kind) {
-    switch (kind) {
-    case STAND:
-        return light::torch(light::STAND_TORCH_RADIUS);
-    case COPPER_TORCH:
-        return {{0.14f, 1.0f, 0.52f}, light::STAND_TORCH_RADIUS, light::Source::Torch};
-    case IRON_TORCH:
-        return {{0.21f, 0.55f, 1.0f}, light::STAND_TORCH_RADIUS, light::Source::Torch};
-    case WALL_N:
-        return light::torch(light::WALL_TORCH_RADIUS, 0, -WALL_OFFSET);
-    case WALL_S:
-        return light::torch(light::WALL_TORCH_RADIUS, 0, WALL_OFFSET);
-    case WALL_E:
-        return light::torch(light::WALL_TORCH_RADIUS, WALL_OFFSET, 0);
-    case WALL_W:
-        return light::torch(light::WALL_TORCH_RADIUS, -WALL_OFFSET, 0);
-    case IRON_CHANDELIER:
-    case CHANDELIER:
-        return light::chandelier();
-    default:
+    if (kind == KINDS)
         return {};
-    }
+    if (kind == CHANDELIER || kind == IRON_CHANDELIER)
+        return light::chandelier();
+    const auto wall = wall_offset(kind);
+    const int radius = wall.dx || wall.dy ? light::WALL_TORCH_RADIUS : light::STAND_TORCH_RADIUS;
+    return {INFO[kind].torch_color, radius, light::Source::Torch,
+            wall.dx * WALL_OFFSET, wall.dy * WALL_OFFSET};
 }
 
 // The values of df::building_bridgest::T_direction.
