@@ -824,7 +824,7 @@ inline Scene build(int w, int h, const std::vector<light::Cell> &cells,
             const int wy = y0 + y;
 
             if (c.emitter.source == light::Source::Torch ||
-                c.emitter.source == light::Source::Candle) {
+                light::is_candle(c.emitter.source)) {
                 s.lights.push_back({static_cast<float>(wx) + 0.5f + c.emitter.dx,
                                     static_cast<float>(wy) + 0.5f + c.emitter.dy,
                                     radius, strength});

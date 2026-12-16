@@ -3,6 +3,8 @@
 #include "TileTypes.h"
 #include "modules/Items.h"
 #include "modules/Maps.h"
+#include "modules/Materials.h"
+#include "df/item_barst.h"
 #include "modules/Units.h"
 #include "modules/World.h"
 
@@ -51,7 +53,15 @@ std::optional<Clock> read_clock() {
     return Clock{*year, *tick};
 }
 
+constexpr char CONTROL_KEY[] = "dflight/lights";
+
+std::string control_key(int id) {
+    return std::string(CONTROL_KEY) + "/" + std::to_string(id);
+}
+
 struct Site {
+    std::unordered_map<int, fixtures::Controls> lights;
+    int margin = light::MAX_RADIUS + 1;
     int id = -1;
     std::unordered_map<int, PersistentDataItem> burns;
 };
@@ -67,6 +77,16 @@ bool load_site() {
         return false;
     site.id = id;
     std::vector<PersistentDataItem> records;
+    World::GetPersistentSiteData(&records, CONTROL_KEY, true);
+    for (auto &record : records) {
+        const int building_id = record.get_int(0);
+        auto settings = fixtures::parse_controls(record.get_int(1), record.get_int(2),
+            record.get_int(3), record.get_int(4), record.get_int(5));
+        if (settings && building_id >= 0 && record.key() == control_key(building_id))
+            site.lights.emplace(building_id, *settings);
+    }
+    prune_controls();
+    records.clear();
     World::GetPersistentSiteData(&records, BURN_KEY, true);
     for (auto &record : records) {
         const int building_id = record.get_int(0);
@@ -128,23 +148,38 @@ bool free_item(const df::item &item) {
            !item.flags2.bits.utterly_destroyed && item.specific_refs.empty() && item.world_data_id < 0;
 }
 
-bool spare_torch(df::item_toolst *item) {
-    if (!item || !item->subtype || item->subtype->id != TORCH_ID || !free_item(*item))
-        return false;
+bool available(df::item *item) {
     // Stockpiled items in bins count. Following only item containers excludes
     // unit inventories and building contents. The depth bound rejects cycles.
     df::item *outer = item;
     for (int depth = 0; outer && depth < 32 && free_item(*outer); ++depth) {
-        if (outer->flags.bits.on_ground && !outer->flags.bits.in_inventory)
-            {
-            // Fresh torches wait in the carpenter's workshop until hauled.
+        if (outer->flags.bits.on_ground && !outer->flags.bits.in_inventory) {
+            // Allow finished goods awaiting hauling, never construction materials.
             auto *holder = Items::getHolderBuilding(outer);
-            return (!holder || holder->getType() == df::building_type::Workshop) &&
+            return (!holder || holder->getType() == df::building_type::Workshop ||
+                    holder->getType() == df::building_type::Furnace) &&
                    Maps::isTileVisible(outer->pos);
         }
         outer = outer->flags.bits.in_inventory ? Items::getContainer(outer) : nullptr;
     }
     return false;
+}
+
+bool spare_torch(df::item_toolst *item) {
+    return item && item->subtype && item->subtype->id == TORCH_ID && available(item);
+}
+
+df::item_barst *find_bar(fixtures::Colour colour) {
+    MaterialInfo metal;
+    if (!fixtures::needs_bar(fixtures::Colour::Amber, colour) ||
+        !metal.findInorganic(fixtures::METALS[static_cast<int>(colour)]))
+        return nullptr;
+    for (auto *bar : df::global::world->items.other.BAR) {
+        if (bar && bar->getMaterial() == metal.type && bar->getMaterialIndex() == metal.index &&
+            fixtures::usable_bar(available(bar), bar->getStackSize(), bar->dimension))
+            return bar;
+    }
+    return nullptr;
 }
 
 bool has_spare_torch() {
@@ -164,6 +199,9 @@ void service_torches(Clock now) {
             continue;
 
         const int id = building->id;
+        const auto light = site.lights.find(id);
+        if (light != site.lights.end() && !light->second.on)
+            continue;
         auto found = site.burns.find(id);
         if (found == site.burns.end()) {
             auto record = World::GetPersistentSiteData(std::string(BURN_KEY) + "/" +
@@ -329,6 +367,87 @@ bool hostile(df::unit *unit, const df::world &world, const df::historical_entity
 void set_options(const Options &options) { config = options; }
 
 void reset_site() { site = {}; }
+
+// Called on load, edits, before saving and when the building count changes.
+// Only expanded fixtures require a larger snapshot border.
+void prune_controls() {
+    site.margin = light::MAX_RADIUS + 1;
+    for (auto it = site.lights.begin(); it != site.lights.end();) {
+        auto *b = strict_virtual_cast<df::building_workshopst>(df::building::find(it->first));
+        auto *def = b ? df::building_def::find(b->custom_type) : nullptr;
+        const auto kind = def ? fixtures::from_code(def->code) : fixtures::KINDS;
+        if (kind == fixtures::KINDS ||
+            (it->second.colour == fixtures::Colour::WarmWhite &&
+             fixtures::defaults(kind).colour != fixtures::Colour::WarmWhite)) {
+            World::DeletePersistentData(World::GetPersistentSiteData(control_key(it->first)));
+            it = site.lights.erase(it);
+        } else {
+            site.margin = std::max(site.margin, fixtures::adjusted(kind, it->second).radius + 1);
+            ++it;
+        }
+    }
+}
+
+int fixture_margin() {
+    return load_site() ? site.margin : light::MAX_RADIUS + 1;
+}
+
+light::Emitter fixture_emitter(int id, fixtures::Kind kind) {
+    const auto it = site.lights.find(id);
+    return it == site.lights.end() ? fixtures::emitter(kind) : fixtures::adjusted(kind, it->second);
+}
+
+fixtures::Controls controls(int id, fixtures::Kind kind) {
+    load_site();
+    const auto it = site.lights.find(id);
+    return it == site.lights.end() ? fixtures::defaults(kind) : it->second;
+}
+
+bool has_bar(fixtures::Colour colour) {
+    return find_bar(colour) != nullptr;
+}
+
+bool set_controls(int id, fixtures::Kind kind, const fixtures::Controls &next) {
+    if (!load_site())
+        return false;
+    const auto current = controls(id, kind);
+    const bool charge = fixtures::needs_bar(current.colour, next.colour);
+    // Never trust the panel's cached stock display. Reserve storage before
+    // removing anything, and never hold a BAR iterator through removal.
+    auto *bar = charge ? find_bar(next.colour) : nullptr;
+    if (charge && !bar)
+        return false;
+    auto record = World::GetPersistentSiteData(control_key(id), true);
+    if (!record.isValid())
+        return false;
+    auto [it, inserted] = site.lights.emplace(id, current);
+    if (bar && !Items::remove(bar)) {
+        if (inserted) {
+            site.lights.erase(it);
+            World::DeletePersistentData(record);
+        }
+        return false;
+    }
+    // A reset (including a paid return to the original colour) no
+    // longer needs an override. The building owns its name separately.
+    if (next.on && next.intensity == 100 && next.size == 100 &&
+        next.colour == fixtures::defaults(kind).colour) {
+        World::DeletePersistentData(record);
+        site.lights.erase(it);
+        prune_controls();
+        return true;
+    }
+    it->second = next;
+    record.set_int(0, id);
+    record.set_int(1, 1); // format version
+    record.set_bool(2, next.on);
+    record.set_int(3, next.intensity);
+    record.set_int(4, next.size);
+    record.set_int(5, static_cast<int>(next.colour));
+    if (current.on != next.on || current.size != next.size)
+        prune_controls();
+    return true;
+}
 
 FixtureStatus fixture_status(df::building_workshopst &building, fixtures::Kind kind) {
     const auto status = fixture_base_status(building, kind);

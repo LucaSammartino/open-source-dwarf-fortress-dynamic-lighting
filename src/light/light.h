@@ -16,7 +16,11 @@ struct Rgb {
 // Natural: magma and fire, which fill their tile. Torch and Candle are fixtures,
 // point lights standing on a tile. Shaft is light arriving through an opening
 // from another level (vertical.h).
-enum class Source { Natural, Torch, Candle, Shaft };
+enum class Source { Natural, Torch, Candle, Shaft, TintedCandle };
+
+inline bool is_candle(Source source) {
+    return source == Source::Candle || source == Source::TintedCandle;
+}
 
 struct Emitter {
     Rgb color;

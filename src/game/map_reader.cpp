@@ -41,8 +41,6 @@ using df::global::world;
 
 namespace {
 
-// One more than the longest light, so emitters just off screen are complete.
-constexpr int MARGIN = light::MAX_RADIUS + 1;
 constexpr int MAGMA_LOOK_DOWN = 3;
 
 // ---- Reading the map (core thread) -----------------------------------------
@@ -589,14 +587,14 @@ sun_shadow::Geometry read_shadow_geometry(const sun_shadow::Rect &area, int z) {
 void add_fixtures(std::vector<light::Cell> &cells, const Area &s,
                   const std::vector<TestLight> &test_lights,
                   std::vector<compose::Chandelier> *chandeliers) {
-    const auto add = [&](int x, int y, fixtures::Kind kind) {
+    const auto add = [&](int x, int y, fixtures::Kind kind, int id) {
         light::Cell *c = cell_at(cells, s, x, y);
         if (!c || c->hidden)
             return;
         if (chandeliers && (kind == fixtures::CHANDELIER || kind == fixtures::IRON_CHANDELIER))
             chandeliers->push_back({x, y, kind == fixtures::IRON_CHANDELIER});
         if (c->emitter.radius == 0)
-            c->emitter = fixtures::emitter(kind);
+            c->emitter = gameplay::fixture_emitter(id, kind);
     };
     for (df::building_workshopst *b : world->buildings.other.WORKSHOP_CUSTOM) {
         if (!b || b->z != s.z || !cell_at(cells, s, b->centerx, b->centery))
@@ -604,11 +602,11 @@ void add_fixtures(std::vector<light::Cell> &cells, const Area &s,
         const fixtures::Kind kind = fixture_kind(b);
         if (kind != fixtures::KINDS &&
             gameplay::fixture_status(*b, kind) == gameplay::FixtureStatus::Lit)
-            add(b->centerx, b->centery, kind);
+            add(b->centerx, b->centery, kind, b->id);
     }
     for (const TestLight &t : test_lights)
         if (t.pos.z == s.z)
-            add(t.pos.x, t.pos.y, t.kind);
+            add(t.pos.x, t.pos.y, t.kind, -1);
 }
 
 // Only the viewed level collects overhead sprites and local mist.
@@ -993,11 +991,12 @@ compose::Job read_job(const View &view, const Inputs &inputs) {
     compose::Job job;
     job.epoch = inputs.epoch;
     job.input_revision = inputs.input_revision;
-    job.x0 = view.x - MARGIN;
-    job.y0 = view.y - MARGIN;
+    const int margin = gameplay::fixture_margin();
+    job.x0 = view.x - margin;
+    job.y0 = view.y - margin;
     job.z = view.z;
-    job.w = view.w + 2 * MARGIN;
-    job.h = view.h + 2 * MARGIN;
+    job.w = view.w + 2 * margin;
+    job.h = view.h + 2 * margin;
 
     const auto tick = inputs.tick;
     df::coord2d region_pos;
@@ -1023,7 +1022,7 @@ compose::Job read_job(const View &view, const Inputs &inputs) {
     job.glowing = inputs.glowing;
     const bool bouncing = job.glowing && job.bounce_strength > 0;
     const int pad = job.pad = std::max(vertical::PAD,
-        bouncing ? bounce::pad(job.bounce_strength) - MARGIN : 0);
+        bouncing ? bounce::pad(job.bounce_strength) - margin : 0);
     const Area area{job.x0 - pad, job.y0 - pad, job.z, job.w + 2 * pad, job.h + 2 * pad};
 
     const int span = vertical::LEVELS * (config.visitors ? 2 : 1);

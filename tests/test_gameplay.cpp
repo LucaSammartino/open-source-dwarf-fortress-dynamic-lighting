@@ -1,4 +1,6 @@
 #include "gameplay_logic.h"
+#include "glow.h"
+#include "panel.h"
 
 #include <cmath>
 #include <cstdlib>
@@ -16,6 +18,66 @@ void check(bool condition, const char *message) {
 
 bool near(float actual, float expected) {
     return std::abs(actual - expected) < 0.0001f;
+}
+
+void test_sheet_cover() {
+    check(!LightCover{}.contains(0,0), "No click guard without a painted sheet");
+    for (const auto &cover : {LightCover{101, {85,8,143,63}, {126,5,129,7}},
+                              LightCover{101, {31,8,89,43}, {72,5,75,7}}}) {
+        const auto &r = cover.body;
+        check(cover.contains(r.left,r.top) && cover.contains(r.right,r.bottom) &&
+              cover.contains(r.left+12,9) && cover.contains(r.left+38,12),
+              "Both edges, tabs and Add new task are covered");
+        check(cover.contains(cover.links.left,5) && cover.contains(cover.links.right,7),
+              "Cover the stockpile link button");
+        check(!cover.contains(r.left+8,6) && !cover.contains(cover.links.right+1,6) &&
+              !cover.contains(cover.links.right+5,6) && !cover.contains(r.left-1,9) &&
+              !cover.contains(r.right+1,9) && !cover.contains(r.left,r.bottom+1),
+              "Leave the name, quill, removal and outside clicks alone");
+    }
+}
+
+void test_controls() {
+    using namespace fixtures;
+    for (int k = 0; k < KINDS; ++k) {
+        const auto kind = static_cast<Kind>(k);
+        auto state = defaults(kind);
+        check(adjusted(kind, state) == emitter(kind), "No record preserves the exact original light");
+        state.on = false;
+        std::vector<light::Cell> cells(1);
+        cells[0].emitter = adjusted(kind, state);
+        check(!cells[0].emitter.radius && glow::build(1,1,cells,0,0).lights.empty() &&
+              light::solve(1,1,cells,light::Rgb{})[0] == light::Rgb{}, "Off skips tile and glow lights");
+    }
+    check(!parse_controls(0,1,100,100,0) && !parse_controls(1,-1,100,100,1) &&
+          !parse_controls(1,1,-1,100,1) && !parse_controls(1,1,100,100,5),
+          "Reject unknown, incomplete and corrupt records");
+    auto low = parse_controls(1,0,1,22,2);
+    auto high = parse_controls(1,1,199,999,3);
+    check(low && !low->on && low->size == 40 && low->intensity == 10 &&
+          low->colour == Colour::Blue && high && high->size == 200 && high->intensity == 150,
+          "Clamp both slider ranges when loading");
+    check(!needs_bar(Colour::Blue, Colour::Amber) && !needs_bar(Colour::Red, Colour::Red) &&
+          needs_bar(Colour::Red, Colour::Blue) && needs_bar(Colour::Amber, defaults(COPPER_TORCH).colour),
+          "Amber and unchanged colours are free. Reset cannot evade a bar charge");
+    check(usable_bar(true,1,150) && !usable_bar(false,1,150) && !usable_bar(true,2,150) &&
+          !usable_bar(true,1,149), "Require a whole, available, single bar");
+    std::vector<light::Cell> cells(1);
+    auto &e = cells[0].emitter;
+    e = adjusted(WALL_W, *high);
+    check(e.radius == 12 && e.dx == -WALL_OFFSET && near(e.color.r,1.5f) &&
+          near(e.color.g,RED.g*1.5f), "Size and intensity preserve direction");
+    check(!needs_bar(Colour::Green, defaults(CHANDELIER).colour) &&
+          !(adjusted(CHANDELIER, Controls{}).color == emitter(CHANDELIER).color),
+          "Amber differs from the chandelier's original warm white");
+    e = adjusted(CHANDELIER, *high);
+    auto lamp = glow::build(1,1,cells,0,0).lights.at(0);
+    check(lamp.candle && lamp.radius == 16 && near(lamp.intensity,0.9f) &&
+          near(glow::animate(lamp,0).g,RED.g), "Tint chandelier without changing its animation");
+    e = adjusted(STAND, {true,50,50,Colour::Amber});
+    lamp = glow::build(1,1,cells,0,0).lights.at(0);
+    check(lamp.radius == 4 && near(lamp.intensity,0.375f) && near(lamp.tint.g,0.66f),
+          "Dim amber without changing its tint");
 }
 
 void test_clock_and_burnout() {
@@ -139,6 +201,8 @@ void test_media() {
 } // namespace
 
 int main() {
+    test_sheet_cover();
+    test_controls();
     test_clock_and_burnout();
     test_visitors_and_walls();
     test_emitters();

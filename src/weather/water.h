@@ -393,13 +393,13 @@ inline std::vector<Light> extract_lights(int w, int h, const std::vector<light::
         if (used[static_cast<std::size_t>(i)] || !detail::emits(cell))
             continue;
         const light::Emitter &own = cell.emitter;
-        if (own.source == light::Source::Torch || own.source == light::Source::Candle) {
+        if (own.source == light::Source::Torch || light::is_candle(own.source)) {
             Light l;
             l.x = static_cast<float>(x) + 0.5f + own.dx;
             l.y = static_cast<float>(y) + 0.5f + own.dy;
             l.radius = static_cast<float>(own.radius) + 0.5f;
             l.color = own.color;
-            const bool candle = own.source == light::Source::Candle;
+            const bool candle = light::is_candle(own.source);
             const float peak = std::max({own.color.r, own.color.g, own.color.b});
             l.intensity = candle ? std::max(0.35f, peak * 0.72f) : std::max(0.55f, peak * 0.95f);
             l.phase = detail::world_phase(world_x0 + x, world_y0 + y);

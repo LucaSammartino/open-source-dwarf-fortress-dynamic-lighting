@@ -232,6 +232,47 @@ A chandelier hangs above dwarves and items, so the plugin draws it itself, over
 2 x 2 tiles, from a 64-pixel frame in `hack/data/dflight/chandelier.png`.
 The building graphic is only a faint floor shadow. `mod/make_art.py` generates all the art.
 
+### Adjust one light
+
+Click a finished light to see its controls. The building icon, name,
+rename quill and remove button stay in the header. The panel covers the
+stockpile link button, workshop tabs, task controls and item list. Clicking
+the covered area only operates light controls. Other workshops keep their
+usual sheets.
+
+The DLL checks the native sheet corners and labels before drawing. If the
+layout is different or too small, it falls back to the small panel below
+**Add new task** on **Tasks** and leaves the workshop controls visible.
+Pending building jobs, including removal, keep their native sheet. Restore
+the DFHack overlay with `overlay enable dflight.light` if needed.
+
+* Click **On** or **Off**. Off leaves the building in place without emitting
+  light. Turning it back on keeps its settings. Wall support and burnout
+  still apply. Off torches take no replacement fuel while off.
+* Click or drag either slider in steps of 10 percentage points. **Intensity**
+  runs from 10% to 150%. **Size** runs from 40% to 200% of the radius in
+  the table, rounded to whole tiles. Larger lights reach more tiles and
+  cost more to draw.
+* Click a colour to apply it immediately. Amber is free. Green consumes
+  one copper bar, blue one iron bar and red one tin bar. No refunds.
+  The original construction materials stay in the building.
+* **Reset** turns the light on and restores both sliders and the original
+  colour. The name stays. Returning to a different metal colour still costs
+  its bar. If none is available, nothing changes. Both chandeliers reset to
+  their original warm white for free.
+
+A spare bar is a whole, single bar on a revealed tile, including one in
+an available bin. Reserved, forbidden, owned, carried and installed items
+do not count. The panel refreshes stock twice a second and checks it again
+on click. No hauling job or route check is involved.
+
+The DLL supplies the overlay. DFHack stores overrides under
+`dflight/lights/<building id>` at the fortress site. Unchanged lights use
+the table above. The core thread reads the records, removes stale entries
+and copies adjusted emitters into the map snapshot. An off light contributes
+no emitter. The worker receives no building or item pointers.
+
+
 ## Glow
 
 `dflight glow` adds soft shadows and glow over the tile lighting, with brighter

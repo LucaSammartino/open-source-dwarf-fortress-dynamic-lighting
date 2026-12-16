@@ -11,6 +11,8 @@
 #include "Core.h"
 #include "LuaTools.h"
 #include "PluginManager.h"
+#include "PluginLua.h"
+#include "panel.h"
 #include "VTableInterpose.h"
 #include "modules/DFSDL.h"
 #include "modules/Gui.h"
@@ -434,12 +436,17 @@ void try_update_lighting() {
     }
 }
 
+LightCover light_cover;
+
 // Input moves window_x/y/z and the next snapshot can be published before the
 // renderer draws the map picture just made, so keep the two it belongs with.
 struct fortress_hook : df::viewscreen_dwarfmodest {
     typedef df::viewscreen_dwarfmodest interpose_base;
 
     DEFINE_VMETHOD_INTERPOSE(void, render, (uint32_t tick)) {
+        // The priority-100 overlay draws after this render and registers
+        // fresh bounds. Closing, disabling or falling back leaves none.
+        light_cover = {};
         // While a zoom waits for the viewport to be resized, DF returns without
         // drawing the map, so the previous frame still describes the picture.
         const bool reshaping = gps->main_thread_requesting_reshape;
@@ -457,7 +464,22 @@ struct fortress_hook : df::viewscreen_dwarfmodest {
         frame.lighting = snapshot;
         std::swap(fortress_frame, frame); // the old snapshot is released outside the lock
     }
+
+    // DFHack skips widget input during native text entry (the quill),
+    // and can suppress repeated mouse events. Catch any remaining click
+    // inside the painted area after overlay input but before DF sees it.
+    DEFINE_VMETHOD_INTERPOSE(void, feed, (std::set<df::interface_key> *input)) {
+        if (enabler->mouse_lbut && light_cover.contains(gps->mouse_x, gps->mouse_y)) {
+            auto *b = Gui::getAnyBuilding(this);
+            if (b && b->id == light_cover.id) {
+                enabler->mouse_lbut = 0;
+                return;
+            }
+        }
+        INTERPOSE_NEXT(feed)(input);
+    }
 };
+IMPLEMENT_VMETHOD_INTERPOSE_PRIO(fortress_hook, feed, -100);
 IMPLEMENT_VMETHOD_INTERPOSE_PRIO(fortress_hook, render, -100);
 
 // ---- Drawing (render thread) -----------------------------------------------
@@ -871,15 +893,18 @@ bool set_hook(color_ostream &out, bool enable) {
         return true;
     if (!INTERPOSE_HOOK(viewport_hook, update_full_viewport).apply(enable) ||
         !INTERPOSE_HOOK(overlay_hook, update_all).apply(enable) ||
-        !INTERPOSE_HOOK(fortress_hook, render).apply(enable)) {
+        !INTERPOSE_HOOK(fortress_hook, render).apply(enable) ||
+        !INTERPOSE_HOOK(fortress_hook, feed).apply(enable)) {
         if (enable) {
             INTERPOSE_HOOK(viewport_hook, update_full_viewport).remove();
             INTERPOSE_HOOK(overlay_hook, update_all).remove();
+            INTERPOSE_HOOK(fortress_hook, render).remove();
         }
-        out.printerr("dflight: could not {} the render hooks\n", enable ? "install" : "remove");
+        out.printerr("dflight: could not {} the lighting hooks\n", enable ? "install" : "remove");
         return false;
     }
     pending_renderer = nullptr;
+    light_cover = {};
     is_enabled = enable;
     if (enable) {
         glow_failed = false;
@@ -900,7 +925,7 @@ command_result print_fixtures(color_ostream &out) {
     }
     int lit[fixtures::KINDS] = {}, unbuilt[fixtures::KINDS] = {}, hidden[fixtures::KINDS] = {};
     int unsupported[fixtures::KINDS] = {}, burned[fixtures::KINDS] = {};
-    int test[fixtures::KINDS] = {};
+    int test[fixtures::KINDS] = {}, off[fixtures::KINDS] = {};
     for (df::building_workshopst *b : world->buildings.other.WORKSHOP_CUSTOM) {
         if (!b)
             continue;
@@ -912,14 +937,17 @@ command_result print_fixtures(color_ostream &out) {
         case gameplay::FixtureStatus::Hidden: ++hidden[kind]; break;
         case gameplay::FixtureStatus::Unsupported: ++unsupported[kind]; break;
         case gameplay::FixtureStatus::BurnedOut: ++burned[kind]; break;
-        case gameplay::FixtureStatus::Lit: ++lit[kind]; break;
+        case gameplay::FixtureStatus::Lit:
+            if (gameplay::controls(b->id, kind).on) ++lit[kind];
+            else ++off[kind];
+            break;
         }
     }
     for (const TestLight &t : test_lights)
         ++test[t.kind];
     for (int k = 0; k < fixtures::KINDS; ++k)
-        out.print("{}: {} lit, {} unfinished, {} undiscovered, {} unsupported, {} burned out, {} test lights\n",
-                  fixtures::INFO[k].code, lit[k], unbuilt[k], hidden[k], unsupported[k], burned[k], test[k]);
+        out.print("{}: {} lit, {} unfinished, {} undiscovered, {} unsupported, {} burned out, {} test lights, {} off\n",
+                  fixtures::INFO[k].code, lit[k], unbuilt[k], hidden[k], unsupported[k], burned[k], test[k], off[k]);
     return CR_OK;
 }
 
@@ -1121,7 +1149,89 @@ command_result dflight(color_ostream &out, std::vector<std::string> &params) {
     return CR_OK;
 }
 
+int lightPanel(lua_State *L) {
+    if (!is_enabled || !Maps::IsValid() || !World::isFortressMode() || !World::IsSiteLoaded())
+        return 0;
+    auto *b = strict_virtual_cast<df::building_workshopst>(Gui::getAnyBuilding(Core::getTopViewscreen()));
+    if (!b || b->id != luaL_checkinteger(L, 1) || b->type != df::workshop_type::Custom ||
+        b->getBuildStage() < b->getMaxBuildStage())
+        return 0;
+    const auto kind = map_reader::fixture_kind(b);
+    if (kind == fixtures::KINDS)
+        return 0;
+
+    const std::string op = luaL_checkstring(L, 2);
+    if (op == "cover") {
+        auto rect = [L](int i) -> LightCover::Rect {
+            return {int(luaL_checkinteger(L, i)), int(luaL_checkinteger(L, i+1)),
+                    int(luaL_checkinteger(L, i+2)), int(luaL_checkinteger(L, i+3))};
+        };
+        light_cover = {b->id, rect(3), rect(7)};
+        return 0;
+    }
+    const auto base = fixtures::defaults(kind);
+    auto current = gameplay::controls(b->id, kind);
+    const char *error = nullptr;
+    if (op != "read" && op != "stock") {
+        auto next = current;
+        if (op == "toggle")
+            next.on = !next.on;
+        else if (op == "reset")
+            next = base;
+        else {
+            const auto value = luaL_checkinteger(L, 3);
+            if (op == "intensity" && value >= 10 && value <= 150)
+                next.intensity = static_cast<int>(value);
+            else if (op == "size" && value >= 40 && value <= 200)
+                next.size = static_cast<int>(value);
+            else if (op == "colour" && value >= 1 && value <= 4)
+                next.colour = static_cast<fixtures::Colour>(value - 1);
+            else
+                return 0;
+        }
+        if (gameplay::set_controls(b->id, kind, next)) {
+            current = next;
+            invalidate_lighting();
+            request_redraw();
+        } else {
+            error = fixtures::needs_bar(current.colour, next.colour)
+                ? "No spare bar. Check jobs, owners and forbids."
+                : "Could not save light settings.";
+        }
+    }
+    lua_newtable(L);
+    Lua::SetField(L, current.on, -1, "on");
+    Lua::SetField(L, current.intensity, -1, "intensity");
+    Lua::SetField(L, current.size, -1, "size");
+    Lua::SetField(L, static_cast<int>(current.colour)+1, -1, "colour");
+    Lua::SetField(L, static_cast<int>(base.colour)+1, -1, "base");
+    if (error) {
+        lua_pushstring(L, error);
+        lua_setfield(L, -2, "error");
+    }
+    if (op == "stock") {
+        lua_newtable(L);
+        for (int i = 1; i <= 3; ++i) {
+            lua_pushboolean(L, gameplay::has_bar(static_cast<fixtures::Colour>(i)));
+            lua_rawseti(L, -2, i+1);
+        }
+        lua_setfield(L, -2, "stock");
+    }
+    return 1;
+}
+
+
 } // namespace
+
+DFHACK_PLUGIN_LUA_COMMANDS {
+    DFHACK_LUA_COMMAND(lightPanel),
+    DFHACK_LUA_END
+};
+
+DFhackCExport command_result plugin_save_site_data(color_ostream &) {
+    gameplay::prune_controls();
+    return CR_OK;
+}
 
 DFhackCExport command_result plugin_init(color_ostream &out, std::vector<PluginCommand> &commands) {
     commands.push_back(PluginCommand(
@@ -1139,6 +1249,9 @@ DFhackCExport command_result plugin_init(color_ostream &out, std::vector<PluginC
         (Core::getInstance().getHackPath() / "data" / "dflight" / "chandelier.png").u8string();
     chandelier_path.assign(path.begin(), path.end());
     icons::init();
+    if (!Lua::SafeCallString(out, Core::getInstance().getLuaState(), PANEL_MODULE,
+                             0, 0, true, "@dflight-panel"))
+        out.printerr("dflight: could not register the light panel\n");
     if (!load_sdl(out))
         return CR_FAILURE;
     init_glow(out);
@@ -1191,6 +1304,11 @@ DFhackCExport command_result plugin_onupdate(color_ostream &out) {
         }
     }
     if (is_enabled) {
+        static size_t last_count = 0;
+        if (Maps::IsValid() && last_count != world->buildings.other.WORKSHOP_CUSTOM.size()) {
+            last_count = world->buildings.other.WORKSHOP_CUSTOM.size();
+            gameplay::prune_controls();
+        }
         map_replaced = first_person_shown();
         if (!map_replaced)
             try_update_lighting();

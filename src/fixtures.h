@@ -4,6 +4,7 @@
 
 #include "light.h"
 
+#include <optional>
 #include <string>
 
 namespace fixtures {
@@ -85,6 +86,58 @@ inline light::Emitter emitter(Kind kind) {
     const int radius = wall.dx || wall.dy ? light::WALL_TORCH_RADIUS : light::STAND_TORCH_RADIUS;
     return {INFO[kind].torch_color, radius, light::Source::Torch,
             wall.dx * WALL_OFFSET, wall.dy * WALL_OFFSET};
+}
+
+// Stored as integers in the site's per-building records. Both chandeliers
+// start with the original warm white, independent of their construction metal.
+enum class Colour { Amber, Green, Blue, Red, WarmWhite };
+constexpr const char *METALS[] = {"", "COPPER", "IRON", "TIN"};
+
+struct Controls {
+    bool on = true;
+    int intensity = 100;
+    int size = 100;
+    Colour colour = Colour::Amber;
+};
+
+inline Controls defaults(Kind kind) {
+    if (kind == CHANDELIER || kind == IRON_CHANDELIER)
+        return {true, 100, 100, Colour::WarmWhite};
+    const auto rgb = emitter(kind).color;
+    return {true, 100, 100, rgb == GREEN ? Colour::Green : rgb == BLUE ? Colour::Blue :
+                            rgb == RED ? Colour::Red : Colour::Amber};
+}
+
+inline std::optional<Controls> parse_controls(int version, int on, int intensity, int size, int colour) {
+    if (version != 1 || (on != 0 && on != 1) || colour < 0 || colour > static_cast<int>(Colour::WarmWhite) ||
+        intensity < 0 || size < 0)
+        return std::nullopt;
+    return Controls{on != 0, std::clamp(intensity, 10, 150), std::clamp(size, 40, 200),
+                    static_cast<Colour>(colour)};
+}
+
+inline bool needs_bar(Colour current, Colour target) {
+    return target != current && target != Colour::Amber && target != Colour::WarmWhite;
+}
+
+inline bool usable_bar(bool available, int stack, int dimension) {
+    return available && stack == 1 && dimension == 150;
+}
+
+inline light::Emitter adjusted(Kind kind, const Controls &settings) {
+    if (!settings.on || kind == KINDS)
+        return {};
+    auto e = emitter(kind);
+    const bool chandelier = e.source == light::Source::Candle;
+    const light::Rgb colours[] = {light::AMBER, GREEN, BLUE, RED, e.color};
+    e.color = colours[static_cast<int>(settings.colour)];
+    if (chandelier && settings.colour != Colour::WarmWhite) {
+        e.color = light::scaled(e.color, 0.90f);
+        e.source = light::Source::TintedCandle;
+    }
+    e.color = light::scaled(e.color, settings.intensity / 100.0f);
+    e.radius = (e.radius * settings.size + 50) / 100;
+    return e;
 }
 
 // The values of df::building_bridgest::T_direction.

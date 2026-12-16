@@ -20,6 +20,12 @@ struct Options {
 };
 
 void set_options(const Options &options);
+void prune_controls();
+int fixture_margin();
+light::Emitter fixture_emitter(int id, fixtures::Kind kind);
+fixtures::Controls controls(int id, fixtures::Kind kind);
+bool set_controls(int id, fixtures::Kind kind, const fixtures::Controls &next);
+bool has_bar(fixtures::Colour colour);
 void reset_site(); // On map unload and plugin shutdown.
 
 enum class FixtureStatus { Unfinished, Hidden, Unsupported, BurnedOut, Lit };

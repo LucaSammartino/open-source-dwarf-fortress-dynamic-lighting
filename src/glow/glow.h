@@ -31,7 +31,7 @@ struct Light {
     bool candle = false; // pale and steady
     bool fixture = false;
     bool fungus = false; // a cavern plant: weak, coloured, slowly breathing
-    light::Rgb tint;     // fungus or torch colour
+    light::Rgb tint;     // fungus or fixture colour, zero for ordinary candles
 
     bool operator==(const Light &o) const {
         return x == o.x && y == o.y && radius == o.radius && intensity == o.intensity &&
@@ -228,19 +228,23 @@ inline std::vector<Light> find_lights(const Map &m, int world_x0, int world_y0) 
             continue;
         const light::Emitter &own = m.at(x, y).emitter;
         if (own.source == light::Source::Torch ||
-            own.source == light::Source::Candle) { // each fixture is its own light
+            light::is_candle(own.source)) { // each fixture is its own light
             Light l;
             l.x = x + 0.5f + own.dx;
             l.y = y + 0.5f + own.dy;
-            l.candle = own.source == light::Source::Candle;
+            l.candle = light::is_candle(own.source);
             l.fire = !l.candle;
             l.fixture = true;
-            // Keep the original amber glow slightly warmer than its tile.
-            if (l.fire)
-                l.tint = own.color == light::AMBER ? light::Rgb{1, 0.66f, 0.26f} : own.color;
+            // The tile solver uses scaled RGB. Glow needs brightness separate
+            // from hue so dimmed amber keeps the original warm tint.
+            const float peak = std::max({own.color.r, own.color.g, own.color.b});
+            if (l.fire || own.source == light::Source::TintedCandle) {
+                l.tint = peak > 0 ? light::scaled(own.color, 1.0f / peak) : light::Rgb{};
+                if (l.fire && own.color == light::scaled(light::AMBER, peak))
+                    l.tint = {1, 0.66f, 0.26f};
+            }
             l.radius = static_cast<float>(own.radius);
-            l.intensity = l.candle ?
-                0.6f * std::max({own.color.r, own.color.g, own.color.b}) / 0.90f : 0.75f;
+            l.intensity = l.candle ? 0.6f * peak / 0.90f : 0.75f * peak;
             l.seed = seed(world_x0 + x, world_y0 + y);
             lights.push_back(l);
             continue;
@@ -337,7 +341,7 @@ inline Frame animate(const Light &l, float seconds) {
     Frame f{l.x, l.y, l.radius, l.intensity,
             l.candle ? 0.88f : l.fire ? 0.66f : 0.46f,
             l.candle ? 0.56f : l.fire ? 0.26f : 0.12f};
-    if (l.fixture && l.fire) {
+    if (l.fixture && (l.fire || !(l.tint == light::Rgb{}))) {
         f.r = l.tint.r;
         f.g = l.tint.g;
         f.b = l.tint.b;
