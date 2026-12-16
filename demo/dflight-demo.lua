@@ -1,5 +1,5 @@
 -- Live showcase tour (throwaway world only, never save after running).
---   dflight-demo setup | start | stop | tour | gui | surface | lower | menu | colors | lab | water | fort | grove | cave
+--   dflight-demo setup | start | stop | tour | gui | surface | lower | menu | colors | lights | lab | water | fort | grove | cave
 --   "start" loops the tour, "tour" plays it once.
 -- Run dflight-grove once after setup to build the mushroom grove.
 assert(dfhack.getDFPath():lower():find('df%-lab'), 'lab copy of the game only')
@@ -219,7 +219,7 @@ end
 
 local function reveal(z)
     local x, y = S.cx, S.cy
-    if z == S.z then x, y = S.sx, S.sy end
+    if z >= S.z then x, y = S.sx, S.sy end   -- the surface site, also one level up
     dfhack.gui.revealInDwarfmodeMap(xyz2pos(x, y, z), true)
     df.global.gps.force_full_display_count = 1
 end
@@ -310,6 +310,67 @@ local function doors(closed)
     end
 end
 
+-- Light panel scene: drive the real panel on a torch's building sheet with simulated mouse input,
+-- the same path a player's clicks take (select the torch on the map, then click On/Off and drag Intensity).
+local TORCHES = {{-14, -6}, {0, -6}, {14, -6}}   -- wooden, copper, iron torch of the colors() bay
+local MAP_COL, MAP_ROW = 12, 15                  -- where the torch sits on the map view, left of the sheet
+-- timeline in seconds after the torch is selected: {time, text-tile offset of the Intensity handle}
+local DRAG = {{1.6, 21}, {2.1, 3}, {2.6, 3}, {3.5, 32}, {3.9, 32}, {4.5, 20}}
+
+local function mouse_to(x, y)   -- text tile cell, pointer at its middle
+    local gps, e = df.global.gps, df.global.enabler
+    local tw = e.renderer.cur_w > 0 and e.renderer.cur_w / gps.dimx or 14
+    gps.mouse_x, gps.mouse_y = x, y
+    gps.precise_mouse_x, gps.precise_mouse_y = math.floor((x + 0.5) * tw), math.floor((y + 0.5) * tw * 1.5)
+    e.tracking_on = 1
+end
+local function mouse_press(x, y)
+    local e = df.global.enabler
+    mouse_to(x, y)
+    e.mouse_lbut, e.mouse_lbut_down = 1, 1
+    gui.simulateInput(dfhack.gui.getCurViewscreen(true), '_MOUSE_L')
+end
+local function mouse_release()
+    local e = df.global.enabler
+    e.mouse_lbut, e.mouse_lbut_down = 0, 0
+end
+-- where the light panel sits on the building sheet (see src/game/panel.h)
+local function panel_cells()
+    local gps = df.global.gps
+    local x1, y1 = gps.dimx - 97, 8
+    local gap = math.min(5, (gps.dimy - 12 - 6) // 10)
+    return x1, y1 + gap, y1 + 2 * gap + 1    -- left edge, On/Off row, Intensity row
+end
+local function selected_id()   -- only while a building sheet is really open
+    if not df.global.game.main_interface.view_sheets.open then return end
+    local b = dfhack.gui.getSelectedBuilding(true)
+    return b and b.id
+end
+-- put the torch at a fixed spot of the map and click it, like a player selecting it
+local function select_torch(id, pos, move)
+    local gm = require('gui.dwarfmode')
+    if move then   -- move the camera once: the game needs a frame to learn which tile is under the pointer
+        df.global.window_x, df.global.window_y = pos.x - MAP_COL, pos.y - MAP_ROW
+        df.global.gps.force_full_display_count = 1
+        return
+    end
+    local gps = df.global.gps
+    local dims = dfhack.gui.getDwarfmodeViewDims()
+    local tw = df.global.enabler.renderer.cur_w / gps.dimx
+    local tile = gps.dimy * tw * 1.5 / (dims.map_y2 + 1)         -- pixels per map tile
+    local sc = gm.Viewport.get():tileToScreen(pos)
+    mouse_press(math.floor((sc.x + 0.5) * tile / tw), math.floor((sc.y + 0.5) * tile / (tw * 1.5)))
+    mouse_release()
+end
+-- leave the light as it was built: on, 100 % intensity (only while its sheet is open)
+local function restore_light(id)
+    if selected_id() ~= id then return end
+    local panel = require('plugins.dflight')
+    local d = panel.lightPanel(id, 'read')
+    if d and not d.on then panel.lightPanel(id, 'toggle') end
+    if d and d.intensity ~= 100 then panel.lightPanel(id, 'intensity', 100) end
+end
+
 local function play(only, once)
     S.run = S.run + 1
     local run, steps = S.run, {}
@@ -321,7 +382,7 @@ local function play(only, once)
     end
     local function sky(weather, time, season, up)
         return function()
-            menu(false); settings(false)
+            menu(false); settings(false); df.global.game.main_interface.view_sheets.open = false
             reveal(S.z + (up or 0))
             df.global.cur_year_tick = season or S.year_tick
             cmd('weather', weather); cmd('time', time)
@@ -366,7 +427,7 @@ local function play(only, once)
     step('surface', 4, 'Summer night: fireflies', sky('clear', '0.0', 151200))
     local function under(z)
         return function()
-            menu(false); settings(false)
+            menu(false); settings(false); df.global.game.main_interface.view_sheets.open = false
             df.global.cur_year_tick = S.year_tick; cmd('weather', 'clear'); cmd('time', '0.0'); reveal(z)
         end
     end
@@ -374,6 +435,57 @@ local function play(only, once)
          function() sky('clear', '0.5')(); menu(true) end)
     step('colors', 8, 'Top: wooden, green copper, blue iron torch.  Bottom: wooden and iron chandelier',
          under(S.colors))
+    step('lights', 18, 'Click a light to change it: switch it off and on, and set its intensity', function()
+        under(S.colors)(); S.lt = {i = -1}
+        if selected_id() then gui.simulateInput(dfhack.gui.getDFViewscreen(true), 'LEAVESCREEN') end
+    end, function(t)
+        local L, now = S.lt, dfhack.getTickCount()
+        local i = math.min(2, math.floor(t * 3))
+        local x1, row_on, row_int = panel_cells()
+        if i ~= L.i then                       -- next torch: leave the last one as built, then select this one
+            if L.id then restore_light(L.id) end
+            local p = TORCHES[i + 1]
+            L.i, L.t0, L.sel, L.n, L.k = i, now, nil, 0, nil
+            L.off, L.on, L.done = false, false, false
+            L.pos = xyz2pos(S.cx + p[1], S.cy + p[2], S.colors)
+            L.id = dfhack.buildings.findAtTile(L.pos).id
+        end
+        if not L.sel then                      -- retry the click until the sheet shows this torch
+            if selected_id() == L.id then L.sel = now
+            elseif now - L.t0 >= L.n * 300 then
+                L.n = L.n + 1; select_torch(L.id, L.pos, L.n == 1)
+                if L.n > 12 then   -- safety net, not expected to trigger: open the same building sheet directly
+                    local v = df.global.game.main_interface.view_sheets
+                    v.open, v.active_sheet, v.active_id, v.viewing_bldid = true, df.view_sheet_type.BUILDING, L.id, L.id
+                    v.active_sub_tab = 0           -- the Tasks tab, which carries the light panel
+                end
+            end
+            return
+        end
+        local lt = (now - L.sel) / 1000
+        if lt >= 0.4 and not L.off then L.off = true; mouse_press(x1 + 13, row_on); mouse_release() end
+        if lt >= 1.1 and not L.on then L.on = true; mouse_press(x1 + 13, row_on); mouse_release() end
+        if lt >= DRAG[1][1] and lt < 4.6 then   -- the Intensity handle: dim, bright, back to 100 %
+            local k = DRAG[#DRAG][2]
+            for j = 2, #DRAG do
+                if lt < DRAG[j][1] then
+                    local a, b = DRAG[j - 1], DRAG[j]
+                    k = a[2] + (b[2] - a[2]) * (lt - a[1]) / (b[1] - a[1]); break
+                end
+            end
+            k = math.floor(k + 0.5)
+            -- the game resets the pointer between frames, so the handle follows a click per step
+            if k ~= L.k then L.k = k; mouse_press(x1 + 14 + k, row_int); mouse_release() end
+        end
+        if lt >= 4.8 and not L.done then
+            L.done = true; restore_light(L.id)
+            if i == 2 then                     -- last torch: close the sheet and park the pointer off the map
+                gui.simulateInput(dfhack.gui.getDFViewscreen(true), 'LEAVESCREEN')
+                df.global.game.main_interface.view_sheets.open = false
+                df.global.gps.mouse_x, df.global.gps.mouse_y = -1, -1
+            end
+        end
+    end)
     step('lab', 8, 'Top: four pillars with torch / magma / campfire.  Bottom: torch / magma / both',
          under(S.lab))
     step('water', 8, 'Top: lit water / dark water / water by magma.  Bottom: slits / chandelier / maze',
