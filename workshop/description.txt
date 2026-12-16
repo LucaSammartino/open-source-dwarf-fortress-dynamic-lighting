@@ -4,6 +4,8 @@ Torchlight, magma glow and soft shadows, day and night, weather, water and glowi
 
 [b]Day and night:[/b] in fortress mode a full cycle takes about 1.4 real minutes at 100 FPS (2.8 at 50 FPS). For longer days and other settings type [i]gui/dflight[/i] in DFHack (35 days is about 7 minutes).
 
+[b]New in 0.15:[/b] a control panel for every light. Click a light to rename it (with the quill), switch it on or off, change its intensity and size, change its colour (green needs a copper bar, blue an iron bar, red a tin bar, amber is free), or reset it. It works on lights you have already built, so no new world is needed. The settings are saved with the world.
+
 [b]New in 0.14:[/b] a red tin torch (a torch and a tin bar), and wall torches for the wood, copper, iron and tin torches, on all four wall sides. They are in Build, Lighting, and need a newly generated world.
 
 [b]New in 0.13:[/b] works with DFHack 53.17-r2.

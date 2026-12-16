@@ -44,6 +44,10 @@ Some scenes were set up by script to show an effect.
 ![Wall torches in four colours](docs/screenshots/wall-torches.jpg)
 
 **Lighting menu:** all 22 lights have their own category in the Build menu.
+
+**Light panel:** click any light to rename it, switch it on or off, change its intensity and size, or change its colour for one metal bar (copper for green, iron for blue, tin for red; amber is free). It works on lights you have already built.
+
+![Light panel](docs/screenshots/light-panel.jpg)
 ![Lighting category in the Build menu](docs/screenshots/lighting-menu.jpg)
 
 **Coloured torches:** wood burns amber, a copper bar green and an iron bar blue. Below them, the two chandeliers.
