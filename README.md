@@ -12,6 +12,7 @@ Dynamic lighting for Dwarf Fortress, as a DFHack plugin (53.18-r1). MIT licence.
 - Day/night cycle with seasons and sun shadows, also from trees and buildings on lower levels
 - Rain, snow, fog, cloud shadows, fireflies and animated water
 - Bioluminescent caverns: each fungus tree its own colour, breathing slowly, with drifting spores
+- Optional (off by default): torchlight that follows non-dwarf visitors in the dark while your fort has a spare torch. It is only a light: visitors do not actually carry a torch. `dflight visitors on` turns it on.
 
 **Settings window:** type `gui/dflight` in the DFHack console.
 

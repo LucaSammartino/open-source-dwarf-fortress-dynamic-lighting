@@ -54,7 +54,7 @@ tested there, and the Workshop mod is Windows only.
     dflight fog on|off                outdoor fog and local mist (default on)
     dflight fireflies on|off          warm-season fireflies (default on)
     dflight water on|off              water tint, ripples, and shimmer (default on)
-    dflight visitors on|off           visitor torches (default off)
+    dflight visitors on|off           torchlight around visitors (default off, display only)
     dflight burnout on|off|<days>     torch lifetime (default off, on uses 7, 0 off)
     dflight fixtures                 count fixtures by status
     dflight test                     toggle the alignment test pattern
@@ -221,9 +221,16 @@ Fixtures cast no shadows themselves. The flicker, and a wall torch's glow
 sitting towards its wall, need `dflight glow`; the tile lighting is steady and
 centred on the tile.
 
-With visitor torches enabled, eligible non-dwarven visitors cast torchlight if
-the fort has a spare torch and they are underground in darkness or outdoors
-during the lighting cycle's night. With burnout enabled, standing and wall
+With visitor torchlight enabled (`dflight visitors on`, off by default),
+eligible non-dwarven visitors are lit by a torch-sized light that follows them,
+as long as the fort has at least one spare torch (a Dynamic Lighting torch that
+is not forbidden, owned or in use; torches in stockpile bins count) and they
+are underground in darkness or outdoors during the lighting cycle's night.
+This is a display effect only: visitors do not pick up, hold or carry a torch,
+the torch stays in your stock, and their sprites and behaviour do not change.
+The spare torch is just the condition that the fort has made torches. Visitors
+who are dwarves, citizens, hostile or good at seeing in the dark are left out.
+With burnout enabled, standing and wall
 torches go dark when their lifetime expires. After at least one game day a
 fixture can relight by consuming a spare torch from fort stock. Torch ages are
 stored with the fortress site. Chandeliers burn indefinitely.

@@ -20,6 +20,8 @@ Torchlight, magma glow and soft shadows, day and night, weather, water and glowi
 [*][url=https://steamcommunity.com/sharedfiles/filedetails/?id=3840624974]Adventure Mode - First Person[/url]: the lighting switches off in the 3D view and returns on the normal map.
 [/list]
 
+[b]Visitors (optional, off by default):[/b] type [i]dflight visitors on[/i] in DFHack and non-dwarf visitors are lit by a torch-sized light while they are in the dark, as long as your fort has a spare torch. It is only a light that follows them: they do not actually pick up or carry a torch, and nothing is taken from your stock.
+
 [b]Use:[/b] install DFHack, subscribe, start the game. Tick the mod at world creation only for buildable torches and chandeliers. After a DFHack update the lighting stays off until the mod is updated.
 
 [url=https://www.youtube.com/watch?v=kMJy_BYEwpc]Video[/url] | [url=https://github.com/LucaSammartino/open-source-dwarf-fortress-dynamic-lighting]Source and bug reports[/url]
