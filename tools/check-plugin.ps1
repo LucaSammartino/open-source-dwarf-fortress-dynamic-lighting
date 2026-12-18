@@ -6,7 +6,7 @@ $root = Split-Path $PSScriptRoot
 [xml]$xml = Get-Content -LiteralPath $Project -Raw
 $release = ($xml.Project.ItemDefinitionGroup | Where-Object Condition -Match 'Release\|x64').ClCompile
 if (!$release -or $release.LanguageStandard -ne 'stdcpp20') {
-    throw 'Expected the DFHack 53.17-r2 x64 Release project'
+    throw 'Expected the DFHack 53.18-r1 x64 Release project'
 }
 $flags = @('/nologo','/Zs','/EHsc','/MD','/W3','/WX','/std:c++20')
 $flags += $release.AdditionalOptions.Split(' ') | Where-Object { $_ -like '/*' }

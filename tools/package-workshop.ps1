@@ -2,7 +2,7 @@
 #   powershell -ExecutionPolicy Bypass -File tools\package-workshop.ps1 -Dll <path to dflight.plug.dll>
 param(
     [Parameter(Mandatory)][string]$Dll,
-    [string]$DFHackVersion = '53.17-r2'
+    [string]$DFHackVersion = '53.18-r1'
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot

@@ -15,7 +15,7 @@ local function exists(path) return read(path) ~= nil end
 local calls, errors = {}, {}
 dfhack = {
     getOSType=function() return 'windows' end,
-    getDFHackVersion=function() return '53.17-r2' end,
+    getDFHackVersion=function() return '53.18-r1' end,
     getHackPath=function() return target end,
     run_command_silent=function(action, name)
         assert(name == 'dflight')

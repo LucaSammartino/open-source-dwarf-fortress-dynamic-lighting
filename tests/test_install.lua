@@ -8,7 +8,7 @@ local sprite = hack..'/data/dflight/chandelier.png'
 local function check(fault)
     local disk, commands, errors, success, writes = {}, {}, {}, 0, 0
     disk[source..'/info.txt'] = '[ID:df_lighting_fixtures][NUMERIC_VERSION:4]'
-    disk[plugin..'manifest.txt'] = fault == 'version' and 'dfhack=other' or 'dfhack=53.17-r2\r\n'
+    disk[plugin..'manifest.txt'] = fault == 'version' and 'dfhack=other' or 'dfhack=53.18-r1\r\n'
     disk[plugin..'win64/dflight.plug.dll'] = 'new dll'
     disk[plugin..'data/chandelier.png'] = 'new sprite'
     disk[plugin..'../scripts_modinstalled/gui/dflight.lua'] = 'new window'
@@ -38,7 +38,7 @@ local function check(fault)
     local env = setmetatable({
         dfhack={
             filesystem=fs, getOSType=function() return 'windows' end,
-            getDFHackVersion=function() return '53.17-r2' end, getHackPath=function() return hack end,
+            getDFHackVersion=function() return '53.18-r1' end, getHackPath=function() return hack end,
             printerr=function(msg) table.insert(errors, msg) end,
             run_command_silent=function(cmd, name)
                 assert(name == 'dflight')
