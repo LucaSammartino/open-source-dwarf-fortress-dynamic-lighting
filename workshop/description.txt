@@ -4,6 +4,8 @@ Torchlight, magma glow and soft shadows, day and night, weather, water and glowi
 
 [b]Day and night:[/b] in fortress mode a full cycle takes about 1.4 real minutes at 100 FPS (2.8 at 50 FPS). For longer days and other settings type [i]gui/dflight[/i] in DFHack (35 days is about 7 minutes).
 
+[b]New in 0.18:[/b] switching the lighting off no longer drops the torches and chandeliers into the Workshops menu. They stay in Build, Lighting.
+
 [b]New in 0.17:[/b] eight torch colours. Each colour has its own flame and its own stand or wall bracket: amber (the usual torch, free), green vine (copper bar), blue spear (iron), red brazier (tin), yellow sun ring (gold), cyan lantern (zinc), purple crescent (nickel) and white altar (silver). Chandeliers can take the same colours and are now amber by default. Switched-off lights show no flame. It works on lights you have already built, so no new world is needed.
 
 [b]New in 0.16:[/b] works with Dwarf Fortress 53.18 and DFHack 53.18-r1.

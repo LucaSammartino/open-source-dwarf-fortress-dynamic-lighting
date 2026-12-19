@@ -488,6 +488,19 @@ struct fortress_hook : df::viewscreen_dwarfmodest {
 IMPLEMENT_VMETHOD_INTERPOSE_PRIO(fortress_hook, feed, -100);
 IMPLEMENT_VMETHOD_INTERPOSE_PRIO(fortress_hook, render, -100);
 
+// Installed for as long as the plugin is loaded, enabled or not: the lights stay
+// buildable while the lighting is off, so they keep their own build menu. DFHack
+// does not call plugin_onupdate for a disabled plugin.
+struct menu_hook : df::viewscreen_dwarfmodest {
+    typedef df::viewscreen_dwarfmodest interpose_base;
+
+    DEFINE_VMETHOD_INTERPOSE(void, logic, ()) {
+        INTERPOSE_NEXT(logic)();
+        icons::update(Core::getInstance().getConsole());
+    }
+};
+IMPLEMENT_VMETHOD_INTERPOSE(menu_hook, logic);
+
 // ---- Drawing (render thread) -----------------------------------------------
 
 SDL_Vertex vertex(float x, float y, const light::Rgb &c) {
@@ -922,7 +935,6 @@ bool set_hook(color_ostream &out, bool enable) {
     if (enable) {
         glow_failed = false;
     } else {
-        icons::disable();
         release_render(false);
         stop_worker();
     }
@@ -1279,6 +1291,9 @@ DFhackCExport command_result plugin_init(color_ostream &out, std::vector<PluginC
         out.print("dflight: Workshop source missing or invalid. Lighting is off. Check your subscription or use enable dflight.\n");
     else if (config.enabled)
         set_hook(out, true);
+    // Last, so a failed load leaves no hook behind.
+    if (!INTERPOSE_HOOK(menu_hook, logic).apply(true))
+        out.printerr("dflight: could not install the build menu hook\n");
     return CR_OK;
 }
 
@@ -1332,7 +1347,6 @@ DFhackCExport command_result plugin_onupdate(color_ostream &out) {
             failure_reported = true;
         }
         build_failed = false;
-        icons::update(out);
     }
     // Redraw real-time effects even when the game clock is stopped.
     if (is_enabled && !test_pattern && !map_replaced) {
@@ -1374,7 +1388,7 @@ DFhackCExport command_result plugin_onstatechange(color_ostream &, state_change_
 
 DFhackCExport command_result plugin_shutdown(color_ostream &out) {
     flames::restore();
-    if (!set_hook(out, false))
+    if (!set_hook(out, false) || !INTERPOSE_HOOK(menu_hook, logic).apply(false))
         return CR_FAILURE;
     icons::disable();
     gameplay::reset_site();
