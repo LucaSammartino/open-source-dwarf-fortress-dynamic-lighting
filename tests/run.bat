@@ -15,7 +15,7 @@ if not "%~1"=="" (
     if errorlevel 1 exit /b 1
     exit /b 0
 )
-for %%T in (test_light test_sky test_gameplay test_precip test_clouds test_water test_worker) do (
+for %%T in (test_light test_sky test_gameplay test_flames test_precip test_clouds test_water test_worker) do (
     call :one %%T
     if errorlevel 1 exit /b 1
 )

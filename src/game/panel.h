@@ -34,9 +34,11 @@ package.preload['plugins.dflight'] = function()
         overlay_onupdate_max_freq_seconds=0,
     }
 
-    local names = {'Amber','Green','Blue','Red'}
-    local bars = {'free','copper','iron','tin'}
-    local pens = {COLOR_YELLOW,COLOR_LIGHTGREEN,COLOR_LIGHTCYAN,COLOR_LIGHTRED}
+    local names = {'Amber','Green','Blue','Red','Warm white','Yellow','Cyan','Purple','White'}
+    local bars = {'free','copper','iron','tin','','gold','zinc','nickel','silver'}
+    local pens = {COLOR_YELLOW,COLOR_LIGHTGREEN,COLOR_LIGHTCYAN,COLOR_LIGHTRED,
+                  COLOR_WHITE,COLOR_YELLOW,COLOR_LIGHTCYAN,COLOR_LIGHTMAGENTA,COLOR_WHITE}
+    local order = {1,4,6,2,7,3,8,9}
     -- The native sheet is not a widget container. Check its 61-cell frame
     -- and the Tasks and Add labels before covering anything. Border tiles
     -- are neighbours in the native tilesheet; texture IDs vary by load.
@@ -102,7 +104,7 @@ package.preload['plugins.dflight'] = function()
     end
 
     local function needs(d, i)
-        return i >= 2 and i <= 4 and i ~= d.colour
+        return i >= 2 and i <= 9 and i ~= 5 and i ~= d.colour
     end
 
     local function reset_label(d)
@@ -131,7 +133,7 @@ package.preload['plugins.dflight'] = function()
         dc:seek(left,top):string('Light',COLOR_WHITE)
         button(left+7,top,d.on and '[ On  ]' or '[ Off ]',
                d.on and COLOR_LIGHTGREEN or COLOR_LIGHTRED,'toggle')
-        if full or d.colour == 5 then
+        if full then
             dc:seek(left+17,top):string(names[d.colour] or 'Warm white',pens[d.colour] or COLOR_WHITE)
         end
         local reset = reset_label(d)
@@ -153,29 +155,27 @@ package.preload['plugins.dflight'] = function()
         local heading = 4*gap+3
         if full then
             rule(heading-2)
-            dc:seek(left,heading):string('Colour',COLOR_WHITE)
-            dc:seek(22,heading):string('Cost',COLOR_WHITE)
-            dc:seek(44,heading):string('Status',COLOR_WHITE)
+            dc:seek(left,heading):string('Colour / cost / status',COLOR_WHITE)
         end
-        for i=1,4 do
+        for row,i in ipairs(order) do
             local current = d.colour == i
             local cost = i == 1 and 'Free' or '1 '..bars[i]..' bar'
             local missing = needs(d,i) and not self.stock[i]
             local mark = current and '* ' or '  '
-            local x,y,label
-            if full then
-                x,y = left,heading+i*gap
-                local status = current and 'Current' or missing and 'No spare bar' or 'Available'
-                label = ('%s%-17s%-22s%s'):format(mark,names[i],cost,status)
-            else
-                x,y = 1+26*((i-1)%2), 5+(i-1)//2
-                label = ('%s%-6s %s'):format(mark,names[i],
-                    current and 'Current' or missing and 'No spare '..bars[i] or cost)
-            end
+            -- Column-major spectrum: read down the left, then the right.
+            local col, line = (row-1)//4, (row-1)%4
+            local x = left+26*col
+            local y = full and heading+2+line*math.max(2,gap) or 4+line
+            local label = ('%s%-6s %s'):format(mark,names[i],
+                full and cost or current and 'Current' or missing and 'No spare '..bars[i] or cost)
             button(x,y,label,missing and COLOR_GREY or pens[i],'colour',i)
+            if full then
+                dc:seek(x+2,y+1):string(current and 'Current' or missing and 'No spare '..bars[i] or 'Available',
+                                       COLOR_GREY)
+            end
         end
         local msg = self.message and dfhack.getTickCount() < self.until_ms and self.message
-        local footer = full and heading+5*gap+1 or 8
+        local footer = full and heading+4*math.max(2,gap)+3 or 8
         if full then rule(footer-2) end
         dc:seek(left,footer):string(msg or 'Costs 1 bar. Amber is free. No refunds.',
                                     msg and COLOR_YELLOW or COLOR_GREY)

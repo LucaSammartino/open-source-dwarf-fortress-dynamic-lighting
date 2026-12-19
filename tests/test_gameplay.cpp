@@ -42,7 +42,13 @@ void test_controls() {
     for (int k = 0; k < KINDS; ++k) {
         const auto kind = static_cast<Kind>(k);
         auto state = defaults(kind);
-        check(adjusted(kind, state) == emitter(kind), "No record preserves the exact original light");
+        const bool lamp = kind == CHANDELIER || kind == IRON_CHANDELIER;
+        auto original = emitter(kind);
+        if (lamp) { // chandeliers deliberately start amber, tinted like every other colour
+            original.color = light::scaled(light::AMBER, 0.90f);
+            original.source = light::Source::TintedCandle;
+        }
+        check(adjusted(kind, state) == original, "Default controls give the intended starting light");
         state.on = false;
         std::vector<light::Cell> cells(1);
         cells[0].emitter = adjusted(kind, state);
@@ -50,8 +56,24 @@ void test_controls() {
               light::solve(1,1,cells,light::Rgb{})[0] == light::Rgb{}, "Off skips tile and glow lights");
     }
     check(!parse_controls(0,1,100,100,0) && !parse_controls(1,-1,100,100,1) &&
-          !parse_controls(1,1,-1,100,1) && !parse_controls(1,1,100,100,5),
+          !parse_controls(1,1,-1,100,1) && !parse_controls(1,1,100,100,9),
           "Reject unknown, incomplete and corrupt records");
+    const char *metals[] = {"", "COPPER", "IRON", "TIN", "", "GOLD", "ZINC", "NICKEL", "SILVER"};
+    for (int c=0; c<=8; ++c) {
+        auto saved = parse_controls(1,0,70,130,c);
+        check(saved && static_cast<int>(saved->colour)==c && !saved->on &&
+              saved->intensity==70 && saved->size==130, "Version 1 old and new records round trip");
+        const auto colour = static_cast<Colour>(c);
+        check(std::string(METALS[c])==metals[c], "Each colour uses its own metal");
+        check(needs_bar(Colour::Amber,colour)==(c!=0 && c!=4) &&
+              !needs_bar(colour,colour) && !needs_bar(colour,Colour::Amber), "Colour costs and no refunds");
+        check(needs_bar(colour,defaults(COPPER_TORCH).colour)==(c!=1), "Reset to metal requires payment");
+        auto stand = adjusted(STAND,{true,100,100,colour});
+        auto wall = adjusted(WALL_N,{true,100,100,colour});
+        auto candle = adjusted(CHANDELIER,{true,100,100,colour});
+        if (c!=4) check(stand.color==wall.color && candle.color==light::scaled(stand.color,0.90f) &&
+              candle.source==light::Source::TintedCandle, "All colours tint walls and chandeliers equally");
+    }
     auto low = parse_controls(1,0,1,22,2);
     auto high = parse_controls(1,1,199,999,3);
     check(low && !low->on && low->size == 40 && low->intensity == 10 &&
@@ -67,9 +89,9 @@ void test_controls() {
     e = adjusted(WALL_W, *high);
     check(e.radius == 12 && e.dx == -WALL_OFFSET && near(e.color.r,1.5f) &&
           near(e.color.g,RED.g*1.5f), "Size and intensity preserve direction");
-    check(!needs_bar(Colour::Green, defaults(CHANDELIER).colour) &&
-          !(adjusted(CHANDELIER, Controls{}).color == emitter(CHANDELIER).color),
-          "Amber differs from the chandelier's original warm white");
+    check(defaults(CHANDELIER).colour == Colour::Amber && defaults(IRON_CHANDELIER).colour == Colour::Amber &&
+          defaults(STAND).colour == Colour::Amber && !needs_bar(Colour::Green, defaults(CHANDELIER).colour),
+          "Torches and chandeliers all start amber, and resetting to amber is free");
     e = adjusted(CHANDELIER, *high);
     auto lamp = glow::build(1,1,cells,0,0).lights.at(0);
     check(lamp.candle && lamp.radius == 16 && near(lamp.intensity,0.9f) &&

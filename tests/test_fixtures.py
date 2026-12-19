@@ -24,6 +24,12 @@ def check_art(shipped, fresh):
 
 def check_codes(package):
     header = (Path(__file__).resolve().parents[1] / 'src/fixtures.h').read_text()
+    # The panel adds colours without adding construction raws or runtime files.
+    enum = re.search(r'enum class Colour \{([^}]+)', header)[1]
+    expected = dict(Amber=0, Green=1, Blue=2, Red=3, WarmWhite=4, Yellow=5, Cyan=6, Purple=7, White=8)
+    assert {k: int(v) for k, v in re.findall(r'(\w+)=(\d+)', enum)} == expected
+    metals = re.search(r'METALS\[\] = \{([^}]+)', header)[1]
+    assert re.findall(r'"([^" ]*)"', metals) == ['', 'COPPER', 'IRON', 'TIN', '', 'GOLD', 'ZINC', 'NICKEL', 'SILVER']
     codes = sorted(re.findall(r'\{\s*"(DFL_[A-Z_]+)"', header))
     icons = sorted(p.stem for p in (package / 'plugin/data/icons').glob('*.png'))
     if len(codes) != 22 or sorted(codes + ['DFL_LIGHTING']) != icons:

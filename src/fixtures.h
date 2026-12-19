@@ -20,6 +20,11 @@ constexpr float WALL_OFFSET = 0.35f;
 
 constexpr light::Rgb GREEN{0.14f, 1.0f, 0.52f};
 constexpr light::Rgb BLUE{0.21f, 0.55f, 1.0f};
+constexpr light::Rgb YELLOW{0.85f, 0.95f, 0.08f};
+constexpr light::Rgb CYAN{0.06f, 0.90f, 0.95f};
+constexpr light::Rgb PURPLE{1.0f, 0.10f, 0.95f};
+constexpr light::Rgb WHITE{0.82f, 0.85f, 0.90f};
+
 constexpr light::Rgb RED{1.0f, 0.075f, 0.12f};
 
 // North is towards smaller y. The support check and the glow use the same side.
@@ -88,10 +93,11 @@ inline light::Emitter emitter(Kind kind) {
             wall.dx * WALL_OFFSET, wall.dy * WALL_OFFSET};
 }
 
-// Stored as integers in the site's per-building records. Both chandeliers
-// start with the original warm white, independent of their construction metal.
-enum class Colour { Amber, Green, Blue, Red, WarmWhite };
-constexpr const char *METALS[] = {"", "COPPER", "IRON", "TIN"};
+// Stored as integers in the site's per-building records. Every light starts amber
+// (chandeliers included). WarmWhite is the original chandelier colour, kept only so
+// old records keep their number; it can no longer be chosen and reverts to the default.
+enum class Colour { Amber=0, Green=1, Blue=2, Red=3, WarmWhite=4, Yellow=5, Cyan=6, Purple=7, White=8 };
+constexpr const char *METALS[] = {"", "COPPER", "IRON", "TIN", "", "GOLD", "ZINC", "NICKEL", "SILVER"};
 
 struct Controls {
     bool on = true;
@@ -102,14 +108,14 @@ struct Controls {
 
 inline Controls defaults(Kind kind) {
     if (kind == CHANDELIER || kind == IRON_CHANDELIER)
-        return {true, 100, 100, Colour::WarmWhite};
+        return {true, 100, 100, Colour::Amber};
     const auto rgb = emitter(kind).color;
     return {true, 100, 100, rgb == GREEN ? Colour::Green : rgb == BLUE ? Colour::Blue :
                             rgb == RED ? Colour::Red : Colour::Amber};
 }
 
 inline std::optional<Controls> parse_controls(int version, int on, int intensity, int size, int colour) {
-    if (version != 1 || (on != 0 && on != 1) || colour < 0 || colour > static_cast<int>(Colour::WarmWhite) ||
+    if (version != 1 || (on != 0 && on != 1) || colour < 0 || colour > static_cast<int>(Colour::White) ||
         intensity < 0 || size < 0)
         return std::nullopt;
     return Controls{on != 0, std::clamp(intensity, 10, 150), std::clamp(size, 40, 200),
@@ -129,7 +135,7 @@ inline light::Emitter adjusted(Kind kind, const Controls &settings) {
         return {};
     auto e = emitter(kind);
     const bool chandelier = e.source == light::Source::Candle;
-    const light::Rgb colours[] = {light::AMBER, GREEN, BLUE, RED, e.color};
+    const light::Rgb colours[] = {light::AMBER, GREEN, BLUE, RED, e.color, YELLOW, CYAN, PURPLE, WHITE};
     e.color = colours[static_cast<int>(settings.colour)];
     if (chandelier && settings.colour != Colour::WarmWhite) {
         e.color = light::scaled(e.color, 0.90f);

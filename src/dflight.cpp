@@ -33,6 +33,9 @@
 #include "clouds_sdl.h"
 #include "compose.h"
 #include "fixtures.h"
+#include "flames.h"
+#include "flame_logic.h"
+#include <SDL_surface.h>
 #include "gameplay.h"
 #include "glow.h"
 #include "glow_d3d9.h"
@@ -144,7 +147,8 @@ std::optional<sky::Weather> weather_override;
 // Render thread only. The texture belongs to the SDL renderer that made it.
 struct Sprite {
     SDL_Renderer *owner = nullptr;
-    SDL_Texture *texture = nullptr; // null with an owner: loading failed
+    SDL_Texture *textures[10] = {};
+    bool attempted[10] = {};
 } sprite;
 
 // Core thread only.
@@ -266,8 +270,8 @@ void release_resources() {
 #ifdef _WIN32
     d3d9_failed_renderer = nullptr;
 #endif
-    if (sprite.texture && target == sprite.owner)
-        destroy_texture(sprite.texture);
+    if (target == sprite.owner)
+        for (auto *texture : sprite.textures) if (texture) destroy_texture(texture);
     sprite = {};
 }
 
@@ -450,7 +454,9 @@ struct fortress_hook : df::viewscreen_dwarfmodest {
         // While a zoom waits for the viewport to be resized, DF returns without
         // drawing the map, so the previous frame still describes the picture.
         const bool reshaping = gps->main_thread_requesting_reshape;
+        flames::restore();
         INTERPOSE_NEXT(render)(tick);
+        flames::update();
         const auto *vp = gps->main_viewport;
         if (reshaping || gps->main_thread_requesting_reshape || !map_loaded || !vp ||
             Core::getInstance().isRenderThread())
@@ -709,30 +715,35 @@ void draw_glow(SDL_Renderer *target, const overlay::Viewport &view, const Snapsh
 }
 
 // Loads the sprite for this renderer on first use; null if that failed.
-SDL_Texture *chandelier_texture(SDL_Renderer *target) {
-    if (sprite.owner == target)
-        return sprite.texture;
-    sprite = {target, nullptr}; // a former renderer took its texture with it
+SDL_Texture *chandelier_texture(SDL_Renderer *target, int colour) {
+    if (sprite.owner != target) sprite = {target};
+    if (sprite.attempted[colour]) return sprite.textures[colour];
+    sprite.attempted[colour] = true;
     if (SDL_Surface *surface = DFSDL::DFIMG_Load(chandelier_path.c_str())) {
-        sprite.texture = create_texture(target, surface);
+        // The authored atlas gives flame pixels alpha 240 exclusively. Keep
+        // wax, rim, chain and pans byte-for-byte identical, including alpha.
+        auto *format_surface = DFSDL::DFSDL_CreateRGBSurfaceWithFormat(0,1,1,32,SDL_PIXELFORMAT_RGBA32);
+        auto *copy = format_surface ? DFSDL::DFSDL_ConvertSurface(surface,format_surface->format,0) : nullptr;
+        if (format_surface) DFSDL::DFSDL_FreeSurface(format_surface);
+        if (copy) {
+            for (int y=0;y<copy->h;++y) for (int x=0;x<copy->w;++x) {
+                auto *p = reinterpret_cast<std::uint32_t*>(static_cast<unsigned char*>(copy->pixels)+y*copy->pitch)+x;
+                if ((*p>>24)==240) *p=flames::paint(*p,colour);
+            }
+            sprite.textures[colour] = create_texture(target, copy);
+            DFSDL::DFSDL_FreeSurface(copy);
+        }
         DFSDL::DFSDL_FreeSurface(surface);
     }
-    if (sprite.texture) {
-        set_texture_blend(sprite.texture, SDL_BLENDMODE_BLEND);
-    } else {
-        std::lock_guard<std::mutex> lock(glow_error_mutex);
-        sprite_error = chandelier_path;
-    }
-    return sprite.texture;
+    if (sprite.textures[colour]) set_texture_blend(sprite.textures[colour], SDL_BLENDMODE_BLEND);
+    else { std::lock_guard<std::mutex> lock(glow_error_mutex); sprite_error=chandelier_path; }
+    return sprite.textures[colour];
 }
 
 // Chandeliers hang above everything on the map, so they are drawn here, over the
 // units and the lighting, rather than as building graphics.
 void draw_chandeliers(SDL_Renderer *target, const overlay::Viewport &view, const Snapshot &s) {
     if (s.chandeliers.empty())
-        return;
-    SDL_Texture *texture = chandelier_texture(target);
-    if (!texture)
         return;
     const int tile_px = view.tile_px;
     SDL_Rect clip{view.screen_x, view.screen_y, view.w * tile_px, view.h * tile_px};
@@ -751,7 +762,9 @@ void draw_chandeliers(SDL_Renderer *target, const overlay::Viewport &view, const
     }
     if (set_clip_rect(target, &clip) != 0)
         return;
-    for (const auto &[x, y, iron] : s.chandeliers) {
+    for (const auto &[x, y, iron, colour] : s.chandeliers) {
+        SDL_Texture *texture = chandelier_texture(target, colour);
+        if (!texture) continue;
         // Two tiles each way, centred on its tile.
         const SDL_Rect dst{
             view.pixel_x(x) - tile_px / 2,
@@ -1184,7 +1197,7 @@ int lightPanel(lua_State *L) {
                 next.intensity = static_cast<int>(value);
             else if (op == "size" && value >= 40 && value <= 200)
                 next.size = static_cast<int>(value);
-            else if (op == "colour" && value >= 1 && value <= 4)
+            else if (op == "colour" && value >= 1 && value <= 9 && value != 5)
                 next.colour = static_cast<fixtures::Colour>(value - 1);
             else
                 return 0;
@@ -1194,9 +1207,10 @@ int lightPanel(lua_State *L) {
             invalidate_lighting();
             request_redraw();
         } else {
+            static const char *missing[] = {"", "No spare copper", "No spare iron", "No spare tin", "",
+                "No spare gold", "No spare zinc", "No spare nickel", "No spare silver"};
             error = fixtures::needs_bar(current.colour, next.colour)
-                ? "No spare bar. Check jobs, owners and forbids."
-                : "Could not save light settings.";
+                ? missing[static_cast<int>(next.colour)] : "Could not save light settings.";
         }
     }
     lua_newtable(L);
@@ -1211,7 +1225,7 @@ int lightPanel(lua_State *L) {
     }
     if (op == "stock") {
         lua_newtable(L);
-        for (int i = 1; i <= 3; ++i) {
+        for (int i = 1; i <= static_cast<int>(fixtures::Colour::White); ++i) {
             lua_pushboolean(L, gameplay::has_bar(static_cast<fixtures::Colour>(i)));
             lua_rawseti(L, -2, i+1);
         }
@@ -1269,6 +1283,7 @@ DFhackCExport command_result plugin_init(color_ostream &out, std::vector<PluginC
 }
 
 DFhackCExport command_result plugin_enable(color_ostream &out, bool enable) {
+    flames::restore();
     const bool was_enabled = is_enabled;
     if (!set_hook(out, enable))
         return CR_FAILURE;
@@ -1358,6 +1373,7 @@ DFhackCExport command_result plugin_onstatechange(color_ostream &, state_change_
 }
 
 DFhackCExport command_result plugin_shutdown(color_ostream &out) {
+    flames::restore();
     if (!set_hook(out, false))
         return CR_FAILURE;
     icons::disable();

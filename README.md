@@ -46,9 +46,25 @@ Some scenes were set up by script to show an effect.
 
 **Lighting menu:** all 22 lights have their own category in the Build menu.
 
-**Light panel:** click any light to rename it, switch it on or off, change its intensity and size, or change its colour for one metal bar (copper for green, iron for blue, tin for red; amber is free). It works on lights you have already built.
+**Light panel:** click any light to rename it, switch it on or off, change its intensity and size, or change its colour for one metal bar (tin for red, gold for yellow, copper for green, zinc for cyan, iron for blue, nickel for purple, silver for white; amber is free). It works on lights you have already built.
 
 ![Light panel](docs/screenshots/light-panel.jpg)
+
+### Flame colours and torch designs
+
+The panel colour changes both the flame and the stand or wall bracket on existing
+wood, copper, iron and tin torches. Amber keeps each fixture's original drawing.
+Green has a twisting vine, blue a pointed silver holder, red a heavy brazier,
+yellow a solar ring, cyan a cage lantern, purple a crescent, and white a fluted altar.
+The shapes remain visible when switched off or burned out, with no flame.
+All four wall directions are supported. Chandeliers keep their shape and take the colour in their candle flames.
+No new world or building raws are needed for these panel-selected designs.
+
+![The eight torch colours and designs](docs/screenshots/torch-designs.png)
+
+Original pixel art is authored in `mod/make_designs.py` and embedded in the DLL;
+run `python mod/make_designs.py` after editing it. No additional runtime asset ships.
+
 ![Lighting category in the Build menu](docs/screenshots/lighting-menu.jpg)
 
 **Coloured torches:** wood burns amber, a copper bar green and an iron bar blue. Below them, the two chandeliers.

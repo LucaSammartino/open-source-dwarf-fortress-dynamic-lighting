@@ -394,7 +394,7 @@ int fixture_margin() {
 
 light::Emitter fixture_emitter(int id, fixtures::Kind kind) {
     const auto it = site.lights.find(id);
-    return it == site.lights.end() ? fixtures::emitter(kind) : fixtures::adjusted(kind, it->second);
+    return fixtures::adjusted(kind, it == site.lights.end() ? fixtures::defaults(kind) : it->second);
 }
 
 fixtures::Controls controls(int id, fixtures::Kind kind) {

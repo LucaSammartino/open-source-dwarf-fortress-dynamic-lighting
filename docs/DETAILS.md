@@ -210,8 +210,8 @@ immediately south of the wall. Smelt cassiterite for tin bars.
 | Green Wall Torch (N/S/E/W) | 1 torch and 1 copper bar | green | 6 |
 | Blue Wall Torch (N/S/E/W) | 1 torch and 1 iron bar | blue | 6 |
 | Red Wall Torch (N/S/E/W) | 1 torch and 1 tin bar | red | 6 |
-| Chandelier | 1 log | warm white | 8 |
-| Iron Chandelier | 1 log and 1 iron bar | warm white | 8 |
+| Chandelier | 1 log | amber | 8 |
+| Iron Chandelier | 1 log and 1 iron bar | amber | 8 |
 
 DF stores building definitions in the world. Create a new world with these
 raws for the extra recipes. Older worlds keep their original building codes,
@@ -260,18 +260,24 @@ the DFHack overlay with `overlay enable dflight.light` if needed.
   runs from 10% to 150%. **Size** runs from 40% to 200% of the radius in
   the table, rounded to whole tiles. Larger lights reach more tiles and
   cost more to draw.
-* Click a colour to apply it immediately. Amber is free. Green consumes
-  one copper bar, blue one iron bar and red one tin bar. No refunds.
+* Click a colour to apply it immediately. Amber is free. Red costs one tin bar, yellow one gold bar, green one
+  copper bar, cyan one zinc bar, blue one iron bar, purple (magenta) one
+  nickel bar and neutral white one silver bar. No refunds.
   The original construction materials stay in the building.
 * **Reset** turns the light on and restores both sliders and the original
   colour. The name stays. Returning to a different metal colour still costs
   its bar. If none is available, nothing changes. Both chandeliers reset to
-  their original warm white for free.
+  amber for free. Chandeliers saved with the old warm white now start amber too.
 
 A spare bar is a whole, single bar on a revealed tile, including one in
 an available bin. Reserved, forbidden, owned, carried and installed items
 do not count. The panel refreshes stock twice a second and checks it again
 on click. No hauling job or route check is involved.
+
+The colour table reads down the left column, then down the right.
+Saved colour IDs 0–4 retain their original meanings; yellow, cyan, purple
+and white use 5–8. Record version remains 1. Older worlds need only the
+new plugin to select these colours, with no new buildings or raws.
 
 The DLL supplies the overlay. DFHack stores overrides under
 `dflight/lights/<building id>` at the fortress site. Unchanged lights use
@@ -423,3 +429,53 @@ embark, then run:
 ## Research
 
 See [docs/research](research/README.md).
+
+## Colour-selected fixture textures
+
+Standing and wall torches use native viewport texture replacement in `game/flames.cpp`.
+The fortress render hook restores prior substitutions before DF renders, then substitutes
+copies of the building layers after DF has composed them. Main and all eight lower
+viewports are covered, including signposts seen through openings. Creature, item, cursor
+and interface layers are never touched. Native composition retains zoom, scroll, clipping
+and occlusion. Generated material textures are accepted only when their alpha silhouette
+matches the raw's built fixture; unrelated graphics are left alone.
+
+`mod/make_designs.py`, next to the original `make_art.py`, authors seven original designs:
+vine, pointed silver spear, heavy brazier, solar ring, cage lantern, crescent and marble
+altar (green, blue, red, yellow, cyan, purple, white). It generates `game/torch_designs.h`:
+7 colours x 5 mount directions x 2 burning states x 32x32 RGBA pixels. Flame coordinates
+are explicitly authored in each design, never inferred from body colours. Off tiles are
+rendered from the body alone, restoring its outline and any pixels behind the flame.
+`flame_logic.h` maps materials to a shared direction and colour/burning appearance key.
+The 20 torch kinds in FIXTURES (wood/copper/iron/tin, each standing and N/S/E/W) all use
+the selected design. Amber and legacy WarmWhite keep each kind's original frame; metal-native flames
+are translated back to amber using explicit authored flame pixels.
+`flame_masks.h` removes only its native flame when extinguished. That mask is generated
+by `python tools/generate-flame-masks.py` from the original art before wall enamel
+substitution. No raw IDs, construction recipes or persistence versions change.
+
+Texture creation and the single initial handle resolution happen only on the core thread,
+in a loaded map, outside reshape and post-init texture clear. Only newly created owned
+handles are resolved; overlay callbacks never look up handles. Reserved surfaces remain
+owned by DFHack until shutdown, with at most 512 generated copies per plugin lifetime.
+Every use validates slot bounds and surface identity; unavailable or stale slots fall
+back to native art. Content hashes identify copies across world loads. No viewport
+pointer survives a call. No new texture calls occur during world generation.
+
+There are at most 16 generated appearances per torch source (seven lit/off pairs,
+amber off, and amber lit for material raws with coloured flames), so 20 kinds need
+at most 320 slots for one source texture per kind. Additional material
+texture content variants share the same 512-entry cap. DFHack 53.18-r1 reserves 10,000
+slots globally; the plugin also loads 23 menu icons. Other plugins can consume that
+shared reserve; safe fallback and slot checks remain necessary. No handles or texture
+positions are serialized. A full plugin unload retains DFHack-owned surfaces until
+process shutdown, so repeated unload/reload cycles may consume additional slots.
+
+The generated header is compiled into the existing DLL. Workshop packaging needs no
+new runtime file. Regenerate it with `python mod/make_designs.py`; validate with
+`python tests/test_designs.py` and `tests/run.bat`.
+
+Chandeliers retain their existing render-thread SDL sprite path and clipping; a per-colour
+atlas cache changes only the source atlas's exclusive flame alpha (240). Wax, frame and
+chains are unchanged. Atlas textures are released through the existing render-thread
+cleanup and rebuilt for a new renderer. Above-level visibility remains existing behaviour.

@@ -25,6 +25,7 @@
 #include "df/world.h"
 
 #include "map_reader.h"
+#include "flame_logic.h"
 #include "gameplay.h"
 #include "steady_sky.h"
 
@@ -592,7 +593,8 @@ void add_fixtures(std::vector<light::Cell> &cells, const Area &s,
         if (!c || c->hidden)
             return;
         if (chandeliers && (kind == fixtures::CHANDELIER || kind == fixtures::IRON_CHANDELIER))
-            chandeliers->push_back({x, y, kind == fixtures::IRON_CHANDELIER});
+            chandeliers->push_back({x, y, kind == fixtures::IRON_CHANDELIER,
+                gameplay::controls(id, kind).on ? static_cast<int>(gameplay::controls(id, kind).colour) : flames::OFF});
         if (c->emitter.radius == 0)
             c->emitter = gameplay::fixture_emitter(id, kind);
     };

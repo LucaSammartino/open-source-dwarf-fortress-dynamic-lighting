@@ -6,6 +6,7 @@ set(DFLIGHT_DIRS src src/light src/glow src/sky src/weather src/game)
 dfhack_plugin(dflight
     src/dflight.cpp
     src/game/gameplay.cpp
+    src/game/flames.cpp
     src/game/icons.cpp
     src/game/map_reader.cpp
     src/glow/glow_d3d9.cpp

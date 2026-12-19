@@ -27,8 +27,9 @@ namespace compose {
 struct Chandelier {
     int x, y;
     bool iron;
+    int colour = 0;
     bool operator==(const Chandelier &o) const {
-        return x == o.x && y == o.y && iron == o.iron;
+        return x == o.x && y == o.y && iron == o.iron && colour == o.colour;
     }
 };
 
