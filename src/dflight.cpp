@@ -146,6 +146,7 @@ std::string chandelier_path; // set once in plugin_init
 std::filesystem::path config_path;
 settings::Values config;
 std::optional<double> time_override;
+std::optional<int> moonphase_override;
 std::optional<sky::Weather> weather_override;
 
 // Render thread only. The texture belongs to the SDL renderer that made it.
@@ -176,6 +177,7 @@ constexpr auto UPDATE_INTERVAL = std::chrono::milliseconds(100);
 // read it now and then.
 constexpr auto PAUSED_INTERVAL = std::chrono::milliseconds(1000);
 std::int64_t last_tick = -1;
+std::optional<int> last_moon_phase;
 
 // Core thread only; made on first use, destroyed (and joined) on disable. A plain
 // pointer, so that process exit runs no destructor for a thread already gone.
@@ -429,13 +431,16 @@ void update_lighting() {
     publish_finished(view);
     const auto now = std::chrono::steady_clock::now();
     const auto tick = map_reader::game_tick();
-    const bool still = DF_GLOBAL_VALUE(pause_state, false) && tick == last_tick;
+    const auto phase = moonphase_override ? moonphase_override : map_reader::moon_phase();
+    const bool still = DF_GLOBAL_VALUE(pause_state, false) && tick == last_tick &&
+                       phase == last_moon_phase;
     if (!dirty && view == last_view &&
         now - last_update < (still ? PAUSED_INTERVAL : UPDATE_INTERVAL))
         return;
     last_view = view;
     last_update = now;
     last_tick = tick;
+    last_moon_phase = phase;
     dirty = false;
 
     if (!worker)
@@ -443,8 +448,8 @@ void update_lighting() {
     auto effective = config;
     effective.rain = draw_rain();
     effective.shadows &= sdl_shadows_ready;
-    const map_reader::Inputs inputs{effective, test_lights, other_lights, time_override, weather_override,
-        epoch, input_revision, tick, glow_on && !glow_failed, sdl_water_ready,
+    const map_reader::Inputs inputs{effective, test_lights, other_lights, time_override, phase,
+        weather_override, epoch, input_revision, tick, glow_on && !glow_failed, sdl_water_ready,
         sdl_precip_ready, sdl_clouds_ready, draw_fog()};
     const auto milliseconds_since = [](std::chrono::steady_clock::time_point start) {
         return std::chrono::duration<double, std::milli>(
@@ -1187,6 +1192,18 @@ command_result dflight(color_ostream &out, std::vector<std::string> &params) {
         request_redraw();
         return CR_OK;
     }
+    if (params.size() == 2 && params[0] == "moonphase") {
+        int phase;
+        if (params[1] == "auto")
+            moonphase_override.reset();
+        else if (parse_number(params[1], phase) && phase >= 0 && phase < sky::MOON_PHASES)
+            moonphase_override = phase;
+        else
+            return CR_WRONG_USAGE;
+        invalidate_lighting();
+        request_redraw();
+        return CR_OK;
+    }
     if (params.size() == 2 && params[0] == "weather") {
         using Kind = sky::WeatherKind;
         const auto &arg = params[1];
@@ -1217,6 +1234,13 @@ command_result dflight(color_ostream &out, std::vector<std::string> &params) {
               config.fungi ? "on" : "off",
               !config.shadows ? "off" : sdl_shadows_ready ? "on" : "unavailable",
               config.shadows && !config.daynight ? " (day/night off)" : "");
+    const auto phase = moonphase_override ? moonphase_override : map_reader::moon_phase();
+    const int effective_night = static_cast<int>(
+        std::lround(sky::moonlight(config.night / 100.0f, phase, config.moon) * 100.0f));
+    out.print("moon phases {}, night now {}%, moon phase {}{}\n",
+              config.moon ? "on" : "off", effective_night,
+              phase ? fmt::format("{}/{}", *phase, sky::MOON_PHASES - 1) : "unknown",
+              moonphase_override ? " (override)" : "");
     out.print("time {}, weather {}\n",
               time_override ? fmt::format("{}", *time_override) : "auto",
               weather_override ? sky::weather_name(weather_override->kind) : "auto");
@@ -1451,8 +1475,9 @@ DFhackCExport command_result plugin_init(color_ostream &out, std::vector<PluginC
     commands.push_back(PluginCommand(
         "dflight",
         "Map lighting. Usage: enable dflight; disable dflight; dflight ambient <0-100>; "
-        "dflight night <0-100>; dflight fungi <on|off>; dflight test; dflight glow [auto|d3d9|sdl|on|off]; dflight bounce <0-100>; "
+        "dflight night <0-100>; dflight moon <on|off>; dflight fungi <on|off>; dflight test; dflight glow [auto|d3d9|sdl|on|off]; dflight bounce <0-100>; "
         "dflight daynight <on|off>; dflight shadows <on|off>; dflight daylength <game days>; dflight time <0-1|auto>; "
+        "dflight moonphase <0-27|auto>; "
         "dflight weather <clear|cloudy|rain|snow|fog|auto>; dflight visitors <on|off>; "
         "dflight <rain|fog> <on|off|auto>; dflight <clouds|fireflies|water> <on|off>; "
         "dflight burnout <on|off|days>; dflight fixtures; "
@@ -1591,6 +1616,7 @@ DFhackCExport command_result plugin_shutdown(color_ostream &out) {
     test_lights_map = current_map();
     other_lights.reset();
     time_override.reset();
+    moonphase_override.reset();
     weather_override.reset();
     test_pattern = false;
     glow_on = false;

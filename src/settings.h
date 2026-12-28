@@ -28,6 +28,7 @@ struct Values {
     GlowBackend backend = GlowBackend::Auto;
     int ambient = 25;
     int night = 38; // percent; sky::DEFAULT_MOONLIGHT
+    bool moon = true;
     int bounce = 50;
     bool daynight = true;
     bool shadows = true;
@@ -52,7 +53,7 @@ struct Switch {
 };
 
 inline constexpr Switch switches[] = {
-    {"daynight", &Values::daynight}, {"shadows", &Values::shadows},
+    {"daynight", &Values::daynight}, {"moon", &Values::moon}, {"shadows", &Values::shadows},
     {"visitors", &Values::visitors}, {"rain", &Values::rain},
     {"clouds", &Values::clouds}, {"fog", &Values::fog},
     {"fireflies", &Values::fireflies}, {"water", &Values::water}, {"fungi", &Values::fungi},

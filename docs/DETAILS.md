@@ -35,6 +35,7 @@ tested there, and the Workshop mod is Windows only.
     dflight                          print settings, active backend and update timings
     dflight ambient <0-100>           underground and indoor light level (default 25)
     dflight night <0-100>             outdoor light level at night (default 38)
+    dflight moon on|off               moon phases vary outdoor night brightness (default on)
     dflight fungi on|off              glowing cavern plants (default on)
     dflight glow                     toggle glow (default on)
     dflight glow auto                select Direct3D 9 when available, with SDL fallback
@@ -47,6 +48,7 @@ tested there, and the Workshop mod is Windows only.
     dflight daylength <game days>     cycle length (default 7, fractions allowed);
                                       adventure mode always uses 1
     dflight time <0-1|auto>           test phase (0 midnight, 0.5 noon, auto follows time)
+    dflight moonphase <0-27|auto>     test moon phase (0 full, 14 new, auto follows calendar)
     dflight weather <clear|cloudy|rain|snow|fog|auto>
                                      preview sky lighting and weather effects
     dflight rain on|off|auto          rain, splashes, and snow (default auto)
@@ -67,12 +69,12 @@ tested there, and the Workshop mod is Windows only.
 
 The plugin starts enabled with automatic glow on a first install. It saves
 the enable state, lighting settings, and effect switches in `dfhack-config/dflight.conf`. The
-time and weather overrides, alignment pattern, and test fixtures last for
+time, moon phase and weather overrides, alignment pattern, and test fixtures last for
 the current session. Test fixtures are cleared when the map unloads, but stay when
 the plugin is reloaded.
 
-Run `dflight` to see whether a time or weather preview is still active.
-Restore the simulation with `dflight time auto` and `dflight weather auto`.
+Run `dflight` to see whether a time, moon phase or weather preview is still active.
+Restore the simulation with `dflight time auto`, `dflight moonphase auto` and `dflight weather auto`.
 
 The test pattern is a checkerboard on world tiles with a magenta tile every 10
 tiles. It should stay stuck to the terrain while scrolling and zooming.
@@ -103,9 +105,14 @@ from a lamp, fire or daylight.
 
 - `ambient` is the floor everywhere without a view of the sky: underground,
   roofed rooms on the surface, rock and undiscovered tiles, on every z-level.
-- `night` is the strength of the blue moonlight on tiles open to the sky. Bad
-  weather never makes the day darker than this. Water, smoke and mist, cloud
-  shadows and fog still darken what lies under them, in proportion.
+- `night` is the strength of the blue moonlight on tiles open to the sky on an
+  average (half moon) night. With `dflight moon on` (the default), nights follow
+  the game's 28-day lunar calendar, brighter around a full moon (phase 0) and
+  darker around a new moon (phase 14); at the default 38%, night ranges from
+  about 49% to 27%, while 0% and 100% stay fixed. Turn `dflight moon off` for a
+  constant night level. Bad weather never makes the day darker than the night.
+  Water, smoke and mist, cloud shadows and fog still darken what lies under
+  them, in proportion.
 
 ## Glowing caverns
 

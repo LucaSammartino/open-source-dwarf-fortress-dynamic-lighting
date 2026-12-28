@@ -23,6 +23,7 @@
 #include "df/region_map_entry.h"
 #include "df/weather_type.h"
 #include "df/world.h"
+#include "df/world_data.h"
 
 #include "map_reader.h"
 #include "flame_logic.h"
@@ -1004,6 +1005,13 @@ std::int64_t game_tick() {
            DF_GLOBAL_VALUE(cur_year_tick, 0);
 }
 
+std::optional<int> moon_phase() {
+    if (!world || !world->world_data)
+        return std::nullopt;
+    const int phase = world->world_data->moon_phase % sky::MOON_PHASES;
+    return phase < 0 ? phase + sky::MOON_PHASES : phase;
+}
+
 // Copies out of the game everything the snapshot of a view is made from.
 compose::Job read_job(const View &view, const Inputs &inputs) {
     const auto &config = inputs.config;
@@ -1024,10 +1032,12 @@ compose::Job read_job(const View &view, const Inputs &inputs) {
     const auto clouds = steady_sky(region, tick, job.epoch);
     job.weather = inputs.weather_override ? *inputs.weather_override
                                           : read_weather(region, region_pos, clouds);
+    const float moonlight = sky::moonlight(config.night / 100.0f, inputs.moon_phase,
+                                           config.moon && config.daynight);
     job.sun = sky::sample(tick, job.weather,
                           sky::cycle_length(World::isAdventureMode(), config.daylength),
                           config.daynight ? inputs.time_override : std::optional<double>{0.5},
-                          config.night / 100.0f);
+                          moonlight);
     const auto &sun = job.sun;
     if (!config.daynight || !config.shadows)
         job.sun.shadow_strength = 0;

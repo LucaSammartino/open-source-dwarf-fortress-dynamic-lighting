@@ -15,6 +15,7 @@ constexpr int TICKS_PER_SEASON = 100800;
 constexpr int TICKS_PER_YEAR = 4 * TICKS_PER_SEASON;
 constexpr double DEFAULT_CYCLE_DAYS = 7;
 constexpr float DEFAULT_MOONLIGHT = 0.38f; // outdoor light strength at night
+constexpr int MOON_PHASES = 28; // DF world_data->moon_phase: 0..27, 0 full, 14 new
 
 enum class WeatherKind { Clear, Cloudy, Rain, Snow, Fog };
 
@@ -64,6 +65,24 @@ inline light::Rgb mix(const light::Rgb &a, const light::Rgb &b, float t) {
 // standing still for a week of them. Fortress days flash by, hence the setting.
 inline double cycle_length(bool adventure, double configured_days) {
     return adventure ? 1.0 : configured_days;
+}
+
+// Smooth lunar fullness in [0, 1] for DF's moon_phase (0..27; 27 and 0 full,
+// 14 new).
+inline float moon_fullness(int phase) {
+    const int step = ((phase % MOON_PHASES) + MOON_PHASES) % MOON_PHASES;
+    return static_cast<float>(0.5 * (1.0 + std::cos(2.0 * detail::PI * step / MOON_PHASES)));
+}
+
+// Effective outdoor night brightness in [0, 1]. `night` is the average
+// (half-moon) level; full moon raises it and new moon lowers it, while 0 and 1
+// stay fixed.
+inline float moonlight(float night, std::optional<int> phase, bool enabled = true) {
+    const float base = std::isfinite(night) ? std::clamp(night, 0.0f, 1.0f) : DEFAULT_MOONLIGHT;
+    if (!enabled || !phase)
+        return base;
+    const float f = moon_fullness(*phase);
+    return base + (f - 0.5f) * 0.6f * std::min(base, 1.0f - base);
 }
 
 // Tick zero is spring midnight. Pass an absolute calendar tick to keep cycles
@@ -130,9 +149,10 @@ inline State sample(std::int64_t tick, Weather weather = {},
     }
 
     brightness = std::max(brightness, moonlight); // no weather is darker than the night
+    const float day_t = detail::smooth(-0.15f, 0.52f, elevation);
     return {static_cast<float>(std::cos(arc)), static_cast<float>(std::sin(arc)), elevation,
             detail::mix({0.40f, 0.59f, 1}, day, detail::smooth(-0.16f, 0.10f, elevation)),
-            moonlight + (brightness - moonlight) * detail::smooth(-0.15f, 0.52f, elevation),
+            moonlight * (1.0f - day_t) + brightness * day_t,
             0.68f * (1 - diffuse) * detail::smooth(0.0f, 0.06f, elevation),
             diffuse};
 }
