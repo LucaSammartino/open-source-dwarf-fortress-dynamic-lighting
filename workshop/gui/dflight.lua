@@ -16,7 +16,7 @@ local json = require('json')
 local NOT_LOADED = 'The dflight plugin is not loaded. Restart the game, or type\n' ..
     '"load dflight" in DFHack. Check the DFHack console for errors.'
 
-local SWITCHES = {'daynight', 'shadows', 'clouds', 'fireflies', 'water',
+local SWITCHES = {'daynight', 'moon', 'shadows', 'clouds', 'fireflies', 'water',
                   'fungi', 'visitors'}
 
 -- What "Reset to defaults" restores; as in src/settings.h, plus no overrides.
@@ -24,7 +24,7 @@ local DEFAULTS = {
     {'enabled', true}, {'daynight', true}, {'daylength', 7}, {'time', 'auto'},
     {'weather', 'auto'}, {'shadows', true}, {'rain', 'auto'}, {'clouds', true},
     {'fog', 'auto'}, {'fireflies', true}, {'water', true}, {'fungi', true},
-    {'visitors', false}, {'burnout', 0}, {'night', 38}, {'ambient', 25},
+    {'visitors', false}, {'burnout', 0}, {'night', 38}, {'moon', true}, {'ambient', 25},
     {'bounce', 50},
 }
 
@@ -118,15 +118,16 @@ local function read_state()
     local enabled, ambient = out:match('dflight is (%a+), ambient (%d+)%%')
     local bounce = out:match('bounce (%d+)%%')
     local night, fungi, shadows = out:match('night (%d+)%%, cavern glow (%a+), sun shadows (%a+)')
+    local moon = out:match('moon phases (%a+)')
     local time, weather = out:match('\ntime ([^,]+), weather (%a+)')
     local daynight, cycle, visitors, burnout =
         out:match('day/night (%a+), cycle (%S+) game days, visitors (%a+), burnout (%d+)')
     local rain, clouds, fog, fireflies, water = out:match(
         'rain/snow (%a+), clouds (%a+), fog (%a+), fireflies (%a+), water (%a+)')
-    if not (enabled and bounce and night and time and daynight and rain) then return end
+    if not (enabled and bounce and night and moon and time and daynight and rain) then return end
     return {
         enabled=enabled == 'on',
-        daynight=daynight, shadows=shadows, rain=rain, clouds=clouds, fog=fog,
+        daynight=daynight, moon=moon, shadows=shadows, rain=rain, clouds=clouds, fog=fog,
         fireflies=fireflies, water=water, fungi=fungi, visitors=visitors,
         ambient=tonumber(ambient), night=tonumber(night), bounce=tonumber(bounce),
         burnout=tonumber(burnout),
@@ -189,7 +190,7 @@ local NUMBERS = {
 DflightWindow = defclass(DflightWindow, widgets.Window)
 DflightWindow.ATTRS{
     frame_title='Dynamic lighting',
-    frame={w=71, h=37},
+    frame={w=71, h=38},
 }
 
 function DflightWindow:init()
@@ -282,6 +283,7 @@ function DflightWindow:init()
     y = y + 1
     setting('night', 'N', 'Night brightness')
     slider('night')
+    switch('moon', 'M', 'Moon phases')
     setting('ambient', 'A', 'Ambient')
     slider('ambient')
     setting('bounce', 'B', 'Bounce light')

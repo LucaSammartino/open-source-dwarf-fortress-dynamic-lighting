@@ -84,12 +84,76 @@ void night_light() {
     saved.rain_always = true;
     saved.fog_always = true;
     saved.night = 70;
+    saved.moon = false;
     saved.fungi = false;
     CHECK(settings::save(path, saved) && settings::load(path, loaded));
-    CHECK(loaded.night == 70 && !loaded.fungi);
+    CHECK(loaded.night == 70 && !loaded.moon && !loaded.fungi);
     CHECK(loaded.rain && loaded.rain_always);
     CHECK(loaded.fog && loaded.fog_always);
     std::filesystem::remove(path);
+}
+
+void moon_phases() {
+    CHECK(near(sky::moon_fullness(0), 1.0f));
+    CHECK(near(sky::moon_fullness(14), 0.0f));
+    CHECK(near(sky::moon_fullness(7), 0.5f));
+    CHECK(near(sky::moon_fullness(21), 0.5f));
+    CHECK(sky::moon_fullness(27) > 0.98f && near(sky::moon_fullness(27), sky::moon_fullness(1)));
+    CHECK(near(sky::moon_fullness(28), 1.0f) && near(sky::moon_fullness(-1), sky::moon_fullness(27)));
+    CHECK(near(sky::moon_fullness(-14), 0.0f) && near(sky::moon_fullness(42), 0.0f));
+
+    const float base = sky::DEFAULT_MOONLIGHT;
+    const float full = sky::moonlight(base, 0);
+    const float near_full = sky::moonlight(base, 27);
+    const float half = sky::moonlight(base, 7);
+    const float dark = sky::moonlight(base, 14);
+    CHECK(near(full, base + 0.3f * base) && std::lround(full * 100.0f) == 49);
+    CHECK(std::lround(near_full * 100.0f) == 49);
+    CHECK(near(half, base) && near(sky::moonlight(base, 21), base));
+    CHECK(near(dark, base - 0.3f * base) && std::lround(dark * 100.0f) == 27);
+    CHECK(near(sky::moonlight(0.5f, 0), 0.65f) && near(sky::moonlight(0.5f, 14), 0.35f));
+    CHECK(near(sky::moonlight(base, std::nullopt, true), base));
+    CHECK(near(sky::moonlight(-0.5f, 0), 0.0f) && near(sky::moonlight(1.5f, 14), 1.0f));
+    CHECK(near(sky::moonlight(std::numeric_limits<float>::quiet_NaN(), 0, false), base));
+
+    for (int p = 0; p < sky::MOON_PHASES; ++p) {
+        CHECK(sky::moonlight(0.0f, p) == 0.0f);
+        CHECK(sky::moonlight(1.0f, p) == 1.0f);
+        CHECK(near(sky::moonlight(base, p, false), base));
+        CHECK(near(sky::moonlight(base, p), sky::moonlight(base, sky::MOON_PHASES - p)));
+    }
+    for (int p = 0; p < 14; ++p)
+        CHECK(sky::moonlight(base, p) > sky::moonlight(base, p + 1));
+    for (int p = 14; p < sky::MOON_PHASES - 1; ++p)
+        CHECK(sky::moonlight(base, p) < sky::moonlight(base, p + 1));
+
+    // Midnight reflects the moon phase; daytime stays unchanged.
+    const auto night_full = sky::sample(0, {}, sky::DEFAULT_CYCLE_DAYS, std::nullopt, full);
+    const auto night_half = sky::sample(0, {}, sky::DEFAULT_CYCLE_DAYS, std::nullopt, half);
+    const auto night_new = sky::sample(0, {}, sky::DEFAULT_CYCLE_DAYS, std::nullopt, dark);
+    CHECK(near(night_full.strength, full) && near(night_half.strength, base) &&
+          near(night_new.strength, dark));
+    CHECK(sky::outdoor_color(night_full).b > sky::outdoor_color(night_half).b &&
+          sky::outdoor_color(night_half).b > sky::outdoor_color(night_new).b);
+    CHECK(sky::spill_daylight(sky::outdoor_color(night_full)).color.b >
+          sky::spill_daylight(sky::outdoor_color(night_new)).color.b);
+
+    const int period = 7 * sky::TICKS_PER_DAY;
+    for (const int season_tick : {0, 3 * sky::TICKS_PER_SEASON / 2, 7 * sky::TICKS_PER_SEASON / 2}) {
+        const int noon = season_tick + period / 2;
+        for (const sky::Weather w : {sky::Weather{sky::WeatherKind::Clear},
+                                     sky::Weather{sky::WeatherKind::Cloudy, 0.5f},
+                                     sky::Weather{sky::WeatherKind::Cloudy, 1.0f},
+                                     sky::Weather{sky::WeatherKind::Snow},
+                                     sky::Weather{sky::WeatherKind::Fog}}) {
+            const auto a = sky::sample(noon, w, sky::DEFAULT_CYCLE_DAYS, std::nullopt, full);
+            const auto b = sky::sample(noon, w, sky::DEFAULT_CYCLE_DAYS, std::nullopt, half);
+            const auto c = sky::sample(noon, w, sky::DEFAULT_CYCLE_DAYS, std::nullopt, dark);
+            CHECK(a.strength == b.strength && b.strength == c.strength);
+            CHECK(a.color == b.color && b.color == c.color);
+            CHECK(a.shadow_strength == b.shadow_strength && b.shadow_strength == c.shadow_strength);
+        }
+    }
 }
 
 void settings_compatibility() {
@@ -98,7 +162,7 @@ void settings_compatibility() {
                            "daylength 2.125\nvisitors 1\nburnout 14\nrain 0\nclouds 0\nfog 0\n"
                            "fireflies 0\nwater 0\nnight 60\nfungi 0\n";
     settings::Values old;
-    CHECK(settings::load(path, old) && old.shadows);
+    CHECK(settings::load(path, old) && old.shadows && old.moon);
     CHECK(!old.enabled && !old.glow && old.backend == settings::GlowBackend::Sdl);
     CHECK(old.ambient == 52 && old.bounce == 0 && old.night == 60 && old.burnout == 14);
     CHECK(!old.daynight && old.daylength == 2.125 && old.visitors && !old.fungi);
@@ -106,6 +170,7 @@ void settings_compatibility() {
     CHECK(!old.fog_always && !settings::find_switch(old, "fog_always"));
     CHECK(!old.rain && !old.clouds && !old.fog && !old.fireflies && !old.water);
     CHECK(settings::find_switch(old, "shadows") == &old.shadows);
+    CHECK(settings::find_switch(old, "moon") == &old.moon);
     CHECK(!settings::find_switch(old, "enabled") && !settings::find_switch(old, "glow"));
     CHECK(old.glass && settings::find_switch(old, "glass") == &old.glass);
     old.glass = false;
@@ -122,9 +187,9 @@ void settings_compatibility() {
     legacy.rain = legacy.fog = false;
     CHECK(settings::load(path, legacy) && legacy.rain && !legacy.rain_always);
     CHECK(legacy.fog && !legacy.fog_always);
-    std::ofstream(path) << "shadows 2\nambient 101\nnight -1\nbounce 55x\ndaylength 0\nwater 0 extra\n";
+    std::ofstream(path) << "shadows 2\nmoon 2\nambient 101\nnight -1\nbounce 55x\ndaylength 0\nwater 0 extra\n";
     settings::Values defaults;
-    CHECK(settings::load(path, defaults) && defaults.shadows && defaults.water);
+    CHECK(settings::load(path, defaults) && defaults.shadows && defaults.moon && defaults.water);
     CHECK(defaults.night == 38 && defaults.ambient == 25 && defaults.bounce == 50);
     CHECK(defaults.daylength == sky::DEFAULT_CYCLE_DAYS);
     std::filesystem::remove(path);
@@ -670,6 +735,7 @@ void lower_ground() {
 int main() {
     settings_compatibility();
     night_light();
+    moon_phases();
     adventure_day();
     cycle();
     seasons();

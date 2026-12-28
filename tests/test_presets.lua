@@ -85,7 +85,7 @@ local function default_plugin()
         enabled=true, ambient=25, bounce=50, night=38, fungi='on', shadows='on',
         time='auto', weather='auto', daynight='on', daylength=7, visitors='off',
         burnout=0, rain='auto', clouds='on', fog='auto', fireflies='on', water='on',
-        glow='on',
+        glow='on', moon='on',
     }
 end
 
@@ -94,6 +94,7 @@ local function format_status(p)
         ('dflight is %s, ambient %d%%, test pattern off, glow %s (auto, active d3d9), bounce %d%%')
             :format(p.enabled and 'on' or 'off', p.ambient, p.glow, p.bounce),
         ('night %d%%, cavern glow %s, sun shadows %s'):format(p.night, p.fungi, p.shadows),
+        ('moon phases %s, night now %d%%, moon phase 15/27'):format(p.moon, p.night),
         ('time %s, weather %s'):format(tostring(p.time), p.weather),
         ('day/night %s, cycle %g game days, visitors %s, burnout %d game days (0 off)')
             :format(p.daynight, p.daylength, p.visitors, p.burnout),
@@ -132,7 +133,7 @@ local function make_harness(initial)
                 plugin.time = v == 'auto' and 'auto' or assert(tonumber(v))
             elseif k == 'weather' or k == 'rain' or k == 'fog' or k == 'daynight' or
                    k == 'shadows' or k == 'clouds' or k == 'fireflies' or k == 'water' or
-                   k == 'fungi' or k == 'visitors' then
+                   k == 'fungi' or k == 'visitors' or k == 'moon' then
                 plugin[k] = v
             else
                 error('unexpected dflight setting: ' .. tostring(k))
