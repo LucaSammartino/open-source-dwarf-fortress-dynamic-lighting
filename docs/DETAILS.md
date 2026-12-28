@@ -174,6 +174,7 @@ and with glow off. The tile solver still supplies sky colour and interior light.
 ## Light between levels
 
 Status: unit tests only, not yet checked in game.
+Steps for the in-game check: [CHECK-LEVELS.md](CHECK-LEVELS.md).
 
 Light passes up and down through open space, channelled holes, down and up/down
 stairs and the open tops of ramps, up to 3 levels each way, keeping three
@@ -307,7 +308,7 @@ bounce fill.
 
 ## Bounce light
 
-Status: works in game on Windows (checked 2026-12-07 in a test corridor; 50 FPS while scrolling). Daylight at entrances is checked in the harness only.
+Status: works in game on Windows (checked 2026-12-07 in a test corridor; 50 FPS while scrolling). Daylight at entrances is checked in the harness only. Step 7 of [CHECK-LEVELS.md](CHECK-LEVELS.md) checks it in game.
 
 While the glow is on, light from magma, fire and daylight also spills round
 corners and through doorways as a warm fill, mostly where direct light does not
