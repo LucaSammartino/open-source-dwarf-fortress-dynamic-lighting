@@ -440,6 +440,10 @@ void read_shadow_trees(sun_shadow::Geometry &scene, const sun_shadow::Rect &boun
     }
 }
 
+bool visible_water(df::tile_designation des) {
+    return !des.bits.hidden && des.bits.flow_size > 0 && des.bits.liquid_type == df::tile_liquid::Water;
+}
+
 // The walls and trees that shade the ground at z, within reach of "lit", the
 // tiles of the view whose ground is at that level.
 void read_shadow_casters(sun_shadow::Geometry &scene, const sun_shadow::Rect &lit,
@@ -462,7 +466,9 @@ void read_shadow_casters(sun_shadow::Geometry &scene, const sun_shadow::Rect &li
                 receiver_at(x, y) = 0;
         }
     });
-    sun_shadow::rectangles(lit, receivers, [&](const Rect &r, std::uint8_t) {
+    sun_shadow::rectangles(lit, receivers, [&](const Rect &r, std::uint8_t kind) {
+        if (kind == 2)
+            scene.water.push_back(r);
         scene.receivers.push_back(r);
     });
     if (scene.receivers.empty())
@@ -533,7 +539,9 @@ sun_shadow::Geometry read_shadow_geometry(const sun_shadow::Rect &area, int z) {
                         if (des.bits.hidden)
                             break;
                         const auto shape = tileShape(tt);
-                        if (tileShapeBasic(shape) == df::tiletype_shape_basic::Open)
+                        // Receive on the surface even where there is no riverbed at this z.
+                        const bool wet = visible_water(des);
+                        if (!wet && tileShapeBasic(shape) == df::tiletype_shape_basic::Open)
                             continue;
                         // Trunks take shadows too, or they show as bright squares inside them.
                         const bool tree = tileMaterial(tt) == df::tiletype_material::TREE;
@@ -544,8 +552,8 @@ sun_shadow::Geometry read_shadow_geometry(const sun_shadow::Rect &area, int z) {
                             auto &level = levels[depth];
                             if (level.receivers.empty())
                                 level.receivers.assign(static_cast<size_t>(visible.w) * visible.h, 0);
-                            level.receivers[(y - visible.y) * visible.w + x - visible.x] = 1;
-                            if (tileShape(tt) == df::tiletype_shape::RAMP)
+                            level.receivers[(y - visible.y) * visible.w + x - visible.x] = wet ? 2 : 1;
+                            if (!wet && shape == df::tiletype_shape::RAMP)
                                 level.slopes.push_back({x, y, 1, 1});
                             level.x0 = std::min(level.x0, x);
                             level.y0 = std::min(level.y0, y);
@@ -575,9 +583,10 @@ sun_shadow::Geometry read_shadow_geometry(const sun_shadow::Rect &area, int z) {
             scene.receivers = std::move(part.receivers);
             scene.trees = std::move(part.trees);
             scene.slopes = std::move(level.slopes);
+            scene.water = std::move(part.water);
         } else if (!part.receivers.empty()) {
             scene.lower.push_back({std::move(part.casters), std::move(part.receivers),
-                                   std::move(part.trees), std::move(level.slopes)});
+                                   std::move(part.trees), std::move(level.slopes), std::move(part.water)});
         }
     }
     return scene;
@@ -750,10 +759,6 @@ bool water_direction(Direction dir, water::Cell &cell) {
     case Direction::southwest: cell.flow_dx = -1; cell.flow_dy = 1; return true;
     default: return false;
     }
-}
-
-bool visible_water(df::tile_designation des) {
-    return !des.bits.hidden && des.bits.flow_size > 0 && des.bits.liquid_type == df::tile_liquid::Water;
 }
 
 bool occupied(df::tile_occupancy occ) {

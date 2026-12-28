@@ -89,9 +89,10 @@ struct Layer {
     std::vector<Rect> receivers;
     std::vector<Tree> trees{};
     std::vector<Rect> slopes{};
+    std::vector<Rect> water{};
     bool operator==(const Layer &o) const {
         return casters == o.casters && receivers == o.receivers && trees == o.trees &&
-               slopes == o.slopes;
+               slopes == o.slopes && water == o.water;
     }
 };
 
@@ -102,9 +103,10 @@ struct Geometry {
     std::vector<Tree> trees{};
     std::vector<Layer> lower{}; // no receiver tile is shared with another layer
     std::vector<Rect> slopes{}; // receivers that rise toward what shades them
+    std::vector<Rect> water{};
     bool operator==(const Geometry &o) const {
         return view == o.view && casters == o.casters && receivers == o.receivers &&
-               trees == o.trees && lower == o.lower && slopes == o.slopes;
+               trees == o.trees && lower == o.lower && slopes == o.slopes && water == o.water;
     }
 };
 
@@ -622,6 +624,28 @@ inline Image rasterize_level(const Geometry &scene, const Step &sun, TreeLayer *
     const auto dark = static_cast<std::uint8_t>(255 - sun.opacity);
     for (const auto &stamp : stamps)
         detail::paint(stamp.stencil->solid, stamp.x, stamp.y, w, h, dark, levels.data());
+    // A short wall projection can have less than half a sample of fringe.
+    // Feather only its water receivers, before adding the tree silhouettes.
+    if (!scene.water.empty() && !stamps.empty()) {
+        const auto walls = levels;
+        constexpr int weight[] = {1, 4, 6, 4, 1};
+        for (const Rect &water : scene.water) {
+            const Rect r = intersect(water, scene.view);
+            const int left = (r.x - scene.view.x) * SAMPLES;
+            const int top = (r.y - scene.view.y) * SAMPLES;
+            for (int y = top; y < top + r.h * SAMPLES; ++y) {
+                for (int x = left; x < left + r.w * SAMPLES; ++x) {
+                    int sum = 0;
+                    for (int j = -2; j <= 2; ++j) {
+                        const auto *row = walls.data() + std::clamp(y + j, 0, h - 1) * w;
+                        for (int i = -2; i <= 2; ++i)
+                            sum += weight[j + 2] * weight[i + 2] * row[std::clamp(x + i, 0, w - 1)];
+                    }
+                    levels[y * w + x] = static_cast<std::uint8_t>((sum + 128) / 256);
+                }
+            }
+        }
+    }
     // Trees only ever darken, so a wall's shadow stays solid under a crown.
     if (cache && scene.trees.size() >= 32) {
         cache->update(scene, sun, dx, dy);
@@ -677,9 +701,11 @@ inline Image rasterize(const Geometry &scene, const Step &sun, TreeLayer *cache 
         }
         if (x1 <= x0 || y1 <= y0)
             continue;
-        const Rect box{x0, y0, x1 - x0, y1 - y0};
+        // Keep neighbouring wall samples for the water filter at the crop.
+        const int pad = layer.water.empty() ? 0 : 1;
+        const Rect box = intersect(scene.view, {x0 - pad, y0 - pad, x1 - x0 + 2 * pad, y1 - y0 + 2 * pad});
         const Image part = detail::rasterize_level(
-            {box, layer.casters, layer.receivers, layer.trees, {}, layer.slopes}, sun, nullptr);
+            {box, layer.casters, layer.receivers, layer.trees, {}, layer.slopes, layer.water}, sun, nullptr);
         if (part.pixels.empty())
             continue;
         if (image.pixels.empty())
