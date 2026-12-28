@@ -120,7 +120,9 @@ local function uninstall()
         local mtime = -1
         if fs.mtime then
             local t = fs.mtime(source .. '/info.txt')
-            if type(t) == 'number' and t >= 0 then mtime = math.floor(t) end
+            -- On Linux the file clock counts from the year 2174, so times are
+            -- negative. Only -1 means the file is missing.
+            if type(t) == 'number' and t ~= -1 then mtime = math.floor(t) end
         end
         fs.mkdir_recursive(override_dir)
         if not write(override, make_override(source, mtime)) then

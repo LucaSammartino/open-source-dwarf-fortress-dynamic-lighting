@@ -409,6 +409,15 @@ do
     assert(r.disk[override] == generated_override, 'override must stay when mtime matches')
 end
 
+-- 9a2. Linux file times are negative; the removal must still stick after a restart.
+do
+    local when = -4695000000000000000
+    local s = make_state{platform = 'linux', mtime = when}
+    s.run()
+    local r = run_override(assert(s.disk[override]), {flags = {module = true}, mtime = when})
+    assert(#r.errors == 0 and #r.dofiles == 0 and #r.prints == 1)
+end
+
 -- 9b. Startup (module = true), source missing (unsubscribed; mtime == -1) -> do nothing
 do
     local r = run_override(generated_override, {flags = {module = true}, source_gone = true})

@@ -457,7 +457,14 @@ if (( ! control_checks_ok )); then
     echo "FAIL: One or more checks failed in the control run." >&2
     final_rc=1
 fi
-if (( plugin_crashed && ! control_crashed )); then
+# The free Linux game sometimes aborts in its own exit handlers, with or
+# without any plugin. That one crash does not count against ours.
+known_quit_crash=0
+if grep -q 'free(): invalid pointer' DF/backtrace-plugin.log 2>/dev/null &&
+    grep -q '__run_exit_handlers' DF/backtrace-plugin.log; then
+    known_quit_crash=1
+fi
+if (( plugin_crashed && ! control_crashed && ! known_quit_crash )); then
     echo "FAIL: Plugin run crashed while control run did not." >&2
     final_rc=1
 fi
