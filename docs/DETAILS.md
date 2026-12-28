@@ -173,7 +173,7 @@ and with glow off. The tile solver still supplies sky colour and interior light.
 
 ## Light between levels
 
-Status: unit tests only, not yet checked in game.
+Status: checked in game on Windows (2026-12-28).
 Steps for the in-game check: [CHECK-LEVELS.md](CHECK-LEVELS.md).
 
 Light passes up and down through open space, channelled holes, down and up/down
@@ -206,7 +206,7 @@ only, so when a fort loads, the plugin permits them for the fort's own
 civilisation, modded ones included, whether the lighting is on or off. This
 stays in memory: neither the save nor any raw file is edited. The world still
 has to be created with the fixture mod.
-Status: unit tests only, not yet checked in game.
+Status: checked in game on Windows with a home-made test race (2026-12-28).
 
 | Building | Materials | Light | Radius |
 | --- | --- | --- | --- |
@@ -317,7 +317,7 @@ bounce fill.
 
 ## Bounce light
 
-Status: works in game on Windows (checked 2026-12-07 in a test corridor; 50 FPS while scrolling). Daylight at entrances is checked in the harness only. Step 7 of [CHECK-LEVELS.md](CHECK-LEVELS.md) checks it in game.
+Status: works in game on Windows (checked 2026-12-07 in a test corridor; 50 FPS while scrolling). Daylight at entrances was checked in game on 2026-12-28 with step 7 of [CHECK-LEVELS.md](CHECK-LEVELS.md).
 
 While the glow is on, light from magma, fire and daylight also spills round
 corners and through doorways as a warm fill, mostly where direct light does not
@@ -334,7 +334,7 @@ Floors get less of it within about a third of a tile of a wall, down to 60% at
 the wall, so rooms keep dark edges where the fill would flatten them. Light that
 comes straight from a lamp, fire or magma is not reduced there. The Direct3D pass
 also dithers the brightening, so that long fades show no steps. Status: checked
-in the harness only, not yet in game.
+in game on Windows (2026-12-28).
 
 `bounce.h` works it out on the CPU, one value per tile, reading as far beyond the
 view as the light can travel, and only again when those tiles change (scrolling

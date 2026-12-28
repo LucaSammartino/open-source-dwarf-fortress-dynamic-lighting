@@ -21,7 +21,7 @@ overlap, 13 need a look in game and 10 need a change on our side.
 
 ### 1. Torches for every playable civilisation
 
-**Built, not yet checked in game.** `mod/objects/entity_dfl.txt` gives the torches
+**Built, and checked in game with a test race (2026-12-28).** `mod/objects/entity_dfl.txt` gives the torches
 to `MOUNTAIN`, the vanilla dwarves, only. When a fort loads, the plugin now permits
 them for that fort's own civilisation, so no list of mods is needed.
 
@@ -30,7 +30,9 @@ Helps: Stella Elves (13,509), Intro's Kobold Civ (9,117), The Aeramore Expansion
 Playable (4,373), Succubus Dungeon (4,251), All Animal People (4,019), Masterfork
 Overhaul (3,892), and dozens of smaller ones.
 
-To check: create a world with Dynamic Lighting and one of these mods, and embark as
+The test race was a small home-made human civilisation: it made, built and kept its
+torches through a save and a restart. Still to check with one of the mods above:
+create a world with Dynamic Lighting and one of these mods, and embark as
 the modded race. The DFHack console should say that the lights are now available.
 Then look for "make torches" at a carpenter's workshop and for **Build > Lighting**,
 make a torch, build it, and save and reload.
@@ -43,7 +45,7 @@ by another author, already lights the candles of Wax Extended (1,018) through ou
 torches, colours are mixed from two lights, and lights can only be removed all at
 once.
 
-**Built, not yet checked in game.** Mods can now add, change and remove lights with
+**Built, and checked in game (2026-12-28).** Mods can now add, change and remove lights with
 their own colour, strength and size: see [MOD-LIGHTS.md](../MOD-LIGHTS.md). Each mod
 only controls its own. **Keep `testlight` working as it is**, or Candlelight breaks.
 
