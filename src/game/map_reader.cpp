@@ -13,6 +13,10 @@
 #include "df/flow_info.h"
 #include "df/global_objects.h"
 #include "df/block_square_event_grassst.h"
+#include "df/block_square_event_mineralst.h"
+#include "df/builtin_mats.h"
+#include "df/construction.h"
+#include "df/feature_init.h"
 #include "df/map_block.h"
 #include "df/map_block_column.h"
 #include "df/plant.h"
@@ -173,6 +177,51 @@ bool open_sky(df::tile_designation des, df::tiletype tt, int x, int y, const df:
     return above && tileMaterial(above->tiletype[x & 15][y & 15]) == df::tiletype_material::TREE;
 }
 
+// Resolve only the material actually exposed at this discovered square.
+struct BlockGlows {
+    std::optional<bool> local, global;
+    std::vector<df::block_square_event_mineralst *> veins;
+    bool scanned = false;
+
+    bool metal(const df::map_block &block, df::tiletype tt, df::tiletype_material material,
+               df::tile_designation des, int x, int y, int z) {
+        if (material == df::tiletype_material::CONSTRUCTION) {
+            const auto *c = df::construction::find(df::coord(x, y, z));
+            return c && gameplay::glowing_material(c->mat_type, c->mat_index);
+        }
+        const auto shape = tileShapeBasic(tileShape(tt));
+        if (shape != df::tiletype_shape_basic::Floor && shape != df::tiletype_shape_basic::Wall)
+            return false;
+        if (material == df::tiletype_material::FEATURE) {
+            if (!des.bits.feature_local && !des.bits.feature_global)
+                return false;
+            auto &cached = des.bits.feature_local ? local : global;
+            if (!cached) {
+                auto *feature = des.bits.feature_local ?
+                    Maps::getLocalInitFeature(block.region_pos, block.local_feature) :
+                    Maps::getGlobalInitFeature(block.global_feature);
+                int16_t type = -1;
+                int32_t index = -1;
+                if (feature)
+                    feature->getMaterial(&type, &index);
+                cached = gameplay::glowing_material(type, index);
+            }
+            return *cached;
+        }
+        if (!scanned) {
+            for (auto *event : block.block_events)
+                if (auto *vein = virtual_cast<df::block_square_event_mineralst>(event))
+                    veins.push_back(vein);
+            scanned = true;
+        }
+        // DFHack's MapCache uses the last matching assignment.
+        for (auto it = veins.rbegin(); it != veins.rend(); ++it)
+            if ((*it)->getassignment(x & 15, y & 15))
+                return gameplay::glowing_material(df::builtin_mats::INORGANIC, (*it)->inorganic_mat);
+        return false;
+    }
+};
+
 // A block and those under it, looked up once each, even across a full ocean.
 class BlockStack {
     const df::coord origin;
@@ -191,20 +240,33 @@ public:
 };
 
 light::Cell read_cell(BlockStack &blocks, const df::map_block *above, int x, int y, int z,
-                      const std::set<df::coord> &covers, FlowFactors *below_factors) {
+                      const std::set<df::coord> &covers, FlowFactors *below_factors,
+                      compose::Job *glowing, BlockGlows &materials) {
     light::Cell cell;
     const df::map_block *block = blocks.at(0);
-    const df::tiletype tt = block->tiletype[x & 15][y & 15];
     const df::tile_designation des = block->designation[x & 15][y & 15];
     cell.hidden = des.bits.hidden;
     if (cell.hidden)
         return cell;
 
+    const df::tiletype tt = block->tiletype[x & 15][y & 15];
     const auto shape = shape_of(tt);
     cell.opaque = vertical::opaque(shape);
     cell.sky = open_sky(des, tt, x, y, above);
     cell.transmission = gameplay::water_transmission(des);
     const auto material = tileMaterial(tt);
+    if (glowing && (material == df::tiletype_material::FEATURE ||
+                    material == df::tiletype_material::MINERAL ||
+                    material == df::tiletype_material::CONSTRUCTION ||
+                    tt == df::tiletype::GlowingBarrier || tt == df::tiletype::GlowingFloor)) {
+        const int dx = x - glowing->x0, dy = y - glowing->y0;
+        if (dx >= 0 && dx < glowing->w && dy >= 0 && dy < glowing->h) {
+            if (tt == df::tiletype::GlowingBarrier || tt == df::tiletype::GlowingFloor)
+                glowing->faint.push_back({dx, dy, glows::BARRIER});
+            else if (materials.metal(*block, tt, material, des, x, y, z))
+                glowing->faint.push_back({dx, dy, glows::METAL});
+        }
+    }
     if (material == df::tiletype_material::FIRE || material == df::tiletype_material::CAMPFIRE) {
         cell.emitter = light::fire();
     } else if (is_magma(des)) {
@@ -644,12 +706,14 @@ std::vector<light::Cell> read_level(const Area &a, const Inputs &inputs,
             return;
         }
         BlockStack blocks(block);
+        BlockGlows materials;
         const df::map_block *above = Maps::getTileBlock(x0, y0, a.z + 1);
         for (int y = y0; y < y1; ++y)
             for (int x = x0; x < x1; ++x) {
                 auto &cell = cells[(y - a.y0) * a.w + x - a.x0];
                 cell = read_cell(blocks, above, x, y, a.z, covers,
-                                 viewed ? &below_factors : nullptr);
+                                 viewed ? &below_factors : nullptr,
+                                 inputs.config.glows ? viewed : nullptr, materials);
                 if (inputs.config.daynight && cell.sky) {
                     cell.sky_color = outside;
                     if (!cell.opaque)
@@ -1048,7 +1112,8 @@ compose::Job read_job(const View &view, const Inputs &inputs) {
     const int span = vertical::LEVELS * (config.visitors ? 2 : 1);
     const gameplay::Sources sources(area.x0, area.y0, area.w, area.h,
                                     area.z - span, area.z + span,
-                                    config.daynight && sun.elevation <= 0);
+                                    config.daynight && sun.elevation <= 0, area.z, pad,
+                                    config.glows ? &job.faint : nullptr);
     const bool water_enabled = config.water && inputs.water_ready;
     const auto covers = find_covers(area.z, sources.has_visitors() ? span : vertical::LEVELS,
                                     water_enabled);

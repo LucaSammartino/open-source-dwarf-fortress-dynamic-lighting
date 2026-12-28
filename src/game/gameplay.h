@@ -2,6 +2,7 @@
 #pragma once
 
 #include "gameplay_logic.h"
+#include "glows.h"
 
 #include <cstddef>
 #include <optional>
@@ -22,6 +23,7 @@ struct Options {
 };
 
 void set_options(const Options &options);
+bool glowing_material(int type, int index);
 void prune_controls();
 int fixture_margin();
 light::Emitter fixture_emitter(int id, fixtures::Kind kind);
@@ -41,7 +43,8 @@ class Sources {
 public:
     // Bounds are in world tiles. min_z and max_z are inclusive. Collect once per
     // snapshot, before reading any levels. This also services site-wide burnout.
-    Sources(int x0, int y0, int w, int h, int min_z, int max_z, bool night);
+    Sources(int x0, int y0, int w, int h, int min_z, int max_z, bool night,
+            int viewed_z, int pad, std::vector<glows::Tile> *faint);
 
     bool has_visitors() const { return has_visitors_; }
     void add_emitters(int z, std::vector<light::Cell> &cells) const;

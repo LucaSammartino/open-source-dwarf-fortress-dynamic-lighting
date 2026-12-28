@@ -7,6 +7,7 @@
 #include "clouds.h"
 #include "fungi.h"
 #include "glow.h"
+#include "glows.h"
 #include "light.h"
 #include "precip.h"
 #include "sky.h"
@@ -97,6 +98,7 @@ struct Job {
     bool any_habitat = false;
     precip::Conditions conditions;
     std::vector<water::Cell> water_cells; // or empty
+    std::vector<glows::Tile> faint;
     std::vector<fungi::Tile> fungus;      // or empty
 };
 
@@ -187,8 +189,9 @@ inline void effects(Job &job, Cache &cache, Snapshot &s, const std::vector<light
                                water::from_sky(job.sun, job.daynight), job.ambient);
 }
 
-// The glow of cavern plants, added after the tile light and glow scene are made.
-inline void add_fungi(const Job &job, Snapshot &s, const std::vector<light::Cell> &inner) {
+// Local glows, added after the tile light and glow scene are made.
+inline void add_local_glows(const Job &job, Snapshot &s, const std::vector<light::Cell> &inner) {
+    glows::apply(s.w, s.h, inner, job.faint, s.light);
     if (job.fungus.empty())
         return;
     fungi::apply(s.w, s.h, inner, job.fungus, s.x0, s.y0, s.light,
@@ -247,7 +250,7 @@ inline std::shared_ptr<Snapshot> run(Job &job, Cache &cache) {
         fill_rock(*s, inner);
         if (job.glowing)
             glow_scene();
-        add_fungi(job, *s, inner);
+        add_local_glows(job, *s, inner);
         return s;
     }
 
@@ -279,7 +282,7 @@ inline std::shared_ptr<Snapshot> run(Job &job, Cache &cache) {
     glow_scene();
     if (!s->glow.texels.empty())
         s->glow.bounce = bounce::pack(aw, bounced.cells, bounced.field, pad, pad, s->w, s->h);
-    add_fungi(job, *s, inner);
+    add_local_glows(job, *s, inner);
     return s;
 }
 

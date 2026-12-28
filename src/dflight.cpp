@@ -1297,6 +1297,7 @@ command_result dflight(color_ostream &out, std::vector<std::string> &params) {
               config.fungi ? "on" : "off",
               !config.shadows ? "off" : sdl_shadows_ready ? "on" : "unavailable",
               config.shadows && !config.daynight ? " (day/night off)" : "");
+    out.print("glows {}\n", config.glows ? "on" : "off");
     out.print("time {}, weather {}\n",
               time_override ? fmt::format("{}", *time_override) : "auto",
               weather_override ? sky::weather_name(weather_override->kind) : "auto");
@@ -1531,7 +1532,7 @@ DFhackCExport command_result plugin_init(color_ostream &out, std::vector<PluginC
     commands.push_back(PluginCommand(
         "dflight",
         "Map lighting. Usage: enable dflight; disable dflight; dflight ambient <0-100>; "
-        "dflight night <0-100>; dflight fungi <on|off>; dflight test; dflight glow [auto|d3d9|sdl|on|off]; dflight bounce <0-100>; "
+        "dflight night <0-100>; dflight fungi <on|off>; dflight glows <on|off>; dflight test; dflight glow [auto|d3d9|sdl|on|off]; dflight bounce <0-100>; "
         "dflight daynight <on|off>; dflight shadows <on|off>; dflight daylength <game days>; dflight time <0-1|auto>; "
         "dflight weather <clear|cloudy|rain|snow|fog|auto>; dflight visitors <on|off>; "
         "dflight <rain|fog> <on|off|auto>; dflight <clouds|fireflies|water> <on|off>; "
