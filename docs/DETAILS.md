@@ -21,8 +21,9 @@ tested there, and the Workshop mod is Windows only.
    5.42), replace its last line, `exit $errorlevel;`, with
    `STDOUT->flush(); require POSIX; POSIX::_exit($errorlevel);`.
 4. The install rules place the plugin in `hack/plugins/`, `data/chandelier.png`
-   in `hack/data/dflight/`, and all 23 PNGs from `data/icons/` in
-   `hack/data/dflight/icons/`. Use the same paths for a manual install.
+   in `hack/data/dflight/`, all 23 PNGs from `data/icons/` in
+   `hack/data/dflight/icons/`, and `workshop/dflight-uninstall.lua` in
+   `hack/scripts/`. Use the same paths for a manual install.
 5. For craftable torches and fixtures, install `mod/` as a Dwarf Fortress mod
    and select it when creating a world. The plugin's lighting also works
    without the fixture mod.
@@ -64,6 +65,9 @@ tested there, and the Workshop mod is Windows only.
                              wall_n, wall_s, wall_e, wall_w or a wall name
                              prefixed with copper_, iron_ or tin_, e.g. tin_wall_n)
     dflight testlight clear remove the test lights (they are never saved)
+    dflight uninstall                remove the plugin and its DFHack files
+    dflight uninstall lights         also clear saved light records in the loaded fort (save to keep)
+    dflight-uninstall                run the uninstaller directly (also works when the plugin did not load)
 
 The plugin starts enabled with automatic glow on a first install. It saves
 the enable state, lighting settings, and effect switches in `dfhack-config/dflight.conf`. The
@@ -379,16 +383,32 @@ stall comes from the game itself.
     powershell -ExecutionPolicy Bypass -File tools\package-workshop.ps1 -Dll <dflight.plug.dll>
 
 This puts the mod folder in `dist/workshop/df_lighting`: the fixture mod, the
-Windows plugin, its images, `scripts_modinstalled/dflight-install.lua` and the `gui/dflight` window. To
+Windows plugin, its images, `plugin/dflight-uninstall.lua`,
+`scripts_modinstalled/dflight-install.lua` and the `gui/dflight` window. To
 publish, copy it to `<DF folder>/mods/mod_upload/` and upload it from the game.
 Players also need DFHack.
 
 DFHack only loads plugins from its own folder, so on startup the script copies
-the plugin, images and `gui/dflight` there and loads the plugin. It does nothing if the mod was built
-for another DFHack version (set with `-DFHackVersion` when packaging). If the
-player unsubscribes, the copied plugin stays on disk with lighting off. Delete
-`hack/plugins/dflight.plug.dll`, `hack/data/dflight` and
-`hack/scripts/gui/dflight.lua` to remove it.
+the plugin, images, `gui/dflight`, and `dflight-uninstall` there and loads the
+plugin. It does nothing if the mod was built for another DFHack version (set
+with `-DFHackVersion` when packaging).
+
+To remove the plugin cleanly, run `dflight uninstall` in the DFHack console (or
+`dflight-uninstall` if the plugin failed to load, e.g. after a DFHack update),
+then quit the game and unsubscribe before loading a fort again (worlds created
+with the mod carry an older copy of the installer that would copy the files back
+while you are still subscribed). The uninstaller writes
+`dfhack-config/dflight-removed.txt` so the installer does not reinstall while
+still subscribed, unloads the plugin, removes `hack/plugins/dflight.plug.dll`
+(or renames it to `dflight.plug.dll.removed` if Windows keeps it locked; DFHack
+does not load `.removed` files), and deletes only our installed data, config,
+and script files without touching saves, mod folders, or DFHack's own files.
+Run `dflight uninstall lights` while a fort is loaded to also delete our saved
+light settings and torch burn records in that fort, then save the game for that
+to stick. Typing `dflight-install` by hand, resubscribing, or receiving a mod
+update clears the removal marker and installs again. If you unsubscribe without
+running `dflight uninstall`, the copied plugin stays on disk and still loads at
+startup with lighting off.
 
 The installer checks the DLL and seven images and the window script before swapping files. A lock
 or failed swap stops the update. If a retry reports leftover `.dflight-old`
@@ -437,6 +457,7 @@ is required for that test. Additional checks from the repository root are
     tests\run.bat bench_compose
     powershell -ExecutionPolicy Bypass -File tools\check-plugin.ps1 -Project <path-to-dflight.vcxproj>
     lua tests\test_install.lua
+    lua tests\test_uninstall.lua
     powershell -ExecutionPolicy Bypass -File tests\test_package.ps1 -Lua <path-to-lua.exe>
 
 The syntax check uses the generated Release x64 project, with this checkout's

@@ -21,6 +21,18 @@ local function write(path, data)
     return ok and closed and read(path) == data
 end
 
+local function read_removed_marker(path)
+    local data = read(path)
+    if not data then return end
+    local src, mt
+    for line in data:gmatch('[^\r\n]+') do
+        local k, v = line:match('^([^=]+)=(.*)$')
+        if k == 'source' then src = v
+        elseif k == 'mtime' then mt = tonumber(v) end
+    end
+    return src, mt
+end
+
 -- The newest copy of the mod that is still subscribed or in mods/. The copy in
 -- data/installed_mods does not count: it stays after the player unsubscribes.
 local function find_source()
@@ -47,6 +59,21 @@ local function install()
     local source = find_source()
     if not source then return end
 
+    local fs = dfhack.filesystem
+    local removed_marker = tostring(dfhack.getConfigPath()) .. '/dflight-removed.txt'
+    if fs.exists(removed_marker) then
+        local manual = not (dfhack_flags and dfhack_flags.module)
+        if not manual then
+            local recorded_source, recorded_mtime = read_removed_marker(removed_marker)
+            local mtime = fs.mtime and fs.mtime(source .. '/info.txt')
+            if recorded_source == source and recorded_mtime ~= nil and recorded_mtime == mtime then
+                print('dflight: removed. Type "dflight-install" to turn it back on.')
+                return
+            end
+        end
+        os.remove(removed_marker)
+    end
+
     local built_for = (read(source .. '/plugin/manifest.txt') or ''):match('^dfhack=([^\r\n]+)%s*$')
     if built_for ~= dfhack.getDFHackVersion() then
         dfhack.printerr(('dflight: not installed. This version of the mod is for DFHack %s and you have %s. ' ..
@@ -59,7 +86,8 @@ local function install()
                    {'data/chandelier.png', 'data/dflight/chandelier.png'},
                    -- A world with this mod active only sees the scripts of the mod
                    -- version it was made with, so gui/dflight goes into DFHack too.
-                   {'../scripts_modinstalled/gui/dflight.lua', 'scripts/gui/dflight.lua'}}
+                   {'../scripts_modinstalled/gui/dflight.lua', 'scripts/gui/dflight.lua'},
+                   {'dflight-uninstall.lua', 'scripts/dflight-uninstall.lua'}}
     local icons = {'LIGHTING', 'STAND_TORCH', 'COPPER_TORCH', 'IRON_TORCH', 'TIN_TORCH',
                    'CHANDELIER', 'IRON_CHANDELIER'}
     for _, prefix in ipairs{'', 'COPPER_', 'IRON_', 'TIN_'} do
@@ -72,7 +100,6 @@ local function install()
         table.insert(files, {'data/icons/' .. name, 'data/dflight/icons/' .. name})
     end
 
-    local fs = dfhack.filesystem
     local changes = {}
     local function queue(path, data)
         if read(path) == data then return end
@@ -96,7 +123,9 @@ local function install()
         dfhack.printerr('dflight: '..action..' failed. '..message)
         return false
     end
+    local removed_dll = hack .. 'plugins/dflight.plug.dll.removed'
     if #changes == 0 then
+        if fs.exists(removed_dll) then os.remove(removed_dll) end
         command('load')
         return
     end
@@ -169,6 +198,7 @@ local function install()
             dfhack.printerr('dflight: could not remove backup '..c.backup)
         end
     end
+    if fs.exists(removed_dll) then os.remove(removed_dll) end
     if command('load') then print('dflight: installed from the mod. Type "gui/dflight" for settings.') end
 end
 

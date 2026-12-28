@@ -24,6 +24,8 @@ and indoor areas (default 25), and `dflight night 60` brightens nights outdoors
 day/night cycle and lamp shadows while skipping sun shadows. Restore them
 with `dflight shadows on`. Run `dflight` to check the current settings and timings.
 
+**Removing it?** Type `dflight uninstall` in the DFHack console (or `dflight-uninstall` if the plugin did not load), then quit and unsubscribe.
+
 [Install, commands and technical details](docs/DETAILS.md)
 
 **Get it:** [Dynamic Lighting on the Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3854490667) (needs DFHack; Windows only). The newer torch colours, wall torches, iron chandelier and Lighting menu entries need a newly generated world.

@@ -415,6 +415,31 @@ void reset_site() {
     burning_reactions.clear();
 }
 
+std::optional<std::size_t> clear_site_data() {
+    if (!Maps::IsValid() || !World::isFortressMode() || !World::IsSiteLoaded() ||
+        World::GetCurrentSiteId() < 0)
+        return std::nullopt;
+    std::size_t removed = 0;
+    for (const char *base : {CONTROL_KEY, BURN_KEY}) {
+        const std::string prefix(base);
+        const std::string slash = prefix + "/";
+        std::vector<PersistentDataItem> records;
+        World::GetPersistentSiteData(&records, prefix, true);
+        for (auto &record : records) {
+            if (!record.isValid())
+                continue;
+            const std::string key = record.key();
+            if (key != prefix && key.compare(0, slash.size(), slash) != 0)
+                continue;
+            if (World::DeletePersistentData(record))
+                ++removed;
+        }
+    }
+    config.burnout_days = 0;
+    reset_site();
+    return removed;
+}
+
 // Called on load, edits, before saving and when the building count changes.
 // Only expanded fixtures require a larger snapshot border.
 void prune_controls() {
