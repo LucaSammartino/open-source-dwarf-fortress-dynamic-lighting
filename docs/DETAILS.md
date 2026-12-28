@@ -395,20 +395,23 @@ with `-DFHackVersion` when packaging).
 
 To remove the plugin cleanly, run `dflight uninstall` in the DFHack console (or
 `dflight-uninstall` if the plugin failed to load, e.g. after a DFHack update),
-then quit the game and unsubscribe before loading a fort again (worlds created
-with the mod carry an older copy of the installer that would copy the files back
-while you are still subscribed). The uninstaller writes
-`dfhack-config/dflight-removed.txt` so the installer does not reinstall while
-still subscribed, unloads the plugin, removes `hack/plugins/dflight.plug.dll`
-(or renames it to `dflight.plug.dll.removed` if Windows keeps it locked; DFHack
-does not load `.removed` files), and deletes only our installed data, config,
-and script files without touching saves, mod folders, or DFHack's own files.
-Run `dflight uninstall lights` while a fort is loaded to also delete our saved
-light settings and torch burn records in that fort, then save the game for that
-to stick. Typing `dflight-install` by hand, resubscribing, or receiving a mod
-update clears the removal marker and installs again. If you unsubscribe without
-running `dflight uninstall`, the copied plugin stays on disk and still loads at
-startup with lighting off.
+then quit the game and unsubscribe. When installed from the mod, the
+uninstaller writes an override script at
+`dfhack-config/scripts/dflight-install.lua` so neither the current nor any older
+mod installer copies the files back while you are still subscribed; it then
+unloads the plugin, removes `hack/plugins/dflight.plug.dll` (or renames it to
+`dflight.plug.dll.removed` if Windows keeps it locked; DFHack does not load
+`.removed` files), and deletes only our installed data, config, and script files
+without touching saves, mod folders, or DFHack's own files. What stays on disk
+afterward is `dfhack-config/scripts/dflight-install.lua` (safe to delete after
+unsubscribing; it does nothing once the mod folder is gone), your saves, and the
+mod folders (Steam removes the Workshop copy when you unsubscribe). Run
+`dflight uninstall lights` while a fort is loaded to also delete our saved light
+settings and torch burn records in that fort, then save the game for that to
+stick. Typing `dflight-install` by hand, resubscribing, or receiving a mod
+update removes the override script and installs again. If you unsubscribe
+without running `dflight uninstall`, the copied plugin stays on disk and still
+loads at startup with lighting off.
 
 The installer checks the DLL and seven images and the window script before swapping files. A lock
 or failed swap stops the update. If a retry reports leftover `.dflight-old`

@@ -1,10 +1,11 @@
 -- Run from the repository root with Lua 5.3+. No real installation or disk writes.
 local hack, config = 'hack', 'dfhack-config'
-local source = 'mods/light'
+local default_source = 'mods/light'
 local dll = hack .. '/plugins/dflight.plug.dll'
 local dll_removed = dll .. '.removed'
 local source_file = hack .. '/data/dflight/source.txt'
-local marker = config .. '/dflight-removed.txt'
+local override_dir = config .. '/scripts'
+local override = override_dir .. '/dflight-install.lua'
 local sprite = hack .. '/data/dflight/chandelier.png'
 local window_script = hack .. '/scripts/gui/dflight.lua'
 local self_script = hack .. '/scripts/dflight-uninstall.lua'
@@ -24,12 +25,14 @@ end
 
 local function make_state(opts)
     opts = opts or {}
+    local source = opts.source or default_source
     local disk = {}
     local dirs = {
         [hack .. '/data/dflight'] = true,
         [hack .. '/data/dflight/icons'] = true,
     }
     disk[source .. '/info.txt'] = '[ID:df_lighting_fixtures][NUMERIC_VERSION:4]'
+    disk[source .. '/scripts_modinstalled/dflight-install.lua'] = '-- real installer'
     disk[overlay_json] = '{"overlay":true}'
     disk[save_file] = 'save data'
 
@@ -56,6 +59,10 @@ local function make_state(opts)
     end
     if opts.unrelated then
         disk[hack .. '/data/dflight/my-notes.txt'] = 'keep me'
+    end
+    if opts.existing_override then
+        dirs[override_dir] = true
+        disk[override] = opts.existing_override
     end
 
     local events, printed, errors, dialogs = {}, {}, {}, {}
@@ -95,6 +102,11 @@ local function make_state(opts)
         isfile = function(path) return disk[path] ~= nil end,
         isdir = isdir,
         listdir = listdir,
+        mkdir_recursive = function(dir)
+            dirs[dir] = true
+            table.insert(events, 'mkdir:' .. dir)
+            return true
+        end,
         mtime = function(path)
             if path == source .. '/info.txt' and disk[path] then
                 return opts.mtime or 1700000123
@@ -167,7 +179,8 @@ local function make_state(opts)
         io = {
             open = function(path, mode)
                 if mode == 'wb' then
-                    if path == marker and opts.marker_open_fail then return nil end
+                    if path == override and opts.override_open_fail then return nil end
+                    if path == override and not dirs[override_dir] then return nil end
                     return {
                         write = function(_, data)
                             table.insert(events, 'write:' .. path)
@@ -175,7 +188,7 @@ local function make_state(opts)
                             return true
                         end,
                         close = function()
-                            return not (path == marker and opts.marker_close_fail)
+                            return not (path == override and opts.override_close_fail)
                         end,
                     }
                 end
@@ -200,15 +213,59 @@ local function make_state(opts)
     }
 end
 
+local function run_override(script_code, opts)
+    opts = opts or {}
+    local source = opts.source or default_source
+    local disk = {[override] = script_code}
+    if not opts.source_gone then
+        disk[source .. '/info.txt'] = '[ID:df_lighting_fixtures]'
+        disk[source .. '/scripts_modinstalled/dflight-install.lua'] = '-- installer'
+    end
+    local prints, errors, dofiles = {}, {}, {}
+    local env = setmetatable({
+        dfhack_flags = opts.flags,
+        dfhack = {
+            getConfigPath = function() return config end,
+            printerr = function(msg) table.insert(errors, msg) end,
+            filesystem = {
+                isfile = function(path) return disk[path] ~= nil end,
+                mtime = function(path)
+                    if path == source .. '/info.txt' and disk[path] then
+                        return opts.mtime or 1700000123
+                    end
+                    return -1
+                end,
+            },
+        },
+        print = function(msg) table.insert(prints, msg) end,
+        os = {
+            remove = function(path)
+                if not disk[path] then return nil end
+                disk[path] = nil
+                return true
+            end,
+        },
+        dofile = function(path) table.insert(dofiles, path) end,
+    }, {__index = _G})
+    local chunk = assert(load(script_code, '@override', 't', env))
+    chunk()
+    return {disk = disk, prints = prints, errors = errors, dofiles = dofiles}
+end
+
 -- 1. Clean removal
+local generated_override
 do
     local s = make_state()
     s.run()
     assert(not s.is_loaded(), 'plugin should be unloaded')
-    assert(s.events[1] == 'write:' .. marker, 'marker must be written first')
-    assert(s.events[2] == 'unload', 'plugin must be unloaded second')
-    assert(s.events[3] == 'remove:' .. dll, 'DLL must be removed first')
-    assert(s.disk[marker] == 'source=mods/light\nmtime=1700000123\n')
+    assert(s.events[1] == 'mkdir:' .. override_dir, 'scripts folder must be created first')
+    assert(s.events[2] == 'write:' .. override, 'override must be written before unload')
+    assert(s.events[3] == 'unload', 'plugin must be unloaded after override is written')
+    assert(s.events[4] == 'remove:' .. dll, 'DLL must be removed first')
+    generated_override = s.disk[override]
+    assert(generated_override, 'override script must be written')
+    assert(generated_override:match('^%-%- [^\n]*dflight uninstall'), 'must have our header line')
+    assert(generated_override:find('--@ module = true', 1, true), 'must be a module')
     assert(s.disk[dll] == nil and s.disk[sprite] == nil and s.disk[source_file] == nil)
     assert(s.disk[window_script] == nil and s.disk[self_script] == nil)
     assert(s.disk[conf] == nil and s.disk[conf_tmp] == nil and s.disk[preset] == nil)
@@ -221,13 +278,13 @@ do
     assert(not s.dirs[hack .. '/data/dflight/icons'], 'empty icons dir should be removed')
     assert(not s.dirs[hack .. '/data/dflight'], 'empty data/dflight dir should be removed')
     assert(s.disk[overlay_json] == '{"overlay":true}', 'overlay.json must survive')
-    assert(s.disk[source .. '/info.txt'] ~= nil, 'mod folder must survive')
+    assert(s.disk[default_source .. '/info.txt'] ~= nil, 'mod folder must survive')
     assert(s.disk[save_file] == 'save data', 'saves must survive')
     assert(#s.errors == 0 and #s.printed == 1 and #s.dialogs == 1)
-    assert(s.printed[1]:find('dflight-removed.txt', 1, true))
-    assert(s.printed[1]:find('unsubscribe', 1, true))
+    assert(s.printed[1]:find('dflight-install.lua', 1, true))
+    assert(s.printed[1]:find('quit the game and unsubscribe.', 1, true))
+    assert(not s.printed[1]:find('before loading a fort again', 1, true))
     assert(s.dialogs[1].text == s.printed[1])
-    -- Script itself must be deleted last among removed files.
     local last_remove
     for _, e in ipairs(s.events) do
         if e:sub(1, 7) == 'remove:' then last_remove = e end
@@ -252,19 +309,19 @@ do
     assert(s.disk[dll] == nil)
     assert(s.disk[dll_removed] == 'dll bytes', 'DLL should be renamed to .removed')
     assert(s.disk[sprite] == nil and s.disk[window_script] == nil and s.disk[self_script] == nil)
-    assert(s.disk[marker] == 'source=mods/light\nmtime=1700000123\n')
+    assert(s.disk[override] ~= nil)
     assert(#s.errors == 0 and #s.printed == 1 and #s.dialogs == 1)
     assert(s.printed[1]:find('dflight.plug.dll.removed', 1, true))
 end
 
--- 4. Both DLL delete and rename fail: stop, delete nothing else, keep marker
+-- 4. Both DLL delete and rename fail: stop, delete nothing else, keep override
 do
     local s = make_state{dll_both_fail = true}
     s.run()
-    assert(s.disk[marker] == 'source=mods/light\nmtime=1700000123\n', 'marker must be kept')
+    assert(s.disk[override] ~= nil, 'override must be kept')
     assert(s.disk[dll] == 'dll bytes')
     assert(s.disk[sprite] == 'chandelier')
-    assert(s.disk[source_file] == source .. '\n')
+    assert(s.disk[source_file] == default_source .. '\n')
     assert(s.disk[window_script] == 'gui script')
     assert(s.disk[self_script] == 'uninstall script')
     assert(s.disk[conf] == 'enabled 1\n' and s.disk[preset] == '{"preset":"warm"}')
@@ -273,14 +330,14 @@ do
     assert(s.errors[1]:find('close the game', 1, true))
 end
 
--- 5. Marker cannot be written (open failure and close failure): stop and change nothing
+-- 5. Override cannot be written (open failure and close failure): stop and change nothing
 for _, mode in ipairs{'open', 'close'} do
     local s = make_state{
-        marker_open_fail = mode == 'open',
-        marker_close_fail = mode == 'close',
+        override_open_fail = mode == 'open',
+        override_close_fail = mode == 'close',
     }
     s.run()
-    assert(s.is_loaded(), 'must not unload when marker write fails')
+    assert(s.is_loaded(), 'must not unload when override write fails')
     assert(s.disk[dll] == 'dll bytes' and s.disk[sprite] == 'chandelier')
     assert(s.disk[conf] == 'enabled 1\n' and s.disk[self_script] == 'uninstall script')
     assert(#s.errors == 1 and #s.dialogs == 1)
@@ -289,31 +346,106 @@ for _, mode in ipairs{'open', 'close'} do
     end
 end
 
--- 6. Repeated run: preserves marker source/mtime, does not unload, leaves unrelated files
+-- 6. Existing override not written by us: do not overwrite, stop and change nothing
+do
+    local foreign = '-- my custom dflight-install wrapper\nprint("mine")\n'
+    local s = make_state{existing_override = foreign}
+    s.run()
+    assert(s.is_loaded(), 'must not unload when foreign override exists')
+    assert(s.disk[override] == foreign, 'foreign override must not be modified')
+    assert(s.disk[dll] == 'dll bytes' and s.disk[sprite] == 'chandelier')
+    assert(s.disk[source_file] == default_source .. '\n')
+    assert(s.disk[conf] == 'enabled 1\n' and s.disk[self_script] == 'uninstall script')
+    assert(#s.errors == 1 and #s.dialogs == 1)
+    assert(s.errors[1]:find('not written by dflight uninstall', 1, true))
+    assert(#s.events == 0, 'no filesystem or plugin changes allowed')
+end
+
+-- 7. Repeated run (no source.txt): writes nothing, keeps existing override, does not unload
 do
     local s = make_state{unrelated = true}
     s.run()
+    local saved_override = assert(s.disk[override])
     local before_events = #s.events
     s.run()
-    assert(s.disk[marker] == 'source=mods/light\nmtime=1700000123\n',
-        'repeated run must preserve source and mtime in marker')
+    assert(s.disk[override] == saved_override, 'repeated run must keep existing override')
     assert(s.disk[hack .. '/data/dflight/my-notes.txt'] == 'keep me')
     assert(s.disk[overlay_json] == '{"overlay":true}')
     assert(#s.errors == 0 and #s.printed == 2 and #s.dialogs == 2)
     assert(s.printed[2]:find('already removed', 1, true))
+    assert(s.printed[2]:find('dflight-install.lua', 1, true))
     for i = before_events + 1, #s.events do
-        assert(s.events[i] ~= 'unload', 'must not unload when not loaded')
+        assert(s.events[i] ~= 'unload' and s.events[i] ~= 'write:' .. override)
     end
 end
 
--- 7. Dialog failure is skipped safely, lights-removed message works, manual build works
+-- 8. Manual build (no source.txt): writes no override; dialog failure skipped; lights-removed works
 do
     local s = make_state{dialog_fail = true, manual_build = true}
     s.run('lights-removed')
-    assert(s.disk[marker] == 'source=\nmtime=\n')
+    assert(s.disk[override] == nil, 'manual build must not create override')
     assert(s.disk[dll] == nil and s.disk[self_script] == nil)
     assert(#s.errors == 0 and #s.printed == 1 and #s.dialogs == 0)
     assert(s.printed[1]:find('Save the game', 1, true))
+    assert(s.printed[1]:find('quit the game and unsubscribe.', 1, true))
+    assert(not s.printed[1]:find('dflight-install.lua', 1, true))
+end
+
+-- 9. Generated override behaviour (all four cases + special characters in source path)
+-- 9a. Startup (module = true), matching mtime -> print one line, keep override, do not install
+do
+    local r = run_override(generated_override, {flags = {module = true}, mtime = 1700000123})
+    assert(#r.prints == 1 and r.prints[1]:find('Dynamic Lighting', 1, true) and
+           r.prints[1]:find('dflight-install', 1, true))
+    assert(#r.errors == 0 and #r.dofiles == 0)
+    assert(r.disk[override] == generated_override, 'override must stay when mtime matches')
+end
+
+-- 9b. Startup (module = true), source missing (unsubscribed; mtime == -1) -> do nothing
+do
+    local r = run_override(generated_override, {flags = {module = true}, source_gone = true})
+    assert(#r.prints == 0 and #r.errors == 0 and #r.dofiles == 0)
+    assert(r.disk[override] == generated_override)
+end
+
+-- 9c. Startup (module = true), different mtime (updated/resubscribed) -> remove override & dofile
+do
+    local r = run_override(generated_override, {flags = {module = true}, mtime = 1700000999})
+    assert(#r.prints == 0 and #r.errors == 0)
+    assert(r.disk[override] == nil, 'override must remove itself on update/resubscribe')
+    assert(#r.dofiles == 1 and r.dofiles[1] == default_source .. '/scripts_modinstalled/dflight-install.lua')
+end
+
+-- 9d. Run by hand (module false / nil): remove override & dofile when present; advise resubscribe when gone
+for _, flags in ipairs{{module = false}, {}} do
+    local r = run_override(generated_override, {flags = flags, mtime = 1700000123})
+    assert(#r.errors == 0 and r.disk[override] == nil)
+    assert(#r.dofiles == 1 and r.dofiles[1] == default_source .. '/scripts_modinstalled/dflight-install.lua')
+end
+do
+    local r = run_override(generated_override, {flags = nil, mtime = 1700000123})
+    assert(#r.errors == 0 and r.disk[override] == nil)
+    assert(#r.dofiles == 1 and r.dofiles[1] == default_source .. '/scripts_modinstalled/dflight-install.lua')
+end
+for _, flags in ipairs{{module = false}, {}} do
+    local r = run_override(generated_override, {flags = flags, source_gone = true})
+    assert(r.disk[override] == nil and #r.dofiles == 0)
+    assert(#r.errors == 1 and r.errors[1]:find('Subscribe', 1, true) and r.errors[1]:find('restart', 1, true))
+end
+do
+    local r = run_override(generated_override, {flags = nil, source_gone = true})
+    assert(r.disk[override] == nil and #r.dofiles == 0)
+    assert(#r.errors == 1 and r.errors[1]:find('Subscribe', 1, true) and r.errors[1]:find('restart', 1, true))
+end
+
+-- 9e. Source path with backslashes and quotes is quoted safely with %q
+do
+    local tricky = [[C:\Steam Library\mods\"dflight"]]
+    local s = make_state{source = tricky}
+    s.run()
+    local r = run_override(assert(s.disk[override]), {source = tricky, flags = {module = true}, mtime = 1700000999})
+    assert(r.disk[override] == nil)
+    assert(#r.dofiles == 1 and r.dofiles[1] == tricky .. '/scripts_modinstalled/dflight-install.lua')
 end
 
 print('Uninstaller tests passed')

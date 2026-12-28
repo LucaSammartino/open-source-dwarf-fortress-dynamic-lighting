@@ -4,8 +4,8 @@
 dflight-uninstall
 =================
 Removes the ``dflight`` plugin, its data files, settings, and scripts from
-DFHack, and writes ``dfhack-config/dflight-removed.txt`` so the Workshop
-installer does not copy them back while the mod is still subscribed.
+DFHack, and writes ``dfhack-config/scripts/dflight-install.lua`` so the
+Workshop installer does not copy them back while the mod is still subscribed.
 
 Saves, Steam Workshop / ``mods/`` folders, and DFHack's own files are not
 touched. To also clear light settings from the currently loaded fortress, run
@@ -35,15 +35,35 @@ local function write(path, data)
     return ok and closed and read(path) == data
 end
 
-local function parse_marker(data)
-    if not data then return end
-    local src, mt
-    for line in data:gmatch('[^\r\n]+') do
-        local k, v = line:match('^([^=]+)=(.*)$')
-        if k == 'source' then src = v
-        elseif k == 'mtime' then mt = tonumber(v) end
-    end
-    return src, mt
+local OVERRIDE_HEADER = '-- Written by dflight uninstall. Safe to delete after unsubscribing.'
+
+local function make_override(source, mtime)
+    return table.concat({
+        OVERRIDE_HEADER,
+        '--@ module = true',
+        ('local source = %q'):format(source),
+        ('local recorded_mtime = %d'):format(mtime),
+        "local self_path = tostring(dfhack.getConfigPath()) .. '/scripts/dflight-install.lua'",
+        "local installer = source .. '/scripts_modinstalled/dflight-install.lua'",
+        "local mtime = dfhack.filesystem.mtime(source .. '/info.txt')",
+        'if dfhack_flags and dfhack_flags.module then',
+        '    if not mtime or mtime == -1 then return end',
+        '    if mtime == recorded_mtime then',
+        '        print(\'Dynamic Lighting was removed. Type "dflight-install" to turn it back on.\')',
+        '        return',
+        '    end',
+        '    os.remove(self_path)',
+        '    dofile(installer)',
+        'else',
+        '    os.remove(self_path)',
+        '    if not mtime or mtime == -1 or not dfhack.filesystem.isfile(installer) then',
+        "        dfhack.printerr('dflight: mod files not found. Subscribe again and restart the game.')",
+        '        return',
+        '    end',
+        '    dofile(installer)',
+        'end',
+        '',
+    }, '\n')
 end
 
 local function notify(title, message, color, is_err)
@@ -73,33 +93,49 @@ local function uninstall()
     local hack = tostring(dfhack.getHackPath()) .. '/'
     local config = tostring(dfhack.getConfigPath()) .. '/'
     local source_file = hack .. 'data/dflight/source.txt'
-    local removed_marker = config .. 'dflight-removed.txt'
+    local override_dir = config .. 'scripts'
+    local override = override_dir .. '/dflight-install.lua'
 
-    -- 1. Write the removal marker first. Stop and change nothing if that fails.
-    local source, mtime
+    -- 1. Write the installer override first when the mod source is known.
+    -- Stop and change nothing if a foreign file is there or writing fails.
+    local source
     local source_data = read(source_file)
     if source_data then
         source = source_data:match('^([^\r\n]+)')
-        if source and fs.mtime then
-            local t = fs.mtime(source .. '/info.txt')
-            if type(t) == 'number' and t >= 0 then mtime = t end
-        end
-    else
-        -- Preserve a previously recorded source/mtime on a repeated run.
-        local prev_source, prev_mtime = parse_marker(read(removed_marker))
-        if prev_source and prev_source ~= '' then
-            source, mtime = prev_source, prev_mtime
-        end
     end
 
-    local marker_data = ('source=%s\nmtime=%s\n'):format(
-        source or '', mtime and tostring(mtime) or '')
-    if not write(removed_marker, marker_data) then
-        notify('dflight uninstall',
-            'dflight uninstall failed: could not write ' .. removed_marker .. '.\n' ..
-            'Nothing was changed. Check folder permissions and try again.',
-            COLOR_LIGHTRED, true)
-        return
+    local override_present = false
+    if source then
+        if fs.exists(override) then
+            local existing = read(override)
+            if not existing or existing:match('^([^\r\n]*)') ~= OVERRIDE_HEADER then
+                notify('dflight uninstall',
+                    'dflight uninstall stopped: ' .. override ..
+                    ' already exists and was not written by dflight uninstall.\n' ..
+                    'Nothing was changed. Move or delete that file, then run dflight uninstall again.',
+                    COLOR_LIGHTRED, true)
+                return
+            end
+        end
+        local mtime = -1
+        if fs.mtime then
+            local t = fs.mtime(source .. '/info.txt')
+            if type(t) == 'number' and t >= 0 then mtime = math.floor(t) end
+        end
+        fs.mkdir_recursive(override_dir)
+        if not write(override, make_override(source, mtime)) then
+            notify('dflight uninstall',
+                'dflight uninstall failed: could not write ' .. override .. '.\n' ..
+                'Nothing was changed. Check folder permissions and try again.',
+                COLOR_LIGHTRED, true)
+            return
+        end
+        override_present = true
+    elseif fs.exists(override) then
+        local existing = read(override)
+        if existing and existing:match('^([^\r\n]*)') == OVERRIDE_HEADER then
+            override_present = true
+        end
     end
 
     -- 2. Unload the plugin if it is loaded.
@@ -128,10 +164,12 @@ local function uninstall()
             if os.rename(dll, dll_removed) then
                 dll_renamed = true
             else
+                local kept = override_present
+                    and (' The override ' .. override .. ' was kept so the mod will not reinstall on next start.')
+                    or ''
                 notify('dflight uninstall',
                     'dflight uninstall stopped: could not remove or rename ' .. dll .. '.\n' ..
-                    'Nothing else was deleted. The marker ' .. removed_marker .. ' was kept ' ..
-                    'so the mod will not reinstall on next start.\n\n' ..
+                    'Nothing else was deleted.' .. kept .. '\n\n' ..
                     'Next step: close the game, delete ' .. dll .. ' by hand, and unsubscribe ' ..
                     'from the mod (or run dflight-uninstall after restarting).',
                     COLOR_LIGHTRED, true)
@@ -220,7 +258,9 @@ local function uninstall()
 
     table.insert(lines, '')
     table.insert(lines, 'Left on disk:')
-    table.insert(lines, '- ' .. removed_marker .. ' (stops the mod from reinstalling while you are still subscribed).')
+    if override_present then
+        table.insert(lines, '- ' .. override .. ' (stops the mod from reinstalling while you are still subscribed; safe to delete after unsubscribing).')
+    end
     if lights_removed then
         table.insert(lines, '- Other saves were not touched.')
     else
@@ -236,9 +276,9 @@ local function uninstall()
 
     table.insert(lines, '')
     if lights_removed then
-        table.insert(lines, 'Next step: save the game if you want the cleared light records to stick, then quit the game and unsubscribe before loading a fort again (worlds that use the mod carry an older copy of the installer that would copy the files back while you are still subscribed).')
+        table.insert(lines, 'Next step: save the game if you want the cleared light records to stick, then quit the game and unsubscribe.')
     else
-        table.insert(lines, 'Next step: quit the game and unsubscribe before loading a fort again (worlds that use the mod carry an older copy of the installer that would copy the files back while you are still subscribed).')
+        table.insert(lines, 'Next step: quit the game and unsubscribe.')
     end
 
     notify('dflight uninstall', table.concat(lines, '\n'),
