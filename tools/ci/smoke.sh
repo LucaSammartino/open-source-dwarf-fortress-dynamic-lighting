@@ -79,6 +79,10 @@ collect_backtrace() {
         else
             echo "ERROR: No core dump from DF/dwarfort found in $CORE_DIR"
         fi
+        # DFHack catches crashes itself and exits 1, leaving its own report here.
+        cat crashlog/*.txt 2>/dev/null || echo "no DFHack crashlog"
+        echo "--- last 50 lines of stderr.log ---"
+        tail -n 50 stderr.log 2>&1 || true
         echo "--- last 50 lines of launcher-${run}.log ---"
         tail -n 50 "launcher-${run}.log" 2>&1 || true
     } | tee "$log"
@@ -135,6 +139,7 @@ run_single() {
     ulimit -c unlimited
 
     rm -f "$CORE_DIR"/core.* "result-${mode}.log" "backtrace-${mode}.log" "launcher-${mode}.log"
+    rm -rf crashlog
 
     game=""
     checks_ok=0

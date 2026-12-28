@@ -83,6 +83,7 @@ jobs:
           path: |
             smoke.log
             DF/screen*.png
+            DF/crashlog/**
             DF/**/*.log
             DF/**/gamelog*
             DF/**/errorlog*
