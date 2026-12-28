@@ -55,6 +55,7 @@ tested there, and the Workshop mod is Windows only.
     dflight fireflies on|off          warm-season fireflies (default on)
     dflight water on|off              water tint, ripples, and shimmer (default on)
     dflight visitors on|off           torchlight around visitors (default off, display only)
+    dflight dwarves on|off            dim warm light around fort citizens in the dark (default off, display only)
     dflight burnout on|off|<days>     torch lifetime (default off, on uses 7, 0 off)
     dflight fixtures                 count fixtures by status
     dflight test                     toggle the alignment test pattern
@@ -251,6 +252,14 @@ This is a display effect only: visitors do not pick up, hold or carry a torch,
 the torch stays in your stock, and their sprites and behaviour do not change.
 The spare torch is just the condition that the fort has made torches. Visitors
 who are dwarves, citizens, hostile or good at seeing in the dark are left out.
+
+With `dflight dwarves on` (off by default, fortress mode only), the fort's own
+citizens (whatever race the fort plays) get a smaller, dim warm light in the
+same dark underground areas or outdoors at night. This is a display effect only,
+needs no torch in stock, and works on its own or alongside `dflight visitors`.
+Dead, caged, chained, hostile and hidden-tile citizens are left out, and
+crowded citizens share glow lights so a busy hall does not wash out.
+
 With burnout enabled, standing and wall
 torches go dark when their lifetime expires. After at least one game day a
 fixture can relight by consuming a spare torch from fort stock. Torch ages are

@@ -16,6 +16,7 @@ namespace gameplay {
 
 struct Options {
     bool visitor_torches = false;
+    bool dwarf_lights = false;
     int burnout_days = 0; // zero disables burnout
 };
 
@@ -38,9 +39,11 @@ class Sources {
 public:
     // Bounds are in world tiles. min_z and max_z are inclusive. Collect once per
     // snapshot, before reading any levels. This also services site-wide burnout.
-    Sources(int x0, int y0, int w, int h, int min_z, int max_z, bool night);
+    Sources(int x0, int y0, int w, int h, int min_z, int max_z, bool night,
+            int view_z = 0, int pad = 0);
 
     bool has_visitors() const { return has_visitors_; }
+    const std::vector<UnitLight> &dwarves() const { return dwarves_; }
     void add_emitters(int z, std::vector<light::Cell> &cells) const;
     bool has_visitors(int z) const;
     bool has_underground_visitors(int z) const;
@@ -58,6 +61,7 @@ private:
         bool has_underground_visitors = false;
     };
     std::unordered_map<int, Level> levels_;
+    std::vector<UnitLight> dwarves_;
     bool has_visitors_ = false;
 };
 

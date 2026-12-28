@@ -16,14 +16,14 @@ local NOT_LOADED = 'The dflight plugin is not loaded. Restart the game, or type\
     '"load dflight" in DFHack. Check the DFHack console for errors.'
 
 local SWITCHES = {'daynight', 'shadows', 'clouds', 'fireflies', 'water',
-                  'fungi', 'visitors'}
+                  'fungi', 'visitors', 'dwarves'}
 
 -- What "Reset to defaults" restores; as in src/settings.h, plus no overrides.
 local DEFAULTS = {
     {'enabled', true}, {'daynight', true}, {'daylength', 7}, {'time', 'auto'},
     {'weather', 'auto'}, {'shadows', true}, {'rain', 'auto'}, {'clouds', true},
     {'fog', 'auto'}, {'fireflies', true}, {'water', true}, {'fungi', true},
-    {'visitors', false}, {'burnout', 0}, {'night', 38}, {'ambient', 25},
+    {'visitors', false}, {'dwarves', false}, {'burnout', 0}, {'night', 38}, {'ambient', 25},
     {'bounce', 50},
 }
 
@@ -51,15 +51,15 @@ local function read_state()
     local bounce = out:match('bounce (%d+)%%')
     local night, fungi, shadows = out:match('night (%d+)%%, cavern glow (%a+), sun shadows (%a+)')
     local time, weather = out:match('\ntime ([^,]+), weather (%a+)')
-    local daynight, cycle, visitors, burnout =
-        out:match('day/night (%a+), cycle (%S+) game days, visitors (%a+), burnout (%d+)')
+    local daynight, cycle, visitors, dwarves, burnout =
+        out:match('day/night (%a+), cycle (%S+) game days, visitors (%a+), dwarves (%a+), burnout (%d+)')
     local rain, clouds, fog, fireflies, water = out:match(
         'rain/snow (%a+), clouds (%a+), fog (%a+), fireflies (%a+), water (%a+)')
     if not (enabled and bounce and night and time and daynight and rain) then return end
     return {
         enabled=enabled == 'on',
         daynight=daynight, shadows=shadows, rain=rain, clouds=clouds, fog=fog,
-        fireflies=fireflies, water=water, fungi=fungi, visitors=visitors,
+        fireflies=fireflies, water=water, fungi=fungi, visitors=visitors, dwarves=dwarves,
         ambient=tonumber(ambient), night=tonumber(night), bounce=tonumber(bounce),
         burnout=tonumber(burnout),
         daylength=dfhack.world.isAdventureMode() and saved_daylength() or tonumber(cycle),
@@ -121,7 +121,7 @@ local NUMBERS = {
 DflightWindow = defclass(DflightWindow, widgets.Window)
 DflightWindow.ATTRS{
     frame_title='Dynamic lighting',
-    frame={w=71, h=33},
+    frame={w=71, h=34},
 }
 
 function DflightWindow:init()
@@ -208,6 +208,7 @@ function DflightWindow:init()
     slider('bounce')
     switch('fungi', 'G', 'Cavern glow')
     switch('visitors', 'V', 'Visitor torches')
+    switch('dwarves', 'H', 'Dwarf lights')
     setting('burnout', 'U', 'Torch burnout')
     slider('burnout')
     y = y + 1

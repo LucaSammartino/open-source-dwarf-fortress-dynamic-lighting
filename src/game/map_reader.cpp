@@ -1048,7 +1048,8 @@ compose::Job read_job(const View &view, const Inputs &inputs) {
     const int span = vertical::LEVELS * (config.visitors ? 2 : 1);
     const gameplay::Sources sources(area.x0, area.y0, area.w, area.h,
                                     area.z - span, area.z + span,
-                                    config.daynight && sun.elevation <= 0);
+                                    config.daynight && sun.elevation <= 0, area.z, pad);
+    job.dwarves = sources.dwarves();
     const bool water_enabled = config.water && inputs.water_ready;
     const auto covers = find_covers(area.z, sources.has_visitors() ? span : vertical::LEVELS,
                                     water_enabled);

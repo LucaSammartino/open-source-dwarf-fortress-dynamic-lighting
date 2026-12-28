@@ -33,6 +33,7 @@ struct Values {
     bool shadows = true;
     double daylength = sky::DEFAULT_CYCLE_DAYS;
     bool visitors = false;
+    bool dwarves = false;
     int burnout = 0;
     bool rain = true;
     bool rain_always = false;
@@ -53,7 +54,7 @@ struct Switch {
 
 inline constexpr Switch switches[] = {
     {"daynight", &Values::daynight}, {"shadows", &Values::shadows},
-    {"visitors", &Values::visitors}, {"rain", &Values::rain},
+    {"visitors", &Values::visitors}, {"dwarves", &Values::dwarves}, {"rain", &Values::rain},
     {"clouds", &Values::clouds}, {"fog", &Values::fog},
     {"fireflies", &Values::fireflies}, {"water", &Values::water}, {"fungi", &Values::fungi},
 };

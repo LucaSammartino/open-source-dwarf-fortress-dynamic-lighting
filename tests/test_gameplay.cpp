@@ -205,6 +205,73 @@ void test_emitters() {
           "Magma workshops glow more strongly and remain in the light margin");
     check(visitor_light().source == light::Source::Torch && visitor_light().radius < light::STAND_TORCH_RADIUS,
           "A carried torch uses the torch glow and has a shorter reach");
+    const auto citizen = dwarf_light();
+    check(citizen.source == light::Source::Dwarf && citizen.radius == DWARF_RADIUS &&
+              citizen.radius < visitor_light().radius && citizen.color.r < visitor_light().color.r &&
+              citizen.color.r > citizen.color.g && citizen.color.g > citizen.color.b && citizen.color.b > 0,
+          "Citizen light is smaller, dimmer and warm");
+}
+
+void test_dwarves() {
+    using namespace gameplay;
+    check(dwarf_eligible(true, false, false, false, false, false), "Sane fort citizen qualifies");
+    check(!dwarf_eligible(false, false, false, false, false, false), "Non-citizens do not qualify");
+    check(!dwarf_eligible(true, true, false, false, false, false), "Animals do not qualify");
+    check(!dwarf_eligible(true, false, true, false, false, false), "Hostile units do not qualify");
+    check(!dwarf_eligible(true, false, false, true, false, false), "Caged units do not qualify");
+    check(!dwarf_eligible(true, false, false, false, true, false), "Chained units do not qualify");
+    check(!dwarf_eligible(true, false, false, false, false, true), "Projectiles do not qualify");
+
+    const int w = 24, h = 5;
+    std::vector<light::Cell> cells(w * h);
+    cells[2 * w + 2].emitter = fixtures::emitter(fixtures::STAND); // lit area on the left
+    cells[2 * w + 12].emitter = visitor_light(); // visitor torch in the middle
+    cells[2 * w + 22].hidden = true;
+    cells[2 * w + 23].opaque = true;
+    cells[4 * w + 20].sky = true;
+    cells[4 * w + 20].sky_color = {0.25f, 0.31f, 0.38f}; // night moonlight >= DARK_LIMIT
+    cells[4 * w + 20].sky_spill = sky::spill_daylight(cells[4 * w + 20].sky_color);
+
+    const auto direct = light::solve(w, h, cells, light::Rgb{});
+    const light::Rgb ambient = light::ambient_color(0.25f);
+    std::vector<light::Rgb> out = light::solve(w, h, cells, ambient);
+
+    // Duplicate dwarves on one dark tile (18, 2), a neighbour (19, 2), one near a
+    // fixture (4, 2), one on a visitor's tile (12, 2), one next to the visitor (14, 2),
+    // one on hidden/opaque tiles, and one outdoors at night (20, 4).
+    std::vector<UnitLight> dwarves{
+        {2 * w + 4, false},
+        {2 * w + 12, false},
+        {2 * w + 14, false},
+        {2 * w + 18, false},
+        {2 * w + 18, false},
+        {2 * w + 18, false},
+        {2 * w + 19, false},
+        {2 * w + 22, false},
+        {2 * w + 23, false},
+        {4 * w + 20, true},
+    };
+    const std::size_t placed = apply_dwarf_lights(w, h, cells, out, dwarves,
+                                                  [&](std::size_t i) { return direct[i]; });
+    check(placed == 3, "Only dark unique open tiles and outdoor-night tiles are lit");
+    check(cells[2 * w + 4].emitter.radius == 0, "Fixture light keeps nearby citizen unlit");
+    check(cells[2 * w + 12].emitter == visitor_light(), "Visitor torch wins on a shared tile");
+    check(cells[2 * w + 14].emitter.radius == 0, "Visitor torch light keeps nearby citizen unlit");
+    check(cells[2 * w + 18].emitter == dwarf_light() && cells[2 * w + 19].emitter == dwarf_light(),
+          "Adjacent citizens in darkness both stay lit");
+    check(near(out[2 * w + 18].r, dwarf_light().color.r) &&
+              near(out[2 * w + 19].r, dwarf_light().color.r),
+          "Crowded citizens do not wash out above the dim warm colour");
+    check(cells[2 * w + 22].emitter.radius == 0 && cells[2 * w + 23].emitter.radius == 0,
+          "Hidden and opaque tiles are skipped");
+    check(cells[4 * w + 20].emitter == dwarf_light() && out[4 * w + 20].r > 0.5f,
+          "Outdoor night citizen gets warm light over moonlight");
+    // Radius is 4: reaches 4 tiles (18 - 4 = 14 already lit by visitor; check up to y=0, d=2, and x=18, d=4).
+    std::vector<light::Cell> lone(11);
+    std::vector<light::Rgb> lone_direct(11), lone_out(11, light::Rgb{});
+    apply_dwarf_lights(11, 1, lone, lone_out, {{0, false}}, [&](std::size_t i) { return lone_direct[i]; });
+    check(lone_out[DWARF_RADIUS].r > 0.0f && lone_out[DWARF_RADIUS + 1].r == 0.0f,
+          "Citizen light stops at its radius");
 }
 
 void test_media() {
@@ -320,6 +387,7 @@ int main() {
     test_clock_and_burnout();
     test_visitors_and_walls();
     test_emitters();
+    test_dwarves();
     test_media();
     test_permissions();
     test_mod_lights();

@@ -6,6 +6,7 @@
 #include "bounce.h"
 #include "clouds.h"
 #include "fungi.h"
+#include "gameplay_logic.h"
 #include "glow.h"
 #include "light.h"
 #include "precip.h"
@@ -98,6 +99,7 @@ struct Job {
     precip::Conditions conditions;
     std::vector<water::Cell> water_cells; // or empty
     std::vector<fungi::Tile> fungus;      // or empty
+    std::vector<gameplay::UnitLight> dwarves; // viewed-level fort citizens, or empty
 };
 
 // Kept between jobs by whoever runs them, to avoid solving the same thing again.
@@ -242,7 +244,21 @@ inline std::shared_ptr<Snapshot> run(Job &job, Cache &cache) {
     };
     if (!job.glowing || job.bounce_strength <= 0) {
         cache.bounce = {};
-        s->light = light::solve(s->w, s->h, inner, job.ambient);
+        if (job.dwarves.empty()) {
+            s->light = light::solve(s->w, s->h, inner, job.ambient);
+        } else {
+            const auto direct = light::solve(s->w, s->h, inner, light::Rgb{});
+            s->light.resize(inner.size());
+            const light::Rgb &ambient = job.ambient;
+            for (std::size_t i = 0; i < inner.size(); ++i) {
+                const light::Rgb &d = direct[i];
+                s->light[i] = inner[i].sky ? d :
+                    light::Rgb{std::max(d.r, ambient.r), std::max(d.g, ambient.g),
+                               std::max(d.b, ambient.b)};
+            }
+            gameplay::apply_dwarf_lights(s->w, s->h, inner, s->light, job.dwarves,
+                                         [&](std::size_t i) { return direct[i]; });
+        }
         s->outside = outside_light(inner, job.ambient);
         fill_rock(*s, inner);
         if (job.glowing)
@@ -274,6 +290,11 @@ inline std::shared_ptr<Snapshot> run(Job &job, Cache &cache) {
                 light::Rgb{std::max(d.r, ambient.r), std::max(d.g, ambient.g),
                            std::max(d.b, ambient.b)};
         }
+    gameplay::apply_dwarf_lights(s->w, s->h, inner, s->light, job.dwarves,
+        [&](std::size_t i) {
+            return bounced.direct[(static_cast<int>(i) / s->w + pad) * aw +
+                                  static_cast<int>(i) % s->w + pad];
+        });
     s->outside = outside_light(inner, job.ambient);
     fill_rock(*s, inner);
     glow_scene();

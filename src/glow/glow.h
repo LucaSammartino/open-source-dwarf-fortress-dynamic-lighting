@@ -249,6 +249,68 @@ inline std::vector<Light> find_lights(const Map &m, int world_x0, int world_y0) 
             lights.push_back(l);
             continue;
         }
+        if (own.source == light::Source::Dwarf) {
+            // Merge citizens connected through open floor within a CLUSTER square
+            // so a crowded hall stays cheap and dim without bleeding across walls.
+            const int bx = bucket_x(x), by = bucket_y(y);
+            const int bx0 = bx * CLUSTER - world_x0, by0 = by * CLUSTER - world_y0;
+            std::uint16_t seen = 0;
+            int queue[CLUSTER * CLUSTER];
+            int head = 0, tail = 0;
+            const auto local_bit = [&](int nx, int ny) {
+                return static_cast<std::uint16_t>(1u << ((ny - by0) * CLUSTER + (nx - bx0)));
+            };
+            seen |= local_bit(x, y);
+            queue[tail++] = i;
+            used[i] = 1;
+            float mx = 0, my = 0, strength = 0;
+            int count = 0;
+            while (head < tail) {
+                const int j = queue[head++];
+                const int cx = j % m.w, cy = j / m.w;
+                if (emits(m.at(cx, cy)) && m.at(cx, cy).emitter.source == light::Source::Dwarf) {
+                    used[j] = 1;
+                    mx += static_cast<float>(cx);
+                    my += static_cast<float>(cy);
+                    strength = std::max(strength, m.at(cx, cy).emitter.color.r);
+                    ++count;
+                }
+                for (int ny = std::max(0, cy - 1); ny <= std::min(m.h - 1, cy + 1); ++ny) {
+                    for (int nx = std::max(0, cx - 1); nx <= std::min(m.w - 1, cx + 1); ++nx) {
+                        if (bucket_x(nx) != bx || bucket_y(ny) != by || m.solid(nx, ny) ||
+                            (nx != cx && ny != cy && m.solid(nx, cy) && m.solid(cx, ny)))
+                            continue;
+                        const std::uint16_t bit = local_bit(nx, ny);
+                        if (seen & bit)
+                            continue;
+                        seen |= bit;
+                        queue[tail++] = ny * m.w + nx;
+                    }
+                }
+            }
+            mx /= count;
+            my /= count;
+            int best = queue[0];
+            float best_d = 1e9f;
+            for (int n = 0; n < tail; ++n) {
+                const int j = queue[n];
+                const float dx = j % m.w - mx, dy = j / m.w - my;
+                if (dx * dx + dy * dy < best_d) {
+                    best_d = dx * dx + dy * dy;
+                    best = j;
+                }
+            }
+            Light l;
+            l.x = best % m.w + 0.5f;
+            l.y = best / m.w + 0.5f;
+            l.fire = true;
+            l.steady = true;
+            l.radius = static_cast<float>(own.radius);
+            l.intensity = strength * 0.35f;
+            l.seed = seed(world_x0 + best % m.w, world_y0 + best / m.w);
+            lights.push_back(l);
+            continue;
+        }
         const bool shaft = own.source == light::Source::Shaft;
         if (!shaft && interior(m, x, y))
             continue;
