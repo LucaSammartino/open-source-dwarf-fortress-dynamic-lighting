@@ -34,12 +34,12 @@ local function check(platform, fault)
         getBaseDir=function() return '' end, exists=exists, isfile=exists,
         mkdir_recursive=function() end,
         listdir_recursive=function(path)
-            if fault ~= 'removed' and path == 'mods/' then return {{isdir=true, path=source}} end
+            if fault ~= 'removed' and path == (fault == 'gamedir' and './mods/' or 'mods/') then return {{isdir=true, path=source}} end
         end,
     }
     local env = setmetatable({
         dfhack={
-            filesystem=fs, getOSType=function() return platform end,
+            filesystem=fs, getOSType=function() return platform end, getDFPath=function() return '.' end,
             getDFHackVersion=function() return '53.18-r1' end, getHackPath=function() return hack end,
             printerr=function(msg) table.insert(errors, msg) end,
             run_command_silent=function(cmd, name)
@@ -78,7 +78,7 @@ local function check(platform, fault)
     for path in pairs(disk) do assert(not path:match('%.dflight%-'), path) end
     if fault == 'no_linux' then assert(errors[1]:find('Linux plugin')) end
     local calls = table.concat(commands, ',')
-    if fault == 'fresh' or fault == 'update' or fault == 'load' or (linux and fault == 'locked') then
+    if fault == 'fresh' or fault == 'update' or fault == 'load' or fault == 'gamedir' or (linux and fault == 'locked') then
         assert(disk[dll]==(linux and 'new so' or 'new dll') and disk[marker]==source..'\n' and disk[sprite]=='new sprite')
         assert(disk[window]=='new window')
         assert(calls == (fault=='fresh' and 'load' or 'unload,load'))
@@ -96,7 +96,7 @@ local function check(platform, fault)
         assert((#errors==0) == (fault=='removed'))
     end
 end
-for _, fault in ipairs{'fresh','update','removed','version','missing','close','unload','locked','rename','load'} do
+for _, fault in ipairs{'fresh','update','removed','version','missing','close','unload','locked','rename','load','gamedir'} do
     check('windows', fault)
     check('linux', fault)
 end

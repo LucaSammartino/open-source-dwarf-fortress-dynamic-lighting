@@ -25,14 +25,20 @@ end
 -- data/installed_mods does not count: it stays after the player unsubscribes.
 local function find_source()
     local best, best_version
-    for _, root in ipairs(ROOTS) do
-        local base = dfhack.filesystem.getBaseDir() .. root
-        for _, f in ipairs(dfhack.filesystem.listdir_recursive(base, 0) or {}) do
-            local info = f.isdir and read(f.path .. '/info.txt')
-            if info and info:find('[ID:' .. MOD_ID .. ']', 1, true) and
-                    dfhack.filesystem.isfile(f.path .. '/plugin/manifest.txt') then
-                local version = tonumber(info:match('%[NUMERIC_VERSION:(%d+)')) or 0
-                if not best or version > best_version then best, best_version = f.path, version end
+    -- The base dir holds the player's files. On Linux it can be under
+    -- ~/.local/share, away from the game folder that Steam's paths start from.
+    local bases = {dfhack.filesystem.getBaseDir()}
+    local game = tostring(dfhack.getDFPath()) .. '/'
+    if game ~= bases[1] then table.insert(bases, game) end
+    for _, home in ipairs(bases) do
+        for _, root in ipairs(ROOTS) do
+            for _, f in ipairs(dfhack.filesystem.listdir_recursive(home .. root, 0) or {}) do
+                local info = f.isdir and read(f.path .. '/info.txt')
+                if info and info:find('[ID:' .. MOD_ID .. ']', 1, true) and
+                        dfhack.filesystem.isfile(f.path .. '/plugin/manifest.txt') then
+                    local version = tonumber(info:match('%[NUMERIC_VERSION:(%d+)')) or 0
+                    if not best or version > best_version then best, best_version = f.path, version end
+                end
             end
         end
     end
