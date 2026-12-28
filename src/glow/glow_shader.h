@@ -31,7 +31,7 @@ float4 MapInfo : register(c0);   // xy = size in tiles, zw = 1 / texture size
 float4 Scene : register(c1);     // x = light count, y = seconds, zw = world origin
 // x = strength (0: off), yz = 1 / texture size, w = 1 in the brightening pass
 float4 BounceInfo : register(c2);
-// x = row of Lights, y = medium present, z = outdoor glow multiplier
+// x = row of Lights, y = medium present, z = outdoor glow multiplier, w = glass in reach
 float4 LightRow : register(c3);
 
 static const int MAX_LIGHTS = 64;
@@ -45,13 +45,22 @@ static const float FILL_DITHER = 4.0;
 
 float4 fetch(float2 p) { return tex2Dlod(Map, float4(p * SUB * MapInfo.zw, 0, 0)); }
 
-float medium(float2 from, float2 to) {
+float3 pane_filter(float2 p) {
+    float3 loss = float3(fetch(p + float2(0.125, 0.375)).b,
+                         fetch(p + 0.375).b, fetch(p + float2(0.625, 0.375)).b);
+    return 1 - fmod(floor(loss * 255 + 0.5), 64) / 63;
+}
+
+float medium(float2 from, float2 to, inout float3 tint) {
     float2 delta = abs(to - from);
     float2 dir = sign(to - from);
     float err = delta.x - delta.y;
     float factor = 1.0;
-    [loop] for (int i = 0; i < 12; ++i) {
-        float packed = floor(fetch(from + 0.5).g * 255.0 + 0.5);
+    [loop] for (int i = 0; i < (LightRow.w > 0 ? 18 : 12); ++i) {
+        float4 cell = fetch(from + float2(0.875, 0.375));
+        float packed = floor(cell.g * 255.0 + 0.5);
+        if (LightRow.w > 0 && fmod(floor(cell.b * 255 + 0.5), 64) == 1)
+            tint *= pane_filter(from);
         factor *= fmod(packed, 64.0) / 63.0;
         if (all(from == to) || factor <= 0.002)
             break;
@@ -241,10 +250,11 @@ float4 ps_main(float2 p : TEXCOORD0, float2 pixel : VPOS) : COLOR0 {
                 strength *= wall_visibility(p, tile, source);
             else
                 strength *= visibility(p, to / far, far, 0.03);
+            float3 tint = 1;
             if (LightRow.y > 0.0 && strength > 0.002)
-                strength *= medium(floor(source), tile);
+                strength *= medium(floor(source), tile, tint);
             color += tex2Dlod(Lights, float4((i + MAX_LIGHTS + 0.5) / (2 * MAX_LIGHTS),
-                                              LightRow.x, 0, 0)).rgb * strength;
+                                              LightRow.x, 0, 0)).rgb * strength * tint;
             total += strength;
         }
     }
@@ -265,6 +275,8 @@ float4 ps_main(float2 p : TEXCOORD0, float2 pixel : VPOS) : COLOR0 {
         float n = noise(world * 1.7 + float2(0.6, 0.35) * Scene.y * speed) * 0.6 +
                   noise(world * 3.9 - float2(0.3, 0.8) * Scene.y * speed) * 0.4;
         float3 hot = fire ? float3(0.50, 0.34, 0.12) : float3(0.46, 0.22, 0.05);
+        if (LightRow.w > 0 && !wall)
+            hot *= pane_filter(tile);
         add += hot * shine * (0.45 + 1.1 * n * n);
     }
 

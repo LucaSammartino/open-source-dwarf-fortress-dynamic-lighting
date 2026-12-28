@@ -61,6 +61,7 @@ static void check_padded_job() {
     CHECK(first->glow.animated());
     CHECK(first->glow.bounce.size() == input.inner_size());
     job = input;
+    job.faint = {{0, 0, glows::METAL}, {2, 2, glows::GHOST}};
     const auto reused = compose::run(job, cache);
     CHECK(*first == *reused);
     input.cells[40].emitter = {};

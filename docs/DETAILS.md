@@ -36,7 +36,9 @@ tested there, and the Workshop mod is Windows only.
     dflight                          print settings, active backend and update timings
     dflight ambient <0-100>           underground and indoor light level (default 25)
     dflight night <0-100>             outdoor light level at night (default 38)
+    dflight glass on|off              coloured glass and floor patterns (default on)
     dflight fungi on|off              glowing cavern plants (default on)
+    dflight glows on|off              extra material, ghost and creature lights (default on)
     dflight glow                     toggle glow (default on)
     dflight glow auto                select Direct3D 9 when available, with SDL fallback
     dflight glow sdl                 force the SDL glow backend
@@ -109,6 +111,24 @@ tiles. It should stay stuck to the terrain while scrolling and zooming.
   glow and bounce light. Open doors, windows, grates and bars pass it. A closed
   hatch or a lowered bridge hides the magma below it.
 
+## Glass and window light
+
+Daylight spilling indoors, lamps, fire and magma pick up colour as they pass
+through finished windows and glass grates. Each pane absorbs some of the
+other colours, so two panes in a row combine. Clear and crystal glass absorb
+at most about 6% per channel. Gem windows average the filters of their cut
+gems. Colours come from solid material colours, including modded materials
+marked `IS_GLASS`. Bars and non-glass grates cast shadows without tinting.
+
+On lit floors, the strongest direct ray through a frame projects a
+window sash, lattice or stripes, straight out from the wall it sits in. The drawing uses distances from the frame
+in world tiles and fades with the light. It stays steady during flame flicker.
+Bounce and light carried through openings keep the colour. A floor grate
+or bars can project straight down onto the next floor. Diffuse bounce
+casts no pattern. The SDL and Direct3D glow passes
+read the same filters from the shadow map. No extra emitter occupies the
+window tile. `dflight glass off` disables both tint and patterns.
+
 ## Dark areas
 
 Two settings decide how dark the darkest places get; neither ever lowers light
@@ -119,6 +139,31 @@ from a lamp, fire or daylight.
 - `night` is the strength of the blue moonlight on tiles open to the sky. Bad
   weather never makes the day darker than this. Water, smoke and mist, cloud
   shadows and fog still darken what lies under them, in proportion.
+
+## Extra glows
+
+`dflight glows off` restores the previous creature lighting and turns off the
+extra sources below. The switch is saved and starts on. The separate
+`dflight glow` command controls soft shadows and the glow rendering pass.
+
+- Discovered adamantine walls, floors and constructions give off a cool blue
+  light. The plugin checks the feature or mineral assignment at that square,
+  or the construction's own material. It recognises `DEEP_SPECIAL` ore and
+  its thread metal, plus `DIVINE` materials marked `IS_METAL`.
+- The underworld's glowing barriers and glowing floors have a pink tint.
+  Eerie pits have none.
+- Active ghosts give off pale light only after announcement and while visible.
+  Creatures can also glow from a species glow symbol, a game-marked glow
+  such as eyes, or body layers made of the same luminous materials.
+
+These faint lights reach at most one open tile in each cardinal direction on
+the viewed level. They never stack, bounce, travel between levels or compete
+with existing emitters, including Lua lights. The worker applies them after
+building the glow scene, so a metal floor adds no lights to the renderer.
+
+Existing luminous creatures keep their reach and use the caste's glow
+foreground and brightness when supplied, falling back to the species glow
+colour for a species glow symbol. Fire and magma keep their original colours.
 
 ## Glowing caverns
 

@@ -57,19 +57,34 @@ inline bool any_light(const std::vector<light::Cell> &cells) {
 // Adds to "into" the light of level "from" that passes the openings. hole is the
 // floor of whichever of the two levels is the upper one.
 inline void transfer(int w, int h, const std::vector<light::Cell> &from,
-                     const std::vector<char> &hole, const std::vector<light::Cell> &to,
-                     std::vector<light::Emitter> &into) {
+                     const std::vector<char> &hole, std::vector<light::Cell> &to,
+                     std::vector<light::Emitter> &into, bool down) {
     if (!any_light(from))
         return;
-    const std::vector<light::Rgb> lit = light::solve(w, h, from, light::Rgb{});
+    std::vector<char> tinted;
+    const auto lit = light::solve(w, h, from, {}, nullptr, &tinted);
     for (size_t i = 0; i < to.size(); ++i) {
         if (!hole[i] || from[i].hidden || from[i].opaque || !receives(to[i]))
             continue;
-        const light::Emitter e = pass(lit[i], to[i].transmission);
+        light::Emitter e = pass(lit[i], to[i].transmission);
+        const auto &p = from[i].pane;
+        if ((!tinted.empty() && tinted[i]) || p.r || p.g || p.b ||
+            light::filtered(from[i].emitter.source))
+            e.source = light::Source::FilteredShaft;
         const light::Rgb &old = into[i].color;
         if (e.radius > 0 && std::max({e.color.r, e.color.g, e.color.b}) >
-                                std::max({old.r, old.g, old.b}))
+                                std::max({old.r, old.g, old.b})) {
             into[i] = e;
+            // A horizontal grate projects straight down onto the next floor.
+            // Do not turn that floor into a filter for unrelated lateral rays.
+            if (to[i].floor != light::Floor::Open) {
+                to[i].floor = light::Floor::Solid;
+                if (down && p.frame == light::Frame::Grate)
+                    to[i].floor = light::Floor::UnderGrate;
+                if (down && p.frame == light::Frame::Bars)
+                    to[i].floor = light::Floor::UnderBars;
+            }
+        }
     }
 }
 
@@ -140,11 +155,11 @@ void apply_through(int w, int h, std::vector<light::Cell> &view, const Openings 
             if (far.empty())
                 far = cells(direction * k);
             if (k == 1) {
-                detail::transfer(w, h, far, floor[0], view, found);
+                detail::transfer(w, h, far, floor[0], view, found, direction > 0);
             } else {
                 std::vector<light::Cell> next = cells(direction * (k - 1));
                 std::vector<light::Emitter> add(view.size());
-                detail::transfer(w, h, far, floor[k - 1], next, add);
+                detail::transfer(w, h, far, floor[k - 1], next, add, direction > 0);
                 detail::inject(next, add);
                 far = std::move(next);
             }

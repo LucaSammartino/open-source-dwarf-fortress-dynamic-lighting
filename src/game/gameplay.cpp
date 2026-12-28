@@ -19,9 +19,13 @@
 #include "df/flow_info.h"
 #include "df/global_objects.h"
 #include "df/historical_entity.h"
+#include "df/inorganic_raw.h"
 #include "df/item_toolst.h"
+#include "df/tissue.h"
+#include "df/unit_ghost_info.h"
 #include "df/itemdef_toolst.h"
 #include "df/job.h"
+#include "df/map_block.h"
 #include "df/occupation.h"
 #include "df/plotinfost.h"
 #include "df/reaction.h"
@@ -41,6 +45,7 @@ using namespace DFHack;
 constexpr char BURN_KEY[] = "dflight/gameplay/burn";
 constexpr char TORCH_ID[] = "ITEM_TOOL_DFL_TORCH";
 Options config;
+std::vector<char> luminous_inorganics;
 
 struct Clock {
     int year = 0;
@@ -300,7 +305,12 @@ bool working(df::building &building) {
            std::any_of(building.jobs.begin(), building.jobs.end(), active_job);
 }
 
-Heat intrinsic_heat(const df::creature_raw &creature, const df::caste_raw &caste) {
+struct CreatureLight {
+    light::Emitter emitter;
+    bool luminous_body = false;
+};
+
+Heat intrinsic_heat(const df::creature_raw &creature, const df::caste_raw &caste, bool *luminous) {
     const Heat known = creature_heat(creature.creature_id);
     if (known != Heat::None)
         return known;
@@ -311,15 +321,29 @@ Heat intrinsic_heat(const df::creature_raw &creature, const df::caste_raw &caste
             const Heat heat = layer ? body_layer_heat(layer->layer_name) : Heat::None;
             if (heat != Heat::None)
                 return heat;
+            if (luminous && !*luminous && layer && size_t(layer->tissue_id) < creature.tissue.size()) {
+                const auto *t = creature.tissue[layer->tissue_id];
+                if (t)
+                    *luminous = glowing_material(t->mat_type, t->mat_index);
+            }
         }
     }
     return Heat::None;
 }
 
-light::Emitter raw_light(const df::creature_raw &creature, const df::caste_raw &caste) {
+CreatureLight raw_light(const df::creature_raw &creature, const df::caste_raw &caste, bool enabled) {
     using Flag = df::caste_raw_flags;
-    return creature_light(intrinsic_heat(creature, caste), false, caste.flags.is_set(Flag::LIGHT_GEN),
-                          caste.flags.is_set(Flag::HAS_GLOW_TILE) || caste.flags.is_set(Flag::HAS_GLOW_COLOR));
+    CreatureLight result;
+    const auto heat = intrinsic_heat(creature, caste, enabled ? &result.luminous_body : nullptr);
+    const bool colored = caste.flags.is_set(Flag::HAS_GLOW_COLOR);
+    auto &e = result.emitter;
+    e = creature_light(heat, false, caste.flags.is_set(Flag::LIGHT_GEN),
+                       caste.flags.is_set(Flag::HAS_GLOW_TILE) || colored);
+    if (enabled && heat == Heat::None && e.radius && (colored || glows::symbol(creature.glowtile))) {
+        const auto &color = colored ? caste.misc.caste_glowcolor : creature.glowcolor;
+        e = glows::tinted(e, color[0], color[2]);
+    }
+    return result;
 }
 
 bool burning(const df::unit &unit) {
@@ -410,7 +434,34 @@ bool hostile(df::unit *unit, const df::world &world, const df::historical_entity
 
 void set_options(const Options &options) { config = options; }
 
+bool glowing_material(int type, int index) {
+    if (type != df::builtin_mats::INORGANIC || index < 0)
+        return false;
+    if (luminous_inorganics.empty() || size_t(index) >= luminous_inorganics.size()) {
+        const auto &raws = df::inorganic_raw::get_vector();
+        if (size_t(index) >= raws.size())
+            return false;
+        luminous_inorganics.assign(raws.size(), false);
+        for (size_t i = 0; i < raws.size(); ++i) {
+            const auto *raw = raws[i];
+            if (!raw)
+                continue;
+            const bool deep = raw->flags.is_set(df::inorganic_flags::DEEP_SPECIAL);
+            if (glows::luminous(deep, raw->flags.is_set(df::inorganic_flags::DIVINE),
+                                 raw->material.flags.is_set(df::material_flags::IS_METAL)))
+                luminous_inorganics[i] = true;
+            // The extracted strands can have a different raw from the ore.
+            if (deep)
+                for (int id : raw->thread_metal.mat_index)
+                    if (id >= 0 && size_t(id) < raws.size())
+                        luminous_inorganics[id] = true;
+        }
+    }
+    return luminous_inorganics[index];
+}
+
 void reset_site() {
+    luminous_inorganics.clear();
     site = {};
     burning_reactions.clear();
 }
@@ -555,7 +606,8 @@ float flow_transmission(const df::flow_info &flow) {
     }
 }
 
-Sources::Sources(int x0, int y0, int w, int h, int min_z, int max_z, bool night) {
+Sources::Sources(int x0, int y0, int w, int h, int min_z, int max_z, bool night,
+                 int viewed_z, int pad, std::vector<glows::Tile> *faint) {
     auto *world = df::global::world;
     if (!world || !Maps::IsValid())
         return;
@@ -577,14 +629,34 @@ Sources::Sources(int x0, int y0, int w, int h, int min_z, int max_z, bool night)
         if (emitter.radius > 0 && in_bounds(x, y, z))
             levels_[z].emitters.push_back({index(x, y), emitter});
     };
-    std::unordered_map<const df::caste_raw *, light::Emitter> intrinsic_lights;
+    std::unordered_map<const df::caste_raw *, CreatureLight> intrinsic_lights;
     const auto intrinsic_light = [&](const df::creature_raw &raw, const df::caste_raw &caste) {
         const auto found = intrinsic_lights.find(&caste);
         if (found != intrinsic_lights.end())
             return found->second;
-        const auto emitter = raw_light(raw, caste);
-        intrinsic_lights.emplace(&caste, emitter);
-        return emitter;
+        const auto source = raw_light(raw, caste, faint != nullptr);
+        intrinsic_lights.emplace(&caste, source);
+        return source;
+    };
+    const auto weak = [&](df::coord pos, light::Rgb color) {
+        faint->push_back({pos.x - x0 - pad, pos.y - y0 - pad, color});
+    };
+    const auto creature_source = [&](df::coord pos, const df::creature_raw &raw,
+                                     const df::caste_raw &caste, df::unit *unit) {
+        const auto source = intrinsic_light(raw, caste);
+        if (source.emitter.radius) {
+            add(pos.x, pos.y, pos.z, source.emitter);
+            return;
+        }
+        if (!faint || pos.z != viewed_z)
+            return;
+        const auto type = unit ? unit->cache.cached_glowtile_type : df::glowtile_type::NO_GLOW;
+        const bool symbol = glows::symbol(raw.glowtile) || type == df::glowtile_type::OTHER ||
+                            type == df::glowtile_type::EYES;
+        if ((!symbol && !source.luminous_body) ||
+            (unit && (unit->flags3.bits.wait_until_reveal || Units::isHidden(unit) || !Units::isVisible(unit))))
+            return;
+        weak(pos, symbol ? glows::ink(raw.glowcolor[0], raw.glowcolor[2], glows::GHOST) : glows::METAL);
     };
     const auto workshop = [&](df::building *b, bool magma) {
         if (b && in_bounds(b->centerx, b->centery, b->z) && working(*b))
@@ -628,8 +700,19 @@ Sources::Sources(int x0, int y0, int w, int h, int min_z, int max_z, bool night)
     const auto *fort_group = visitors && plot ? df::historical_entity::find(plot->group_id) : nullptr;
     std::optional<std::vector<std::size_t>> fort_slots;
     for (auto *unit : world->units.active) {
-        if (!unit || !Units::isActive(unit) || Units::isDead(unit) || unit->flags1.bits.hidden_in_ambush)
+        if (!unit || !Units::isActive(unit) || unit->flags1.bits.hidden_in_ambush)
             continue;
+        if (Units::isDead(unit)) {
+            if (faint && Units::isGhost(unit) && unit->ghost_info) {
+                const auto pos = Units::getPosition(unit);
+                if (pos.z == viewed_z && in_bounds(pos.x, pos.y, pos.z) &&
+                    glows::visible_ghost(unit->ghost_info->flags.bits.announced,
+                                         unit->flags3.bits.wait_until_reveal, unit->flags1.bits.caged,
+                                         Units::isHidden(unit), Units::isVisible(unit)))
+                    weak(pos, glows::GHOST);
+            }
+            continue;
+        }
         const auto pos = Units::getPosition(unit);
         if (!in_bounds(pos.x, pos.y, pos.z))
             continue;
@@ -638,7 +721,7 @@ Sources::Sources(int x0, int y0, int w, int h, int min_z, int max_z, bool night)
         if (burning(*unit))
             add(pos.x, pos.y, pos.z, light::fire());
         else if (raw && caste)
-            add(pos.x, pos.y, pos.z, intrinsic_light(*raw, *caste));
+            creature_source(pos, *raw, *caste, unit);
 
         if (!visitors || (spare && !*spare) || !raw || !caste || unit->flags1.bits.caged ||
             unit->flags1.bits.chained || unit->flags1.bits.projectile || !visitor_role(unit, site_id))
@@ -673,7 +756,7 @@ Sources::Sources(int x0, int y0, int w, int h, int min_z, int max_z, bool night)
         const auto *raw = df::creature_raw::find(vermin->race);
         const auto *caste = Units::getCasteRaw(vermin->race, vermin->caste);
         if (raw && caste)
-            add(vermin->pos.x, vermin->pos.y, vermin->pos.z, intrinsic_light(*raw, *caste));
+            creature_source(vermin->pos, *raw, *caste, nullptr);
     }
 
     for (auto *item : world->items.other.IN_PLAY) {
