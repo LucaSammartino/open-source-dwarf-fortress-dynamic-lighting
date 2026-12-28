@@ -490,7 +490,10 @@ void compute_bounce(const glow::Scene &scene, const SceneData &sd, int tx0, int 
 
                     const float peak = std::max({br, bg, bb});
                     if (peak > 0.0f) {
-                        const float lifted = std::min(1.0f, pow07.eval(peak) * bounce_strength);
+                        float lifted = std::min(1.0f, pow07.eval(peak) * bounce_strength);
+                        if (!wall)
+                            lifted *= glow::crevice(sd.sample_sdf(tx + 0.25f + sx * 0.5f,
+                                                                  ty + 0.25f + sy * 0.5f));
                         const float k = lifted / peak;
                         row_out[sx] = pack_argb(br * k, bg * k, bb * k);
                     }

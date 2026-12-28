@@ -321,6 +321,12 @@ It fades evenly with the length of the path and ends after 20 to 44 tiles,
 depending on the strength (32 at the default 50). Strengths below 50 are also
 dimmer. The shader first brightens the map art by it, then adds a little colour.
 
+Floors get less of it within about a third of a tile of a wall, down to 60% at
+the wall, so rooms keep dark edges where the fill would flatten them. Light that
+comes straight from a lamp, fire or magma is not reduced there. The Direct3D pass
+also dithers the brightening, so that long fades show no steps. Status: checked
+in the harness only, not yet in game.
+
 `bounce.h` works it out on the CPU, one value per tile, reading as far beyond the
 view as the light can travel, and only again when those tiles change (scrolling
 counts). For a 200 x 120 view the solver takes about 2 ms on the development PC;

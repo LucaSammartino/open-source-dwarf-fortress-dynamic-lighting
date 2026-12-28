@@ -408,6 +408,18 @@ int main() {
         CHECK(mean(on, 21, 9) >= mean(off, 21, 9) + 5);    // and some of the leg
         CHECK(mean(most, 28, 5) >= mean(on, 28, 5) + 5);   // 100 reaches further
         CHECK(mean(on, 21, 14) < mean(on, 10, 14));        // direct stays brighter
+        // The bounce brightens the corridor less beside its wall than along its
+        // middle, compared with the same art without bounce light.
+        const auto lift = [&](int row) {
+            int with = 0, without = 0;
+            for (int x = 11 * t; x < 19 * t; ++x) {
+                with += (on[(14 * t + row) * W + x] >> 16) & 255;
+                without += (off[(14 * t + row) * W + x] >> 16) & 255;
+            }
+            return static_cast<float>(with) / without;
+        };
+        std::printf("bounce lift beside the wall %.2f, mid corridor %.2f\n", lift(1), lift(t - 1));
+        CHECK(lift(1) > 1.0f && lift(1) + 0.15f < lift(t - 1));
         CHECK(mean(most, 5, 6) == mean(off, 5, 6));        // sealed
         CHECK(box <= 2);
 #endif

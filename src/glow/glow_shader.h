@@ -39,6 +39,9 @@ static const int STEPS = 28;
 static const float SUB = 4.0;
 static const float SOURCE = 0.5; // light source radius in tiles: penumbra width
 static const float TONE_SCALE = 0.8771; // see glow::tone
+static const float CREVICE_REACH = 0.35; // see glow::crevice
+static const float CREVICE_LEVEL = 0.6;
+static const float FILL_DITHER = 4.0;
 
 float4 fetch(float2 p) { return tex2Dlod(Map, float4(p * SUB * MapInfo.zw, 0, 0)); }
 
@@ -85,6 +88,9 @@ float dither(float2 pixel) {
     float v = 2.0 * frac(52.9829189 * frac(dot(pixel, float2(0.06711056, 0.00583715)))) - 1.0;
     return (v < 0.0 ? -1.0 : 1.0) * (1.0 - sqrt(saturate(1.0 - abs(v))));
 }
+
+// As glow::crevice.
+float crevice(float d) { return lerp(CREVICE_LEVEL, 1.0, smoothstep(0.0, CREVICE_REACH, d)); }
 
 // 1 = the light at distance len along dir is fully visible from p.
 float visibility(float2 p, float2 dir, float len, float start) {
@@ -183,7 +189,10 @@ float3 bounce_light(float2 p, float2 tile, bool wall) {
     if (peak <= 0.0)
         return float3(0, 0, 0);
     // The power lifts the faint far end.
-    return b / peak * saturate(pow(peak, 0.7) * BounceInfo.x);
+    float3 fill = b / peak * saturate(pow(peak, 0.7) * BounceInfo.x);
+    if (!wall)
+        fill *= crevice(fetch(p).r * 2.0 - 1.0);
+    return fill;
 }
 
 float4 ps_main(float2 p : TEXCOORD0, float2 pixel : VPOS) : COLOR0 {
@@ -202,8 +211,14 @@ float4 ps_main(float2 p : TEXCOORD0, float2 pixel : VPOS) : COLOR0 {
         fill = bounce_light(p, tile, wall);
     // Drawn first, as dst * (1 + this): it brings out the dark map art, which
     // adding light alone would only wash over.
-    if (BounceInfo.w > 0.0)
-        return float4(fill, 1.0);
+    if (BounceInfo.w > 0.0) {
+        // The result is rounded once here and once with the light added below, so
+        // it needs a dither of its own. It is scaled by the dark map underneath:
+        // FILL_DITHER makes it one colour step at a level of 64. Never more than
+        // the fill, so that it adds nothing where there is none.
+        float peak = max(fill.r, max(fill.g, fill.b));
+        return float4(fill + dither(pixel + 31.0) * min(FILL_DITHER / 255.0, peak), 1.0);
+    }
 
     float3 color = float3(0, 0, 0);
     float total = 0.0;
