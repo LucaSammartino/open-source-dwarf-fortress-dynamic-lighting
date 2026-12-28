@@ -10,6 +10,7 @@
 !data/*.png
 !data/icons/*.png
 !mod/graphics/images/*.png
+!docs/screenshots/*.png
 # local working notes
 notes/
 __pycache__/
