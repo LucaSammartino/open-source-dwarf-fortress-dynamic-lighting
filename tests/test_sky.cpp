@@ -78,10 +78,16 @@ void night_light() {
 
     const std::filesystem::path path = "test_settings.conf";
     settings::Values saved, loaded;
+    CHECK(saved.rain && !saved.rain_always);
+    CHECK(saved.fog && !saved.fog_always);
+    saved.rain_always = true;
+    saved.fog_always = true;
     saved.night = 70;
     saved.fungi = false;
     CHECK(settings::save(path, saved) && settings::load(path, loaded));
     CHECK(loaded.night == 70 && !loaded.fungi);
+    CHECK(loaded.rain && loaded.rain_always);
+    CHECK(loaded.fog && loaded.fog_always);
     std::filesystem::remove(path);
 }
 
@@ -95,6 +101,8 @@ void settings_compatibility() {
     CHECK(!old.enabled && !old.glow && old.backend == settings::GlowBackend::Sdl);
     CHECK(old.ambient == 52 && old.bounce == 0 && old.night == 60 && old.burnout == 14);
     CHECK(!old.daynight && old.daylength == 2.125 && old.visitors && !old.fungi);
+    CHECK(!old.rain_always && !settings::find_switch(old, "rain_always"));
+    CHECK(!old.fog_always && !settings::find_switch(old, "fog_always"));
     CHECK(!old.rain && !old.clouds && !old.fog && !old.fireflies && !old.water);
     CHECK(settings::find_switch(old, "shadows") == &old.shadows);
     CHECK(!settings::find_switch(old, "enabled") && !settings::find_switch(old, "glow"));
@@ -104,6 +112,11 @@ void settings_compatibility() {
     for (auto entry : settings::switches)
         CHECK(old.*entry.member == loaded.*entry.member);
     CHECK(loaded.daylength == old.daylength && loaded.burnout == old.burnout);
+    std::ofstream(path) << "rain 1\nfog 1\n";
+    settings::Values legacy;
+    legacy.rain = legacy.fog = false;
+    CHECK(settings::load(path, legacy) && legacy.rain && !legacy.rain_always);
+    CHECK(legacy.fog && !legacy.fog_always);
     std::ofstream(path) << "shadows 2\nambient 101\nnight -1\nbounce 55x\ndaylength 0\nwater 0 extra\n";
     settings::Values defaults;
     CHECK(settings::load(path, defaults) && defaults.shadows && defaults.water);

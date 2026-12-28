@@ -3,6 +3,7 @@
 #include "glow.h"
 #include "mod_lights.h"
 #include "panel.h"
+#include "weather_mods.h"
 
 #include <cmath>
 #include <cstdlib>
@@ -285,6 +286,21 @@ void test_burning_reactions() {
           "So is leaving ash or charcoal");
 }
 
+void test_weather_modes() {
+    using weather_mods::draw;
+    using weather_mods::parse_mode;
+    bool enabled = false, always = false;
+    check(parse_mode("on", enabled, always) && enabled && always, "On forces drawing");
+    check(parse_mode("auto", enabled, always) && enabled && !always, "Auto clears forced drawing");
+    check(parse_mode("off", enabled, always) && !enabled && !always, "Off disables drawing");
+    check(!parse_mode("yes", enabled, always), "Reject unknown weather modes");
+    check(draw(true, false, false, false), "Auto draws when alone");
+    check(!draw(true, false, true, false), "Auto yields to another mod");
+    check(draw(true, true, true, false), "On draws alongside another mod");
+    check(draw(true, false, true, true), "Auto draws weather previews");
+    check(!draw(false, false, false, true), "Off hides previews too");
+}
+
 void test_conflicts() {
     using conflicts::is_torchlight;
     check(is_torchlight("torchlight", "Anything", "") && is_torchlight("some_id", "Torchlight", "") &&
@@ -308,6 +324,7 @@ int main() {
     test_permissions();
     test_mod_lights();
     test_burning_reactions();
+    test_weather_modes();
     test_conflicts();
     std::cout << "gameplay tests passed\n";
 }
