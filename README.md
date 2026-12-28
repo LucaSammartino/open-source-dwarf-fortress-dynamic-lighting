@@ -17,7 +17,9 @@ Dynamic lighting for Dwarf Fortress, as a DFHack plugin (53.18-r1). MIT licence.
 - Faint light from exposed adamantine, glowing barriers and floors, visible ghosts and more creatures. Turn it off with `dflight glows off`.
 - Optional (off by default): torchlight that follows non-dwarf visitors in the dark while your fort has a spare torch. It is only a light: visitors do not actually carry a torch. `dflight visitors on` turns it on.
 
-**Settings window:** type `gui/dflight` in the DFHack console.
+**Settings window:** type `gui/dflight` in the DFHack console. It includes
+**Bright** and **Performance** presets; click an active preset again to restore
+your own settings.
 
 **Too dark?** In the DFHack console, `dflight ambient 50` brightens underground
 and indoor areas (default 25), and `dflight night 60` brightens nights outdoors
@@ -77,7 +79,7 @@ No additional runtime asset ships.
 **Coloured torches:** wood burns amber, a copper bar green and an iron bar blue. Below them, the two chandeliers.
 ![Amber, green and blue torches and two chandeliers](docs/screenshots/light-colors.jpg)
 
-**Settings window:** sliders and toggles, with a reset to defaults button.
+**Settings window:** presets, sliders and toggles, with a reset to defaults button.
 ![Settings window](docs/screenshots/settings.jpg)
 
 **Underground:** torches, chandelier and magma, with doors and pillars blocking light.
