@@ -5,6 +5,7 @@
 #include "df/coord.h"
 #include "compose.h"
 #include "fixtures.h"
+#include "mod_lights.h"
 #include "settings.h"
 
 namespace df { struct building_workshopst; }
@@ -26,6 +27,7 @@ struct TestLight {
 struct Inputs {
     const settings::Values &config;
     const std::vector<TestLight> &test_lights;
+    const mod_lights::Registry &mod_lights;
     std::optional<double> time_override;
     std::optional<sky::Weather> weather_override;
     std::uint64_t epoch, input_revision;

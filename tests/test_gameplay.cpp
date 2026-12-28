@@ -1,5 +1,6 @@
 #include "gameplay_logic.h"
 #include "glow.h"
+#include "mod_lights.h"
 #include "panel.h"
 
 #include <cmath>
@@ -233,6 +234,48 @@ void test_permissions() {
     check(fixtures::add_missing(none, {}) == 0, "A world without the mod adds nothing");
 }
 
+void test_mod_lights() {
+    using namespace mod_lights;
+    const auto candle = emitter({0.5f, 0.25f, 0}, 60, 3, true);
+    check(candle.radius == 3 && near(candle.color.r, 0.6f) && near(candle.color.g, 0.3f) &&
+          candle.source == light::Source::Torch, "Colour is the hue, strength the brightness");
+    check(emitter({0, 0, 1}, 100, 16, false).source == light::Source::TintedCandle, "Steady light");
+    const float nan = std::nanf("");
+    for (const auto &bad : {emitter({0, 0, 0}, 60, 3, true), emitter({2, 0, 0}, 60, 3, true),
+                            emitter({1, -1, 0}, 60, 3, true), emitter({nan, 1, 0}, 60, 3, true),
+                            emitter({1, 1, 1}, 0, 3, true), emitter({1, 1, 1}, 151, 3, true),
+                            emitter({1, 1, 1}, nan, 3, true), emitter({1, 1, 1}, 60, 0, true),
+                            emitter({1, 1, 1}, 60, 17, true), emitter({1, 1, 1}, 60, nan, true)})
+        check(bad.radius == 0, "Invalid values give no light");
+
+    using Result = Registry::Result;
+    Registry lights;
+    check(lights.largest_radius() == 0, "No lights, no extra border");
+    check(lights.set("a", "1", {5, 6, 7, candle}) == Result::Changed, "Add");
+    check(lights.set("a", "1", {5, 6, 7, candle}) == Result::Unchanged, "The same again is free");
+    check(lights.set("a", "1", {5, 6, 8, candle}) == Result::Changed, "Move");
+    check(lights.set("b", "1", {1, 1, 1, emitter({1, 1, 1}, 60, 9, true)}) == Result::Changed,
+          "Mods do not share ids");
+    check(lights.largest_radius() == 9, "The border follows the largest light");
+    check(!lights.remove("a", "2") && !lights.remove("c", "1"), "Nothing to remove");
+    check(lights.clear("a") == 1 && lights.clear("a") == 0, "Clearing removes a mod's own lights");
+    check(lights.largest_radius() == 9, "Another mod's lights stay");
+    check(lights.remove("b", "1") && lights.largest_radius() == 0, "Remove one");
+    for (std::size_t i = 0; i < MAX_LIGHTS; ++i)
+        lights.set("a", std::to_string(i), {1, 1, 1, candle});
+    check(lights.set("a", "more", {1, 1, 1, candle}) == Result::Full, "One mod has a limit");
+    check(lights.set("a", "0", {2, 1, 1, candle}) == Result::Changed, "A full mod can still move one");
+    check(lights.set("b", "1", {1, 1, 1, candle}) == Result::Changed, "Other mods still have room");
+    lights.reset();
+    int left = 0;
+    lights.each([&](const Light &) { ++left; });
+    check(left == 0, "Unloading the map removes all");
+
+    check(outshines(candle, {}) && !outshines({}, candle), "Any light beats none");
+    check(outshines(emitter({1, 1, 1}, 90, 3, true), candle) &&
+          outshines(emitter({1, 1, 1}, 10, 4, true), candle), "Larger, then brighter");
+}
+
 } // namespace
 
 int main() {
@@ -243,5 +286,6 @@ int main() {
     test_emitters();
     test_media();
     test_permissions();
+    test_mod_lights();
     std::cout << "gameplay tests passed\n";
 }

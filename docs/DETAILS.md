@@ -247,6 +247,8 @@ A chandelier hangs above dwarves and items, so the plugin draws it itself, over
 2 x 2 tiles, from a 64-pixel frame in `hack/data/dflight/chandelier.png`.
 The building graphic is only a faint floor shadow. `mod/make_art.py` generates all the art.
 
+Other mods can add lights of their own: see [MOD-LIGHTS.md](MOD-LIGHTS.md).
+
 ### Adjust one light
 
 Click a finished light to see its controls. The building icon, name,

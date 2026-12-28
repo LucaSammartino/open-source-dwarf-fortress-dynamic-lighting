@@ -611,6 +611,22 @@ void add_fixtures(std::vector<light::Cell> &cells, const Area &s,
             add(t.pos.x, t.pos.y, t.kind, -1);
 }
 
+// After everything else on the level, so a mod never replaces one of our lights.
+void add_mod_lights(std::vector<light::Cell> &cells, const Area &s,
+                    const mod_lights::Registry &lights) {
+    std::map<light::Cell *, light::Emitter> placed;
+    lights.each([&](const mod_lights::Light &l) {
+        light::Cell *c = l.z == s.z ? cell_at(cells, s, l.x, l.y) : nullptr;
+        if (!c || c->hidden || c->emitter.radius != 0)
+            return;
+        auto &best = placed[c];
+        if (mod_lights::outshines(l.emitter, best))
+            best = l.emitter;
+    });
+    for (const auto &[cell, emitter] : placed)
+        cell->emitter = emitter;
+}
+
 // Only the viewed level collects overhead sprites and local mist.
 std::vector<light::Cell> read_level(const Area &a, const Inputs &inputs,
                                     const std::set<df::coord> &covers,
@@ -648,6 +664,7 @@ std::vector<light::Cell> read_level(const Area &a, const Inputs &inputs,
     });
     sources.add_emitters(a.z, cells);
     add_fixtures(cells, a, inputs.test_lights, viewed ? &viewed->chandeliers : nullptr);
+    add_mod_lights(cells, a, inputs.mod_lights);
     return cells;
 }
 
@@ -993,7 +1010,8 @@ compose::Job read_job(const View &view, const Inputs &inputs) {
     compose::Job job;
     job.epoch = inputs.epoch;
     job.input_revision = inputs.input_revision;
-    const int margin = gameplay::fixture_margin();
+    const int margin = std::max(gameplay::fixture_margin(),
+                                inputs.mod_lights.largest_radius() + 1);
     job.x0 = view.x - margin;
     job.y0 = view.y - margin;
     job.z = view.z;

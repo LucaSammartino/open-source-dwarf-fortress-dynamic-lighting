@@ -43,10 +43,12 @@ by another author, already lights the candles of Wax Extended (1,018) through ou
 torches, colours are mixed from two lights, and lights can only be removed all at
 once.
 
-Idea: a small Lua interface to add, change and remove a light with its own
-colour, strength and size, under the calling mod's name. **Keep `testlight`
-working as it is**, or that mod breaks. The same interface could serve Decoration
-Emporium (356) and Ancestral Candles And Hird (14).
+**Built, not yet checked in game.** Mods can now add, change and remove lights with
+their own colour, strength and size: see [MOD-LIGHTS.md](../MOD-LIGHTS.md). Each mod
+only controls its own. **Keep `testlight` working as it is**, or Candlelight breaks.
+
+This helps once a mod's author uses it, or once we do so for them. Decoration
+Emporium (356) and Ancestral Candles And Hird (14) have lights that stay dark today.
 
 ### 3. Modded furnaces
 
