@@ -35,6 +35,7 @@ tested there, and the Workshop mod is Windows only.
     dflight                          print settings, active backend and update timings
     dflight ambient <0-100>           underground and indoor light level (default 25)
     dflight night <0-100>             outdoor light level at night (default 38)
+    dflight glass on|off              coloured glass and floor patterns (default on)
     dflight fungi on|off              glowing cavern plants (default on)
     dflight glow                     toggle glow (default on)
     dflight glow auto                select Direct3D 9 when available, with SDL fallback
@@ -95,6 +96,24 @@ tiles. It should stay stuck to the terrain while scrolling and zooming.
 - Closed doors, closed floodgates and the wall of a raised bridge stop direct,
   glow and bounce light. Open doors, windows, grates and bars pass it. A closed
   hatch or a lowered bridge hides the magma below it.
+
+## Glass and window light
+
+Daylight spilling indoors, lamps, fire and magma pick up colour as they pass
+through finished windows and glass grates. Each pane absorbs some of the
+other colours, so two panes in a row combine. Clear and crystal glass absorb
+at most about 6% per channel. Gem windows average the filters of their cut
+gems. Colours come from solid material colours, including modded materials
+marked `IS_GLASS`. Bars and non-glass grates cast shadows without tinting.
+
+On lit floors, the strongest direct ray through a frame projects a widening
+window sash, lattice or stripes. The drawing uses distances from the frame
+in world tiles and fades with the light. It stays steady during flame flicker.
+Bounce and light carried through openings keep the colour. A floor grate
+or bars can project straight down onto the next floor. Diffuse bounce
+casts no pattern. The SDL and Direct3D glow passes
+read the same filters from the shadow map. No extra emitter occupies the
+window tile. `dflight glass off` disables both tint and patterns.
 
 ## Dark areas
 

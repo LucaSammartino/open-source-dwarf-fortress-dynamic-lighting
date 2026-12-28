@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <cstdint>
 #include <vector>
 
 namespace light {
@@ -16,7 +17,11 @@ struct Rgb {
 // Natural: magma and fire, which fill their tile. Torch and Candle are fixtures,
 // point lights standing on a tile. Shaft is light arriving through an opening
 // from another level (vertical.h).
-enum class Source { Natural, Torch, Candle, Shaft, TintedCandle };
+enum class Source { Natural, Torch, Candle, Shaft, TintedCandle, FilteredShaft, FilteredMagma };
+
+inline bool filtered(Source source) {
+    return source == Source::FilteredShaft || source == Source::FilteredMagma;
+}
 
 inline bool is_candle(Source source) {
     return source == Source::Candle || source == Source::TintedCandle;
@@ -40,19 +45,105 @@ constexpr int MAX_RADIUS = 8;
 
 inline Emitter daylight() { return {{1.0f, 1.0f, 0.96f}, SKY_RADIUS}; }
 
+enum class Floor : std::uint8_t { Solid, Open, UnderGrate, UnderBars };
+enum class Frame : std::uint8_t { None, Window, Grate, Bars };
+
+// Six bits of absorption per channel, shared with both glow backends.
+struct Pane {
+    Frame frame = Frame::None;
+    std::uint8_t r = 0, g = 0, b = 0;
+    bool operator==(const Pane &o) const {
+        return frame == o.frame && r == o.r && g == o.g && b == o.b;
+    }
+    Rgb filter(Rgb c) const {
+        return {c.r * (1 - r / 63.0f), c.g * (1 - g / 63.0f), c.b * (1 - b / 63.0f)};
+    }
+};
+
+inline Pane pane(Frame frame, Rgb colour, bool pale) {
+    const float peak = std::max({colour.r, colour.g, colour.b});
+    if (peak <= 0)
+        return {frame};
+    const auto loss = [&](float v) {
+        return static_cast<std::uint8_t>((pale ? 4 : 43) * (1 - v / peak) + 0.5f);
+    };
+    return {frame, loss(colour.r), loss(colour.g), loss(colour.b)};
+}
+
+// Windows also accept gems. A non-glass part of a grate contributes
+// neutral transmission to the average.
+struct PaneMix {
+    unsigned r = 0, g = 0, b = 0, count = 0;
+
+    void add(Pane part) {
+        r += part.r;
+        g += part.g;
+        b += part.b;
+        ++count;
+    }
+
+    Pane finish(Frame frame) const {
+        if (!count)
+            return {frame};
+        return {frame, static_cast<std::uint8_t>(r / count),
+                static_cast<std::uint8_t>(g / count), static_cast<std::uint8_t>(b / count)};
+    }
+};
+
+struct Projection {
+    Frame frame = Frame::None;
+    int dx = 0, dy = 0; // floor relative to the last frame on this ray
+    float strength = 0;
+    int ax = 0, ay = 0; // source to frame
+    bool operator==(const Projection &o) const {
+        return frame == o.frame && dx == o.dx && dy == o.dy &&
+               strength == o.strength && ax == o.ax && ay == o.ay;
+    }
+};
+
+// Project a widening sash, lattice or set of bars. Coordinates are tile
+// fractions about the receiver centre, independent of camera and zoom.
+inline float shade(const Projection &p, float x, float y) {
+    const int ax = p.ax || p.ay ? p.ax : p.dx, ay = p.ax || p.ay ? p.ay : p.dy;
+    const float d = std::sqrt(static_cast<float>(ax * ax + ay * ay));
+    if (p.frame == Frame::None)
+        return 1;
+    x += p.dx;
+    y += p.dy;
+    const float along = d ? (x * ax + y * ay) / d : y;
+    const float across = d ? (x * ay - y * ax) / d : x;
+    const float width = d ? 0.45f + 0.11f * along : 0.5f;
+    const auto line = [](float offset) {
+        return std::max(0.0f, 1 - std::abs(offset) * 7);
+    };
+    const auto repeat = [&](float offset, float pitch) {
+        return line(offset - pitch * std::round(offset / pitch));
+    };
+    float shadow = p.frame == Frame::Window ? 0 : repeat(across, width * 0.65f);
+    if (p.frame == Frame::Grate)
+        shadow = std::max(shadow, repeat(along, d ? 0.56f : 0.325f));
+    if (p.frame == Frame::Window)
+        shadow = std::max({line(across), line(std::abs(across) - width),
+                           line(along - 1.35f), line(along - 2.75f)});
+    return 1 - 0.35f * std::min(p.strength, 1.0f) * shadow;
+}
+
 struct Cell {
     bool opaque = false; // lit itself, but blocks light beyond
     bool hidden = false; // undiscovered: never emits, transmits or receives
     bool sky = false;    // open to the sky
+    Floor floor = Floor::Solid;
     Emitter emitter;
     float transmission = 1.0f;
     Rgb sky_color{1, 1, 1};
     Emitter sky_spill = daylight();
+    Pane pane;
 
     bool operator==(const Cell &o) const {
         return opaque == o.opaque && hidden == o.hidden && sky == o.sky &&
                emitter == o.emitter && transmission == o.transmission &&
-               sky_color == o.sky_color && sky_spill == o.sky_spill;
+               sky_color == o.sky_color && sky_spill == o.sky_spill &&
+               pane == o.pane && floor == o.floor;
     }
 };
 
@@ -99,7 +190,18 @@ struct Grid {
 
 // Bresenham walk. Only the cells strictly between the ends must be clear, so a
 // wall is lit while everything behind it is not.
-inline float line_of_sight(const Grid &g, int x0, int y0, int x1, int y1) {
+template <bool Glass = false>
+inline float line_of_sight(const Grid &g, int x0, int y0, int x1, int y1,
+                           Rgb *colour = nullptr, Projection *patch = nullptr) {
+    const auto cross = [&](int x, int y) {
+        const Pane &p = g.at(x, y).pane;
+        if (p.frame != Frame::None) {
+            *colour = p.filter(*colour);
+            *patch = {p.frame, x1 - x, y1 - y, 0, x - x0, y - y0};
+        }
+    };
+    if constexpr (Glass)
+        cross(x0, y0);
     float transmission = g.at(x0, y0).transmission;
     const int dx = std::abs(x1 - x0), dy = -std::abs(y1 - y0);
     const int sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
@@ -116,6 +218,8 @@ inline float line_of_sight(const Grid &g, int x0, int y0, int x1, int y1) {
             return 0;
         if (!last && g.blocks(nx, ny))
             return 0;
+        if constexpr (Glass)
+            cross(nx, ny);
         transmission *= g.at(nx, ny).transmission;
         if (step_x) err += dy;
         if (step_y) err += dx;
@@ -131,8 +235,9 @@ inline void brighten(Rgb &dst, const Rgb &src, float k) {
     dst.b = std::max(dst.b, src.b * k);
 }
 
+template <bool Glass>
 inline void spread(const Grid &g, std::vector<Rgb> &out, int ex, int ey, const Emitter &e,
-                   bool indoors_only = false) {
+                   bool indoors_only, std::vector<Projection> *patches, std::vector<char> *tinted) {
     const int r = e.radius;
     for (int y = std::max(0, ey - r); y <= std::min(g.h - 1, ey + r); ++y) {
         for (int x = std::max(0, ex - r); x <= std::min(g.w - 1, ex + r); ++x) {
@@ -144,7 +249,27 @@ inline void spread(const Grid &g, std::vector<Rgb> &out, int ex, int ey, const E
             // Skip the line walk when this emitter cannot add anything.
             if (e.color.r * k <= dst.r && e.color.g * k <= dst.g && e.color.b * k <= dst.b)
                 continue;
-            brighten(dst, e.color, k * line_of_sight(g, ex, ey, x, y));
+            Rgb colour = e.color;
+            Projection patch;
+            const float amount = k * line_of_sight<Glass>(g, ex, ey, x, y, &colour, &patch);
+            if constexpr (Glass) {
+                if (tinted && (filtered(e.source) || !(colour == e.color)) &&
+                    (colour.r * amount > dst.r || colour.g * amount > dst.g || colour.b * amount > dst.b)) {
+                    if (tinted->empty())
+                        tinted->resize(out.size());
+                    (*tinted)[y * g.w + x] = 1;
+                }
+                if (patches && patch.frame != Frame::None && (patch.dx || patch.dy) &&
+                    !g.at(x, y).opaque && g.at(x, y).floor != Floor::Open) {
+                    patch.strength = amount * std::max({colour.r, colour.g, colour.b});
+                    if (patch.strength > std::max({dst.r, dst.g, dst.b})) {
+                        if (patches->empty())
+                            patches->resize(out.size());
+                        (*patches)[y * g.w + x] = patch;
+                    }
+                }
+            }
+            brighten(dst, colour, amount);
         }
     }
 }
@@ -175,14 +300,30 @@ inline bool borders_indoors(const Grid &g, int x, int y) {
 } // namespace detail
 
 // cells is row-major, w * h. Returns one multiplier per cell, combined by max.
-inline std::vector<Rgb> solve(int w, int h, const std::vector<Cell> &cells, const Rgb &ambient) {
+inline std::vector<Rgb> solve(int w, int h, const std::vector<Cell> &cells, const Rgb &ambient,
+                              std::vector<Projection> *patches = nullptr,
+                              std::vector<char> *tinted = nullptr) {
+    if (tinted) tinted->clear();
+    if (patches) patches->clear();
     const detail::Grid g{w, h, cells};
     std::vector<Rgb> out(cells.size(), ambient);
 
-    bool attenuated = false;
+    bool attenuated = false, glass = false;
+    int left = w, top = h, right = -1, bottom = -1;
     for (size_t i = 0; i < cells.size(); ++i) {
         if (cells[i].sky && !cells[i].hidden)
             out[i] = scaled(cells[i].sky_color, cells[i].transmission);
+        if ((cells[i].pane.frame != Frame::None || filtered(cells[i].emitter.source)) &&
+            !cells[i].hidden) {
+            glass = true;
+            const int x = static_cast<int>(i) % w, y = static_cast<int>(i) / w;
+            left = std::min(left, x);
+            right = std::max(right, x);
+            top = std::min(top, y);
+            bottom = std::max(bottom, y);
+            if (cells[i].sky)
+                out[i] = cells[i].pane.filter(out[i]);
+        }
         attenuated |= cells[i].transmission < 1;
     }
 
@@ -213,12 +354,28 @@ inline std::vector<Rgb> solve(int w, int h, const std::vector<Cell> &cells, cons
             const Cell &c = g.at(x, y);
             if (c.hidden)
                 continue;
+            const auto spread = [&](const Emitter &e, bool sky) {
+                if (glass && x + e.radius >= left && x - e.radius <= right &&
+                    y + e.radius >= top && y - e.radius <= bottom)
+                    detail::spread<true>(g, out, x, y, e, sky, patches, tinted);
+                else
+                    detail::spread<false>(g, out, x, y, e, sky, nullptr, nullptr);
+            };
             if (c.sky && !c.opaque && detail::borders_indoors(g, x, y))
-                detail::spread(g, out, x, y, c.sky_spill, true);
+                spread(c.sky_spill, true);
             if (c.emitter.radius > 0) {
-                detail::brighten(out[y * w + x], c.emitter.color, c.transmission);
+                detail::brighten(out[y * w + x], c.pane.frame == Frame::None ?
+                                 c.emitter.color : c.pane.filter(c.emitter.color), c.transmission);
+                if (patches && (c.floor == Floor::UnderGrate || c.floor == Floor::UnderBars)) {
+                    if (patches->empty())
+                        patches->resize(out.size());
+                    const auto &rgb = c.emitter.color;
+                    const auto frame = c.floor == Floor::UnderGrate ? Frame::Grate : Frame::Bars;
+                    (*patches)[y * w + x] = {frame, 0, 0,
+                        std::max({rgb.r, rgb.g, rgb.b}) * c.transmission};
+                }
                 if (!detail::interior_emitter(g, x, y) || media_in_reach(x, y, c.emitter.radius))
-                    detail::spread(g, out, x, y, c.emitter);
+                    spread(c.emitter, false);
             }
         }
     }
