@@ -105,8 +105,8 @@ Seen in the game:
 
 - Rain was doubled without its compiled file, snow and fog with it.
 - With the fix, only the mod's rain and fog show, and `dflight` says what is paused and why. Each of ours
-  comes back when that part of the mod is turned off. Snow uses the same switch as rain; its picture
-  was not taken again after the fix.
+  comes back when that part of the mod is turned off. Checked again for snow with the 0.19 package:
+  by day only the mod's flakes show, `dflight rain on` adds ours, and ours return when its weather is off.
 - The mod's rain is lit by our torches and goes dark at night like the rest of the map.
 - Light rain from the mod is hard to see under our dark rainy sky.
 - In fog, a few squares next to the wagon stay clear. They do so with our lighting off too.
