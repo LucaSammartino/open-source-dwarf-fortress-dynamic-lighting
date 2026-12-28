@@ -21,7 +21,7 @@ tested there, and the Workshop mod is Windows only.
    5.42), replace its last line, `exit $errorlevel;`, with
    `STDOUT->flush(); require POSIX; POSIX::_exit($errorlevel);`.
 4. The install rules place the plugin in `hack/plugins/`, `data/chandelier.png`
-   in `hack/data/dflight/`, and the ten PNGs from `data/icons/` in
+   in `hack/data/dflight/`, and all 23 PNGs from `data/icons/` in
    `hack/data/dflight/icons/`. Use the same paths for a manual install.
 5. For craftable torches and fixtures, install `mod/` as a Dwarf Fortress mod
    and select it when creating a world. The plugin's lighting also works
@@ -276,8 +276,8 @@ do not count. The panel refreshes stock twice a second and checks it again
 on click. No hauling job or route check is involved.
 
 The colour table reads down the left column, then down the right.
-Saved colour IDs 0–4 retain their original meanings; yellow, cyan, purple
-and white use 5–8. Record version remains 1. Older worlds need only the
+Saved colour IDs 0-4 retain their original meanings; yellow, cyan, purple
+and white use 5-8. Record version remains 1. Older worlds need only the
 new plugin to select these colours, with no new buildings or raws.
 
 The DLL supplies the overlay. DFHack stores overrides under
