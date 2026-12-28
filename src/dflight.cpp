@@ -811,9 +811,32 @@ DFLIGHT_NOINLINE void scrub_stack() {
         used[i] = 0;
 }
 
+// Whether the renderer cannot draw for now. Direct3D 9 loses its device while the
+// game is minimised, and SDL brings it back later. Every texture made meanwhile
+// fails, which must not count as the renderer not supporting an effect.
+bool renderer_lost(SDL_Renderer *target) {
+#ifdef _WIN32
+    if (get_d3d9_device && render_flush) {
+        if (auto *device = get_d3d9_device(target)) {
+            const std::unique_ptr<IDirect3DDevice9, decltype(&glow::release_device)>
+                owned(device, glow::release_device);
+            // SDL resets the device when it next draws, and that is what fails while
+            // minimised. So make it draw first, then ask.
+            render_flush(target);
+            return glow::device_lost(owned.get());
+        }
+    }
+#endif
+    return false;
+}
+
 void draw_frame(df::renderer_2d *renderer, df::graphic_viewportst *vp) {
     auto *target = reinterpret_cast<SDL_Renderer *>(renderer->sdl_renderer);
     render_used = true;
+    if (renderer_lost(target)) {
+        release_resources(); // SDL cannot reset the device while we hold some of these
+        return;
+    }
     if (weather_renderer != target) {
         release_weather(target);
         weather_renderer = target;
