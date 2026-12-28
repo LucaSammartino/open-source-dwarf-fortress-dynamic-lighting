@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 namespace glow {
@@ -43,7 +44,7 @@ struct Light {
 // One texel is 0xAARRGGBB:
 //   R  signed distance to the nearest occluder edge, 0.5 + 0.5 * tiles
 //   G  flags (64 = outdoors, 128 = undiscovered) and 6 bits of transmission
-//   B  255 wall, 128 fire, 0 anything else
+//   B  255 wall, 128 fire, low six bits on open tiles store pane absorption by column
 //   A  how strongly the tile itself shines
 struct Scene {
     int w = 0, h = 0; // in tiles
@@ -51,6 +52,7 @@ struct Scene {
     std::vector<Light> lights;
     std::vector<std::uint32_t> bounce; // w x h from bounce::pack, or empty
     bool has_medium = false;
+    std::vector<std::pair<int, int>> glass; // tinted tiles only
     float sky_dimming = 0.3f; // glow multiplier outdoors
 
     bool animated() const {
@@ -61,7 +63,8 @@ struct Scene {
 
     bool operator==(const Scene &o) const {
         return w == o.w && h == o.h && texels == o.texels && lights == o.lights &&
-               bounce == o.bounce && has_medium == o.has_medium && sky_dimming == o.sky_dimming;
+               bounce == o.bounce && glass == o.glass && has_medium == o.has_medium &&
+               sky_dimming == o.sky_dimming;
     }
 };
 
@@ -190,12 +193,22 @@ inline void fill_texels(const Map &m, Scene &s) {
                 b = is_fire(c.emitter) ? 128u : b;
                 a = byte(c.emitter.color.r * c.transmission);
             }
+            const auto &p = c.pane;
+            const bool tint = !solid && (p.r || p.g || p.b);
+            if (tint)
+                s.glass.emplace_back(x, y);
             const std::uint32_t flags = (a << 24) | (g << 8) | b;
 
             for (int sy = 0; sy < SUB; ++sy) {
                 auto *row = s.texels.data() + static_cast<size_t>(y * SUB + sy) * tw + x * SUB;
                 for (int sx = 0; sx < SUB; ++sx)
                     row[sx] = flags | (field[sy * SUB + sx] << 16);
+                if (tint) {
+                    row[0] |= p.r;
+                    row[1] |= p.g;
+                    row[2] |= p.b;
+                    row[3] |= 1; // marker for the shader's transmission lookup
+                }
             }
         }
     }
@@ -245,6 +258,20 @@ inline std::vector<Light> find_lights(const Map &m, int world_x0, int world_y0) 
             }
             l.radius = static_cast<float>(own.radius);
             l.intensity = l.candle ? 0.6f * peak / 0.90f : 0.75f * peak;
+            l.seed = seed(world_x0 + x, world_y0 + y);
+            lights.push_back(l);
+            continue;
+        }
+        // Preset flame colours would lose the hue carried through a shaft.
+        if (light::filtered(own.source)) {
+            Light l;
+            l.x = x + 0.5f;
+            l.y = y + 0.5f;
+            l.steady = own.source == light::Source::FilteredShaft;
+            const float peak = std::max({own.color.r, own.color.g, own.color.b});
+            l.tint = peak > 0 ? light::scaled(own.color, 1 / peak) : light::Rgb{};
+            l.radius = static_cast<float>(own.radius);
+            l.intensity = peak * (l.steady ? 0.55f : 0.7f);
             l.seed = seed(world_x0 + x, world_y0 + y);
             lights.push_back(l);
             continue;
@@ -403,7 +430,7 @@ inline Frame animate(const Light &l, float seconds) {
     Frame f{l.x, l.y, l.radius, l.intensity,
             l.candle ? 0.88f : l.fire ? 0.66f : 0.46f,
             l.candle ? 0.56f : l.fire ? 0.26f : 0.12f};
-    if (l.fixture && (l.fire || !(l.tint == light::Rgb{}))) {
+    if ((l.fixture && l.fire) || !(l.tint == light::Rgb{})) {
         f.r = l.tint.r;
         f.g = l.tint.g;
         f.b = l.tint.b;
@@ -527,6 +554,8 @@ class LightGrid {
     int x0 = 0, y0 = 0, cols = 0, rows = 0;
     std::vector<std::vector<int>> lists;
     std::vector<Light> lights;
+    std::vector<std::pair<int, int>> glass;
+    std::vector<char> near_glass;
 
 public:
     void update(const Scene &scene, int wx, int wy) {
@@ -534,12 +563,23 @@ public:
         const int top = detail::floor_div(wy, REGION) * REGION - wy;
         const int w = (scene.w - left + REGION - 1) / REGION;
         const int h = (scene.h - top + REGION - 1) / REGION;
-        if (left == x0 && top == y0 && w == cols && h == rows && lights == scene.lights)
+        if (left == x0 && top == y0 && w == cols && h == rows && lights == scene.lights &&
+            glass == scene.glass)
             return;
         x0 = left;
         y0 = top;
         cols = w;
         rows = h;
+        glass = scene.glass;
+        near_glass.assign(glass.empty() ? 0 : cols * rows, 0);
+        // Largest fixture or mod light is 16 tiles, plus flicker.
+        constexpr int reach_tiles = 17;
+        for (const auto &[px, py] : glass)
+            for (int y = std::max(0, (py - y0 - reach_tiles) / REGION);
+                 y < rows && y <= (py - y0 + reach_tiles) / REGION; ++y)
+                for (int x = std::max(0, (px - x0 - reach_tiles) / REGION);
+                     x < cols && x <= (px - x0 + reach_tiles) / REGION; ++x)
+                    near_glass[y * cols + x] = 1;
         lists.resize(cols * rows);
         for (auto &row : lists)
             row.clear();
@@ -563,6 +603,12 @@ public:
                 const float px = float(x0 + x * REGION), py = float(y0 + y * REGION);
                 limit_lights(lights, lists[y * cols + x], px, py, px + REGION, py + REGION);
             }
+    }
+
+    bool tinted(int left, int top) const {
+        const int x = (left - x0) / REGION, y = (top - y0) / REGION;
+        return !near_glass.empty() && x >= 0 && x < cols && y >= 0 && y < rows &&
+               near_glass[y * cols + x];
     }
 
     const std::vector<int> &at(int left, int top) const {

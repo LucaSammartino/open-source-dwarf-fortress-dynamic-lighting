@@ -47,6 +47,8 @@ local function install()
     local source = find_source()
     if not source then return end
 
+    local fs = dfhack.filesystem
+
     local built_for = (read(source .. '/plugin/manifest.txt') or ''):match('^dfhack=([^\r\n]+)%s*$')
     if built_for ~= dfhack.getDFHackVersion() then
         dfhack.printerr(('dflight: not installed. This version of the mod is for DFHack %s and you have %s. ' ..
@@ -59,7 +61,8 @@ local function install()
                    {'data/chandelier.png', 'data/dflight/chandelier.png'},
                    -- A world with this mod active only sees the scripts of the mod
                    -- version it was made with, so gui/dflight goes into DFHack too.
-                   {'../scripts_modinstalled/gui/dflight.lua', 'scripts/gui/dflight.lua'}}
+                   {'../scripts_modinstalled/gui/dflight.lua', 'scripts/gui/dflight.lua'},
+                   {'dflight-uninstall.lua', 'scripts/dflight-uninstall.lua'}}
     local icons = {'LIGHTING', 'STAND_TORCH', 'COPPER_TORCH', 'IRON_TORCH', 'TIN_TORCH',
                    'CHANDELIER', 'IRON_CHANDELIER'}
     for _, prefix in ipairs{'', 'COPPER_', 'IRON_', 'TIN_'} do
@@ -72,7 +75,6 @@ local function install()
         table.insert(files, {'data/icons/' .. name, 'data/dflight/icons/' .. name})
     end
 
-    local fs = dfhack.filesystem
     local changes = {}
     local function queue(path, data)
         if read(path) == data then return end
@@ -96,7 +98,9 @@ local function install()
         dfhack.printerr('dflight: '..action..' failed. '..message)
         return false
     end
+    local removed_dll = hack .. 'plugins/dflight.plug.dll.removed'
     if #changes == 0 then
+        if fs.exists(removed_dll) then os.remove(removed_dll) end
         command('load')
         return
     end
@@ -169,6 +173,7 @@ local function install()
             dfhack.printerr('dflight: could not remove backup '..c.backup)
         end
     end
+    if fs.exists(removed_dll) then os.remove(removed_dll) end
     if command('load') then print('dflight: installed from the mod. Type "gui/dflight" for settings.') end
 end
 

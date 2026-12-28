@@ -1,6 +1,7 @@
 #include "conflicts.h"
 #include "gameplay_logic.h"
 #include "glow.h"
+#include "glows.h"
 #include "mod_lights.h"
 #include "panel.h"
 #include "weather_mods.h"
@@ -22,6 +23,49 @@ void check(bool condition, const char *message) {
 
 bool near(float actual, float expected) {
     return std::abs(actual - expected) < 0.0001f;
+}
+
+void test_glows() {
+    using namespace glows;
+    check(luminous(true, false, false) && luminous(false, true, true) &&
+          !luminous(false, true, false) && !luminous(false, false, true), "Deep ore and divine metal");
+    check(visible_ghost(true, false, false, false, true) &&
+          !visible_ghost(false, false, false, false, true) &&
+          !visible_ghost(true, true, false, false, true) &&
+          !visible_ghost(true, false, true, false, true) &&
+          !visible_ghost(true, false, false, true, true) &&
+          !visible_ghost(true, false, false, false, false), "Only revealed, visible ghosts");
+    check(!symbol(0) && !symbol(32) && !symbol(255) && symbol(42), "Ignore blank glow symbols");
+    const auto old = gameplay::creature_light(gameplay::Heat::None, false, false, true);
+    const auto blue = tinted(old, 1, 1);
+    check(blue.radius == old.radius && blue.source == light::Source::TintedCandle &&
+          blue.color.b > blue.color.r && tinted(old, 0, 0) == old &&
+          tinted(light::fire(), 1, 1) == light::fire() && tinted(light::magma(), 1, 1) == light::magma(),
+          "Tint both lighting passes without changing heat");
+    const auto red = ink(4, 1, GHOST);
+    check(red.r > red.g && red.r == GHOST.b && ink(0, 0, GHOST) == GHOST &&
+          ink(-1, 1, GHOST) == GHOST && ink(8, 0, GHOST) == GHOST, "Glow foreground and fallback");
+
+    std::vector<light::Cell> cells(9);
+    std::vector<light::Rgb> field(9);
+    cells[4].hidden = true;
+    glows::apply(3, 3, cells, {{1, 1, METAL}}, field);
+    check(field == std::vector<light::Rgb>(9), "No hint of hidden metal");
+    cells[4].hidden = false;
+    cells[4].opaque = true;
+    cells[1].hidden = cells[3].opaque = true;
+    cells[5].emitter = light::fire();
+    glows::apply(3, 3, cells, std::vector<Tile>(1000, {1, 1, METAL}), field);
+    check(field[4] == METAL && field[7].b > 0 && field[7].b < METAL.b &&
+          field[1].b == 0 && field[3].b == 0 && field[5].b == 0 && field[8].b == 0,
+          "Only open neighbours and no stacking");
+    for (auto emitter : {light::torch(7), light::fire(), light::magma(), light::chandelier(),
+                         mod_lights::emitter({1,0,0}, 1, 1, false)}) {
+        cells[4].emitter = emitter;
+        field.assign(9, {});
+        glows::apply(3, 3, cells, {{1, 1, GHOST}, {1, 1, BARRIER}}, field);
+        check(field == std::vector<light::Rgb>(9), "Existing light wins even at radius one");
+    }
 }
 
 void test_sheet_cover() {
@@ -382,6 +426,7 @@ void test_conflicts() {
 } // namespace
 
 int main() {
+    test_glows();
     test_sheet_cover();
     test_controls();
     test_clock_and_burnout();

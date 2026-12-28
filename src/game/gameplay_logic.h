@@ -140,7 +140,8 @@ inline std::size_t apply_dwarf_lights(int w, int h, std::vector<light::Cell> &ce
         if (!visitor_needs_light(dwarf.outside, direct_at(dwarf.index)))
             continue;
         cell.emitter = lamp;
-        light::detail::brighten(out[dwarf.index], lamp.color, cell.transmission);
+        light::detail::brighten(out[dwarf.index], cell.pane.frame == light::Frame::None ?
+                                lamp.color : cell.pane.filter(lamp.color), cell.transmission);
         lit.push_back(dwarf.index);
     }
     if (lit.empty())
@@ -149,7 +150,7 @@ inline std::size_t apply_dwarf_lights(int w, int h, std::vector<light::Cell> &ce
     for (const std::size_t idx : lit) {
         const int x = static_cast<int>(idx % w);
         const int y = static_cast<int>(idx / w);
-        light::detail::spread(g, out, x, y, lamp);
+        light::detail::spread<true>(g, out, x, y, lamp, false, nullptr, nullptr);
     }
     return lit.size();
 }
