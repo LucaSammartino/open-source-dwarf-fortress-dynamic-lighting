@@ -43,6 +43,7 @@
 #include "icons.h"
 #include "light.h"
 #include "map_reader.h"
+#include "mod_lights.h"
 #include "permissions.h"
 #include "precip_sdl.h"
 #include "render_cleanup.h"
@@ -183,6 +184,8 @@ std::uint64_t input_revision = 0; // advances on lighting changes, independently
 // Core thread only: fixtures made by "dflight testlight", kept in memory.
 using map_reader::TestLight;
 std::vector<TestLight> test_lights;
+// Core thread only: lights other mods added through Lua, also kept in memory.
+mod_lights::Registry other_lights;
 
 bool load_sdl(color_ostream &out) {
     sdl = DFSDL::obtain_library_handle();
@@ -408,7 +411,7 @@ void update_lighting() {
         worker = new compose::Worker;
     auto effective = config;
     effective.shadows &= sdl_shadows_ready;
-    const map_reader::Inputs inputs{effective, test_lights, time_override, weather_override,
+    const map_reader::Inputs inputs{effective, test_lights, other_lights, time_override, weather_override,
         epoch, input_revision, tick, glow_on && !glow_failed, sdl_water_ready,
         sdl_precip_ready, sdl_clouds_ready};
     const auto milliseconds_since = [](std::chrono::steady_clock::time_point start) {
@@ -975,6 +978,9 @@ command_result print_fixtures(color_ostream &out) {
     for (int k = 0; k < fixtures::KINDS; ++k)
         out.print("{}: {} lit, {} unfinished, {} undiscovered, {} unsupported, {} burned out, {} test lights, {} off\n",
                   fixtures::INFO[k].code, lit[k], unbuilt[k], hidden[k], unsupported[k], burned[k], test[k], off[k]);
+    other_lights.each_mod([&](const std::string &mod, std::size_t count) {
+        out.print("{}: {} lights added by this mod\n", mod, count);
+    });
     return CR_OK;
 }
 
@@ -1248,11 +1254,117 @@ int lightPanel(lua_State *L) {
     return 1;
 }
 
+// ---- Lights from other mods (docs/MOD-LIGHTS.md) ------------------------------
+// Published: other authors' scripts call these, so names, arguments and results
+// must stay as they are. Add new options as optional fields and raise the version.
+
+constexpr int MOD_LIGHTS_VERSION = 1;
+
+std::string check_name(lua_State *L, int arg) {
+    const std::string name = luaL_checkstring(L, arg);
+    luaL_argcheck(L, !name.empty() && name.size() <= 100, arg, "expected 1 to 100 characters");
+    return name;
+}
+
+double number_field(lua_State *L, int table, const char *name, std::optional<double> fallback) {
+    lua_getfield(L, table, name);
+    if (lua_isnil(L, -1) && fallback) {
+        lua_pop(L, 1);
+        return *fallback;
+    }
+    int is_number = 0;
+    const double value = lua_tonumberx(L, -1, &is_number);
+    if (!is_number)
+        luaL_error(L, "dflight: '%s' must be a number", name);
+    lua_pop(L, 1);
+    return value;
+}
+
+int modLightsVersion(lua_State *L) {
+    lua_pushinteger(L, MOD_LIGHTS_VERSION);
+    return 1;
+}
+
+// setModLight(mod, id, {x, y, z, color={r, g, b}, strength, radius, flicker})
+int setModLight(lua_State *L) {
+    luaL_checktype(L, 3, LUA_TTABLE);
+    lua_settop(L, 3);
+    const double x = number_field(L, 3, "x", {}), y = number_field(L, 3, "y", {}),
+                 z = number_field(L, 3, "z", {});
+    light::Rgb color = light::AMBER;
+    if (lua_getfield(L, 3, "color") != LUA_TNIL) {
+        luaL_checktype(L, -1, LUA_TTABLE);
+        float *channels[] = {&color.r, &color.g, &color.b};
+        for (int i = 0; i < 3; ++i) {
+            lua_rawgeti(L, 4, i + 1);
+            int is_number = 0;
+            *channels[i] = static_cast<float>(lua_tonumberx(L, -1, &is_number));
+            if (!is_number)
+                luaL_error(L, "dflight: 'color' must hold three numbers");
+            lua_pop(L, 1);
+        }
+    }
+    const double strength = number_field(L, 3, "strength", 60.0);
+    const double radius = number_field(L, 3, "radius", 4.0);
+    lua_getfield(L, 3, "flicker");
+    const bool flicker = lua_isnil(L, -1) || lua_toboolean(L, -1);
+    const auto emitter = mod_lights::emitter(color, strength, radius, flicker);
+    if (emitter.radius == 0)
+        luaL_error(L, "dflight: color needs values from 0 to 1 (not all 0), strength 1 to %d, "
+                      "radius 1 to %d", mod_lights::MAX_STRENGTH, mod_lights::MAX_RADIUS);
+
+    const auto whole = [](double v) { return v >= 0 && v < 100000 && v == std::floor(v); };
+    if (!Maps::IsValid() || !whole(x) || !whole(y) || !whole(z) ||
+        !Maps::isValidTilePos(static_cast<int>(x), static_cast<int>(y), static_cast<int>(z))) {
+        lua_pushboolean(L, false);
+        lua_pushstring(L, "no such tile");
+        return 2;
+    }
+    const auto result = other_lights.set(check_name(L, 1), check_name(L, 2),
+        {static_cast<int>(x), static_cast<int>(y), static_cast<int>(z), emitter});
+    if (result == mod_lights::Registry::Result::Full) {
+        lua_pushboolean(L, false);
+        lua_pushstring(L, "too many lights");
+        return 2;
+    }
+    if (result == mod_lights::Registry::Result::Changed) {
+        invalidate_lighting();
+        request_redraw();
+    }
+    lua_pushboolean(L, true);
+    return 1;
+}
+
+// removeModLight(mod, id): whether there was one.
+int removeModLight(lua_State *L) {
+    const bool removed = other_lights.remove(check_name(L, 1), check_name(L, 2));
+    if (removed) {
+        invalidate_lighting();
+        request_redraw();
+    }
+    lua_pushboolean(L, removed);
+    return 1;
+}
+
+// clearModLights(mod): how many went out.
+int clearModLights(lua_State *L) {
+    const auto count = other_lights.clear(check_name(L, 1));
+    if (count) {
+        invalidate_lighting();
+        request_redraw();
+    }
+    lua_pushinteger(L, static_cast<lua_Integer>(count));
+    return 1;
+}
 
 } // namespace
 
 DFHACK_PLUGIN_LUA_COMMANDS {
     DFHACK_LUA_COMMAND(lightPanel),
+    DFHACK_LUA_COMMAND(modLightsVersion),
+    DFHACK_LUA_COMMAND(setModLight),
+    DFHACK_LUA_COMMAND(removeModLight),
+    DFHACK_LUA_COMMAND(clearModLights),
     DFHACK_LUA_END
 };
 
@@ -1373,6 +1485,7 @@ DFhackCExport command_result plugin_onupdate(color_ostream &out) {
 DFhackCExport command_result plugin_onstatechange(color_ostream &, state_change_event event) {
     if (event == SC_MAP_UNLOADED) {
         test_lights.clear();
+        other_lights.reset();
         gameplay::reset_site();
         permissions::reset();
         if (Core::getInstance().isWorldLoaded())
