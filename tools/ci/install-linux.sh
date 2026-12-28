@@ -22,6 +22,7 @@ mod=DF/mods/df_lighting
 mkdir -p "$mod/plugin/linux64" "$mod/scripts_modinstalled" DF/hack/data/dflight
 cp -r mod/{info.txt,graphics,objects} workshop/preview.png LICENSE "$mod/"
 cp -r workshop/{dflight-install.lua,gui} "$mod/scripts_modinstalled/"
+cp workshop/dflight-uninstall.lua "$mod/plugin/"
 echo dfhack=53.18-r1 > "$mod/plugin/manifest.txt"
 cp -r data "$mod/plugin/"
 cp -r data/{icons,chandelier.png} DF/hack/data/dflight/

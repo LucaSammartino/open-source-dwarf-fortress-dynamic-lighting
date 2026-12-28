@@ -157,6 +157,7 @@ struct SceneData {
     std::vector<std::uint8_t> flags;    // w x h
     std::vector<std::uint8_t> shine;    // w x h
     std::vector<std::uint8_t> transmission; // 0 to 63 per tile
+    std::vector<light::Pane> panes;
     std::vector<int> medium_count;      // summed-area grid, with a zero top and left border
     std::vector<std::uint8_t> chamfer;  // scratch for 2-pass distance transform
     std::vector<float> safe_d;          // w x h, conservative lower bound to nearest solid tile
@@ -194,7 +195,8 @@ struct SceneData {
         flags.resize(tiles);
         shine.resize(tiles);
         transmission.resize(tiles);
-        medium_count.assign(scene.has_medium ? static_cast<size_t>(w + 1) * (h + 1) : 0, 0);
+        panes.assign(scene.glass.empty() ? 0 : tiles, {});
+        medium_count.assign((scene.has_medium || !panes.empty()) ? static_cast<size_t>(w + 1) * (h + 1) : 0, 0);
         chamfer.resize(tiles);
         has_shine = false;
 
@@ -228,7 +230,16 @@ struct SceneData {
                 shine[row + x] = hidden ? 0u : a;
                 transmission[row + x] = static_cast<std::uint8_t>(g & 63u);
                 if (!medium_count.empty()) {
-                    row_medium += !hidden && transmission[row + x] < 63;
+                    bool medium = transmission[row + x] < 63;
+                    if (!panes.empty() && !hidden && !wall) {
+                        const auto *src = &scene.texels[tex_row + x * glow::SUB];
+                        auto &p = panes[row + x];
+                        p.r = static_cast<std::uint8_t>(src[0] & 63);
+                        p.g = static_cast<std::uint8_t>(src[1] & 63);
+                        p.b = static_cast<std::uint8_t>(src[2] & 63);
+                        medium |= p.r || p.g || p.b;
+                    }
+                    row_medium += !hidden && medium;
                     const size_t i = static_cast<size_t>(y + 1) * (w + 1) + x + 1;
                     medium_count[i] = medium_count[i - (w + 1)] + row_medium;
                 }
@@ -736,6 +747,7 @@ void compute_glow(const glow::Scene &scene, const SceneData &sd, int world_x0, i
                 const std::uint8_t f = sd.flags[flag_row + tx];
                 if ((f & FLAG_HIDDEN) != 0u)
                     continue;
+                light::Rgb rgb{cr, cg, cb};
                 float filtered = intensity;
                 if (has_medium) {
                     int x = src_tx, y = src_ty;
@@ -743,6 +755,11 @@ void compute_glow(const glow::Scene &scene, const SceneData &sd, int world_x0, i
                     const int sx = x < tx ? 1 : -1, sy = y < ty ? 1 : -1;
                     int err = dx + dy;
                     while (true) {
+                        if (!sd.panes.empty()) {
+                            const auto &p = sd.panes[static_cast<size_t>(y) * sd.w + x];
+                            if (p.r || p.g || p.b)
+                                rgb = p.filter(rgb);
+                        }
                         filtered *= sd.transmission[static_cast<size_t>(y) * sd.w + x] / 63.0f;
                         if ((x == tx && y == ty) || filtered <= 0.002f)
                             break;
@@ -756,7 +773,7 @@ void compute_glow(const glow::Scene &scene, const SceneData &sd, int world_x0, i
                 if ((f & FLAG_WALL) != 0u) {
                     if ((f & FLAG_HAS_OPEN_NB) != 0u) {
                         add_wall_light(sd, tx, ty, tx0, ty0, sw, lx, ly, src_x, src_y, r_eff2,
-                                       inv_radius, filtered, cr, cg, cb, acc);
+                                       inv_radius, filtered, rgb.r, rgb.g, rgb.b, acc);
                     }
                     continue;
                 }
@@ -801,9 +818,9 @@ void compute_glow(const glow::Scene &scene, const SceneData &sd, int world_x0, i
                                 continue;
                         }
                         row[sx].t += s;
-                        row[sx].r += s * cr;
-                        row[sx].g += s * cg;
-                        row[sx].b += s * cb;
+                        row[sx].r += s * rgb.r;
+                        row[sx].g += s * rgb.g;
+                        row[sx].b += s * rgb.b;
                     }
                 }
             }
@@ -883,9 +900,13 @@ void compute_glow(const glow::Scene &scene, const SceneData &sd, int world_x0, i
                             value_noise(wx * 1.7f + 0.6f * st, wy * 1.7f + 0.35f * st) * 0.6f +
                             value_noise(wx * 3.9f - 0.3f * st, wy * 3.9f - 0.8f * st) * 0.4f;
                         const float hot = shine * (0.45f + 1.1f * n * n);
-                        r += (fire_tile ? 0.50f : 0.46f) * hot;
-                        g += (fire_tile ? 0.34f : 0.22f) * hot;
-                        b += (fire_tile ? 0.12f : 0.05f) * hot;
+                        auto rgb = fire_tile ? light::Rgb{0.50f, 0.34f, 0.12f}
+                                             : light::Rgb{0.46f, 0.22f, 0.05f};
+                        if (!sd.panes.empty())
+                            rgb = sd.panes[flag_row + tx].filter(rgb);
+                        r += rgb.r * hot;
+                        g += rgb.g * hot;
+                        b += rgb.b * hot;
                     }
 
                     if (sky) {

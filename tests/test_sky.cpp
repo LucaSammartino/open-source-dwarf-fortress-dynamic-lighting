@@ -69,6 +69,7 @@ void night_light() {
         return sky::sample(tick, weather, sky::DEFAULT_CYCLE_DAYS, std::nullopt, moon).strength;
     };
     const int noon = 7 * sky::TICKS_PER_DAY / 2;
+    CHECK(settings::Values{}.glass);
     CHECK(settings::Values{}.night / 100.0f == sky::DEFAULT_MOONLIGHT);
     CHECK(sky::sample(0).strength == sky::DEFAULT_MOONLIGHT);
     CHECK(at(0, 0) == 0);
@@ -83,12 +84,76 @@ void night_light() {
     saved.rain_always = true;
     saved.fog_always = true;
     saved.night = 70;
+    saved.moon = false;
     saved.fungi = false;
     CHECK(settings::save(path, saved) && settings::load(path, loaded));
-    CHECK(loaded.night == 70 && !loaded.fungi);
+    CHECK(loaded.night == 70 && !loaded.moon && !loaded.fungi);
     CHECK(loaded.rain && loaded.rain_always);
     CHECK(loaded.fog && loaded.fog_always);
     std::filesystem::remove(path);
+}
+
+void moon_phases() {
+    CHECK(near(sky::moon_fullness(0), 1.0f));
+    CHECK(near(sky::moon_fullness(14), 0.0f));
+    CHECK(near(sky::moon_fullness(7), 0.5f));
+    CHECK(near(sky::moon_fullness(21), 0.5f));
+    CHECK(sky::moon_fullness(27) > 0.98f && near(sky::moon_fullness(27), sky::moon_fullness(1)));
+    CHECK(near(sky::moon_fullness(28), 1.0f) && near(sky::moon_fullness(-1), sky::moon_fullness(27)));
+    CHECK(near(sky::moon_fullness(-14), 0.0f) && near(sky::moon_fullness(42), 0.0f));
+
+    const float base = sky::DEFAULT_MOONLIGHT;
+    const float full = sky::moonlight(base, 0);
+    const float near_full = sky::moonlight(base, 27);
+    const float half = sky::moonlight(base, 7);
+    const float dark = sky::moonlight(base, 14);
+    CHECK(near(full, base + 0.3f * base) && std::lround(full * 100.0f) == 49);
+    CHECK(std::lround(near_full * 100.0f) == 49);
+    CHECK(near(half, base) && near(sky::moonlight(base, 21), base));
+    CHECK(near(dark, base - 0.3f * base) && std::lround(dark * 100.0f) == 27);
+    CHECK(near(sky::moonlight(0.5f, 0), 0.65f) && near(sky::moonlight(0.5f, 14), 0.35f));
+    CHECK(near(sky::moonlight(base, std::nullopt, true), base));
+    CHECK(near(sky::moonlight(-0.5f, 0), 0.0f) && near(sky::moonlight(1.5f, 14), 1.0f));
+    CHECK(near(sky::moonlight(std::numeric_limits<float>::quiet_NaN(), 0, false), base));
+
+    for (int p = 0; p < sky::MOON_PHASES; ++p) {
+        CHECK(sky::moonlight(0.0f, p) == 0.0f);
+        CHECK(sky::moonlight(1.0f, p) == 1.0f);
+        CHECK(near(sky::moonlight(base, p, false), base));
+        CHECK(near(sky::moonlight(base, p), sky::moonlight(base, sky::MOON_PHASES - p)));
+    }
+    for (int p = 0; p < 14; ++p)
+        CHECK(sky::moonlight(base, p) > sky::moonlight(base, p + 1));
+    for (int p = 14; p < sky::MOON_PHASES - 1; ++p)
+        CHECK(sky::moonlight(base, p) < sky::moonlight(base, p + 1));
+
+    // Midnight reflects the moon phase; daytime stays unchanged.
+    const auto night_full = sky::sample(0, {}, sky::DEFAULT_CYCLE_DAYS, std::nullopt, full);
+    const auto night_half = sky::sample(0, {}, sky::DEFAULT_CYCLE_DAYS, std::nullopt, half);
+    const auto night_new = sky::sample(0, {}, sky::DEFAULT_CYCLE_DAYS, std::nullopt, dark);
+    CHECK(near(night_full.strength, full) && near(night_half.strength, base) &&
+          near(night_new.strength, dark));
+    CHECK(sky::outdoor_color(night_full).b > sky::outdoor_color(night_half).b &&
+          sky::outdoor_color(night_half).b > sky::outdoor_color(night_new).b);
+    CHECK(sky::spill_daylight(sky::outdoor_color(night_full)).color.b >
+          sky::spill_daylight(sky::outdoor_color(night_new)).color.b);
+
+    const int period = 7 * sky::TICKS_PER_DAY;
+    for (const int season_tick : {0, 3 * sky::TICKS_PER_SEASON / 2, 7 * sky::TICKS_PER_SEASON / 2}) {
+        const int noon = season_tick + period / 2;
+        for (const sky::Weather w : {sky::Weather{sky::WeatherKind::Clear},
+                                     sky::Weather{sky::WeatherKind::Cloudy, 0.5f},
+                                     sky::Weather{sky::WeatherKind::Cloudy, 1.0f},
+                                     sky::Weather{sky::WeatherKind::Snow},
+                                     sky::Weather{sky::WeatherKind::Fog}}) {
+            const auto a = sky::sample(noon, w, sky::DEFAULT_CYCLE_DAYS, std::nullopt, full);
+            const auto b = sky::sample(noon, w, sky::DEFAULT_CYCLE_DAYS, std::nullopt, half);
+            const auto c = sky::sample(noon, w, sky::DEFAULT_CYCLE_DAYS, std::nullopt, dark);
+            CHECK(a.strength == b.strength && b.strength == c.strength);
+            CHECK(a.color == b.color && b.color == c.color);
+            CHECK(a.shadow_strength == b.shadow_strength && b.shadow_strength == c.shadow_strength);
+        }
+    }
 }
 
 void settings_compatibility() {
@@ -97,7 +162,7 @@ void settings_compatibility() {
                            "daylength 2.125\nvisitors 1\nburnout 14\nrain 0\nclouds 0\nfog 0\n"
                            "fireflies 0\nwater 0\nnight 60\nfungi 0\n";
     settings::Values old;
-    CHECK(settings::load(path, old) && old.shadows);
+    CHECK(settings::load(path, old) && old.shadows && old.moon);
     CHECK(!old.enabled && !old.glow && old.backend == settings::GlowBackend::Sdl);
     CHECK(old.ambient == 52 && old.bounce == 0 && old.night == 60 && old.burnout == 14);
     CHECK(!old.daynight && old.daylength == 2.125 && old.visitors && !old.fungi);
@@ -105,7 +170,12 @@ void settings_compatibility() {
     CHECK(!old.fog_always && !settings::find_switch(old, "fog_always"));
     CHECK(!old.rain && !old.clouds && !old.fog && !old.fireflies && !old.water);
     CHECK(settings::find_switch(old, "shadows") == &old.shadows);
+    CHECK(settings::find_switch(old, "moon") == &old.moon);
     CHECK(!settings::find_switch(old, "enabled") && !settings::find_switch(old, "glow"));
+    CHECK(old.glass && settings::find_switch(old, "glass") == &old.glass);
+    old.glass = false;
+    CHECK(old.glows && settings::find_switch(old, "glows") == &old.glows);
+    old.glows = false;
     old.shadows = false;
     settings::Values loaded;
     CHECK(settings::save(path, old) && settings::load(path, loaded));
@@ -117,9 +187,9 @@ void settings_compatibility() {
     legacy.rain = legacy.fog = false;
     CHECK(settings::load(path, legacy) && legacy.rain && !legacy.rain_always);
     CHECK(legacy.fog && !legacy.fog_always);
-    std::ofstream(path) << "shadows 2\nambient 101\nnight -1\nbounce 55x\ndaylength 0\nwater 0 extra\n";
+    std::ofstream(path) << "shadows 2\nmoon 2\nambient 101\nnight -1\nbounce 55x\ndaylength 0\nwater 0 extra\n";
     settings::Values defaults;
-    CHECK(settings::load(path, defaults) && defaults.shadows && defaults.water);
+    CHECK(settings::load(path, defaults) && defaults.shadows && defaults.moon && defaults.water);
     CHECK(defaults.night == 38 && defaults.ambient == 25 && defaults.bounce == 50);
     CHECK(defaults.daylength == sky::DEFAULT_CYCLE_DAYS);
     std::filesystem::remove(path);
@@ -421,16 +491,10 @@ void tree_timing() {
     }
 }
 
-// One column per habit, three trees of each, under a morning sun.
-void tree_preview() {
-    constexpr Rect map{0, 0, 56, 24};
-    Geometry scene{map, {}, {map}};
-    for (std::size_t i = 0; i < habits.size(); ++i)
-        for (int row = 0; row < 3; ++row)
-            scene.trees.push_back({static_cast<int>(i) * 8 + 2, row * 8 + 3, 2.2f, 3, habits[i]});
-    const auto image = rasterize(scene, quantize(sun(-1, -0.4f, 1.2f)));
-    constexpr int zoom = 3, width = map.w * SAMPLES * zoom, height = map.h * SAMPLES * zoom;
-    constexpr int stride = (3 * width + 3) & ~3;
+template<int zoom>
+void mask_preview(const Image &image, const char *path, bool tree_grid) {
+    const int width = image.view.w * SAMPLES * zoom, height = image.view.h * SAMPLES * zoom;
+    const int stride = (3 * width + 3) & ~3;
     std::vector<unsigned char> bytes(54 + stride * height, 0);
     const auto field = [&](int index, unsigned value) {
         for (int i = 0; i < 4; ++i)
@@ -444,15 +508,47 @@ void tree_preview() {
         for (int x = 0; x < width; ++x) {
             const int level = shade(image, (x + 0.5f) / (SAMPLES * zoom), (y + 0.5f) / (SAMPLES * zoom));
             const int i = 54 + (height - 1 - y) * stride + 3 * x;
-            const bool line = x % (8 * SAMPLES * zoom) == 0;
+            const bool line = tree_grid && x % (8 * SAMPLES * zoom) == 0;
             bytes[i] = static_cast<unsigned char>(line ? 0 : 110 * level / 255);
             bytes[i + 1] = static_cast<unsigned char>(line ? 0 : 170 * level / 255);
             bytes[i + 2] = static_cast<unsigned char>(line ? 0 : 140 * level / 255);
         }
-    std::ofstream bmp("tree_shapes.bmp", std::ios::binary);
+    std::ofstream bmp(path, std::ios::binary);
     bmp.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
     bmp.close();
     CHECK(bmp.good());
+}
+
+// One column per habit, three trees of each, under a morning sun.
+void tree_preview() {
+    constexpr Rect map{0, 0, 56, 24};
+    Geometry scene{map, {}, {map}};
+    for (std::size_t i = 0; i < habits.size(); ++i)
+        for (int row = 0; row < 3; ++row)
+            scene.trees.push_back({static_cast<int>(i) * 8 + 2, row * 8 + 3, 2.2f, 3, habits[i]});
+    const auto image = rasterize(scene, quantize(sun(-1, -0.4f, 1.2f)));
+    mask_preview<3>(image, "tree_shapes.bmp", true);
+}
+
+void river_corner() {
+    // The bank steps one tile east at y=3. Noon projects that step
+    // exactly one tile north into the water seen from the level above.
+    Geometry scene{{0, 0, 6, 5}, {}, {}};
+    scene.lower.push_back({{{{0, 0, 2, 3}, 0, 2}, {{0, 3, 3, 2}, 0, 2}},
+                           {{2, 0, 4, 3}, {3, 3, 3, 2}}});
+    const auto noon = quantize(sun(0, 1, 1));
+    const auto before = rasterize(scene, noon);
+    mask_preview<6>(before, "river_before.bmp", false);
+    scene.lower[0].water = scene.lower[0].receivers;
+    const auto after = rasterize(scene, noon);
+    mask_preview<6>(after, "river_after.bmp", false);
+    const float half = 0.5f / SAMPLES;
+    CHECK(shade(before, 3 - half, 2.5f) < 110 && shade(before, 3 + half, 2.5f) == 255);
+    const int center = shade(after, 2.5f, 2.5f);
+    CHECK(std::abs((255 - center) - 0.4f * (255 - shade(before, 2.5f, 2.5f))) <= 1);
+    CHECK(shade(after, 3 - half, 2.5f) > center && shade(after, 3 + half, 2.5f) < 255);
+    CHECK(shade(after, 2.5f, 2 + half) > center && shade(after, 2.5f, 2 - half) < 255);
+    CHECK(shade(after, 3.5f, 2.5f) == 255);
 }
 
 void add_tree(Geometry &scene, int x, int y, int height, bool broad) {
@@ -639,6 +735,7 @@ void lower_ground() {
 int main() {
     settings_compatibility();
     night_light();
+    moon_phases();
     adventure_day();
     cycle();
     seasons();
@@ -648,6 +745,7 @@ int main() {
     canopy_and_weather();
     tree_habits();
     lower_ground();
+    river_corner();
     timing();
     tree_timing();
     pan_equivalence();

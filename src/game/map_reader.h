@@ -29,6 +29,7 @@ struct Inputs {
     const std::vector<TestLight> &test_lights;
     const mod_lights::Registry &mod_lights;
     std::optional<double> time_override;
+    std::optional<int> moon_phase;
     std::optional<sky::Weather> weather_override;
     std::uint64_t epoch, input_revision;
     std::int64_t tick;
@@ -36,6 +37,7 @@ struct Inputs {
 };
 
 std::int64_t game_tick();
+std::optional<int> moon_phase();
 fixtures::Kind fixture_kind(const df::building_workshopst *building);
 compose::Job read_job(const View &view, const Inputs &inputs);
 

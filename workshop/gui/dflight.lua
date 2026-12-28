@@ -11,11 +11,12 @@ Change the dynamic lighting settings in a window. It runs the same commands as
 local gui = require('gui')
 local widgets = require('gui.widgets')
 local dialogs = require('gui.dialogs')
+local json = require('json')
 
 local NOT_LOADED = 'The dflight plugin is not loaded. Restart the game, or type\n' ..
     '"load dflight" in DFHack. Check the DFHack console for errors.'
 
-local SWITCHES = {'daynight', 'shadows', 'clouds', 'fireflies', 'water',
+local SWITCHES = {'daynight', 'moon', 'shadows', 'clouds', 'fireflies', 'water',
                   'fungi', 'visitors'}
 
 -- What "Reset to defaults" restores; as in src/settings.h, plus no overrides.
@@ -23,9 +24,76 @@ local DEFAULTS = {
     {'enabled', true}, {'daynight', true}, {'daylength', 7}, {'time', 'auto'},
     {'weather', 'auto'}, {'shadows', true}, {'rain', 'auto'}, {'clouds', true},
     {'fog', 'auto'}, {'fireflies', true}, {'water', true}, {'fungi', true},
-    {'visitors', false}, {'burnout', 0}, {'night', 38}, {'ambient', 25},
+    {'visitors', false}, {'burnout', 0}, {'night', 38}, {'moon', true}, {'ambient', 25},
     {'bounce', 50},
 }
+
+local PRESETS = {
+    {
+        id='bright', key='H', label='Bright preset',
+        values={{'night', 80}, {'ambient', 60}, {'bounce', 75}},
+    },
+    {
+        id='performance', key='P', label='Performance preset',
+        values={
+            {'bounce', 0}, {'shadows', false}, {'clouds', false},
+            {'fog', 'off'}, {'fireflies', false}, {'water', false},
+            {'rain', 'off'},
+        },
+    },
+}
+local PRESET_BY_ID = {}
+for _, p in ipairs(PRESETS) do PRESET_BY_ID[p.id] = p end
+
+-- A switch reported as "unavailable" counts as on.
+local function normalized(value, target)
+    if type(target) == 'boolean' then return value ~= 'off' and value ~= false end
+    if value == 'unavailable' then return 'on' end
+    return value
+end
+
+local function preset_path()
+    return dfhack.getConfigPath() .. '/dflight-preset.json'
+end
+
+local function valid_saved(preset, saved)
+    if type(saved) ~= 'table' then return false end
+    for _, entry in ipairs(preset.values) do
+        local name, target = table.unpack(entry)
+        local v = saved[name]
+        if type(target) == 'boolean' then
+            if type(v) ~= 'boolean' then return false end
+        elseif type(target) == 'number' then
+            if type(v) ~= 'number' or v ~= v then return false end
+        elseif v ~= 'auto' and v ~= 'on' and v ~= 'off' then
+            return false
+        end
+    end
+    return true
+end
+
+local function read_preset()
+    local f = io.open(preset_path(), 'rb')
+    if not f then return nil end
+    local raw = f:read('*a')
+    f:close()
+    if not raw or raw == '' then return nil end
+    local ok, data = pcall(json.decode, raw)
+    if not ok or type(data) ~= 'table' then return nil end
+    local preset = PRESET_BY_ID[data.preset]
+    if not preset or not valid_saved(preset, data.saved) then return nil end
+    return {preset=data.preset, saved=data.saved}
+end
+
+local function write_preset(id, saved)
+    local ok, encoded = pcall(json.encode, {preset=id, saved=saved})
+    if not ok or type(encoded) ~= 'string' then return false end
+    local f = io.open(preset_path(), 'wb')
+    if not f then return false end
+    local wrote = f:write(encoded)
+    local closed = f:close()
+    return not not (wrote and closed)
+end
 
 local function command_for(name, value)
     if name == 'enabled' then return {value and 'enable' or 'disable', 'dflight'} end
@@ -50,15 +118,16 @@ local function read_state()
     local enabled, ambient = out:match('dflight is (%a+), ambient (%d+)%%')
     local bounce = out:match('bounce (%d+)%%')
     local night, fungi, shadows = out:match('night (%d+)%%, cavern glow (%a+), sun shadows (%a+)')
+    local moon = out:match('moon phases (%a+)')
     local time, weather = out:match('\ntime ([^,]+), weather (%a+)')
     local daynight, cycle, visitors, burnout =
         out:match('day/night (%a+), cycle (%S+) game days, visitors (%a+), burnout (%d+)')
     local rain, clouds, fog, fireflies, water = out:match(
         'rain/snow (%a+), clouds (%a+), fog (%a+), fireflies (%a+), water (%a+)')
-    if not (enabled and bounce and night and time and daynight and rain) then return end
+    if not (enabled and bounce and night and moon and time and daynight and rain) then return end
     return {
         enabled=enabled == 'on',
-        daynight=daynight, shadows=shadows, rain=rain, clouds=clouds, fog=fog,
+        daynight=daynight, moon=moon, shadows=shadows, rain=rain, clouds=clouds, fog=fog,
         fireflies=fireflies, water=water, fungi=fungi, visitors=visitors,
         ambient=tonumber(ambient), night=tonumber(night), bounce=tonumber(bounce),
         burnout=tonumber(burnout),
@@ -121,7 +190,7 @@ local NUMBERS = {
 DflightWindow = defclass(DflightWindow, widgets.Window)
 DflightWindow.ATTRS{
     frame_title='Dynamic lighting',
-    frame={w=71, h=33},
+    frame={w=71, h=38},
 }
 
 function DflightWindow:init()
@@ -174,6 +243,18 @@ function DflightWindow:init()
     row('enabled', 'L', 'Lighting',
         {{label='On', value=true, pen=COLOR_GREEN}, {label='Off', value=false}})
     y = y + 1
+    for _, preset in ipairs(PRESETS) do
+        self:addviews{widgets.HotkeyLabel{
+            view_id='preset_' .. preset.id,
+            frame={t=y, l=0},
+            key='CUSTOM_' .. preset.key,
+            label=preset.label,
+            on_activate=function() self:toggle_preset(preset.id) end,
+        }}
+        y = y + 1
+    end
+    note('Click again to restore your own settings.')
+    y = y + 1
     switch('daynight', 'D', 'Day/night')
     setting('daylength', 'Y', 'Day length')
     slider('daylength')
@@ -202,6 +283,7 @@ function DflightWindow:init()
     y = y + 1
     setting('night', 'N', 'Night brightness')
     slider('night')
+    switch('moon', 'M', 'Moon phases')
     setting('ambient', 'A', 'Ambient')
     slider('ambient')
     setting('bounce', 'B', 'Bounce light')
@@ -263,6 +345,14 @@ function DflightWindow:commit()
     end
 end
 
+function DflightWindow:update_presets()
+    local active = self.preset and self.preset.preset
+    for _, preset in ipairs(PRESETS) do
+        local label = preset.label .. (active == preset.id and ' (on)' or '')
+        self.subviews['preset_' .. preset.id]:setLabel(label)
+    end
+end
+
 -- Shows the given plugin state.
 function DflightWindow:load(state)
     self.state = state
@@ -279,15 +369,19 @@ function DflightWindow:load(state)
         self.unavailable[name] = state[name] == 'unavailable'
         self.subviews[name]:setOption(self.unavailable[name] and 'on' or state[name])
     end
+    self.preset = read_preset()
+    self:update_presets()
 end
 
 -- Runs the commands, then shows the plugin's values again.
-function DflightWindow:apply(commands)
-    local failed = {}
-    for _, command in ipairs(commands) do
+function DflightWindow:apply(commands, restore_count)
+    local failed, restore_failed = {}, false
+    for i, command in ipairs(commands) do
+        if restore_count and i > restore_count and restore_failed then break end
         local out, status = dfhack.run_command_silent(table.unpack(command))
         if status ~= 0 then
             table.insert(failed, table.concat(command, ' ') .. '\n' .. out)
+            if restore_count and i <= restore_count then restore_failed = true end
         end
     end
     if #failed > 0 then
@@ -300,6 +394,81 @@ function DflightWindow:apply(commands)
         self.parent_view:dismiss()
         dialogs.showMessage('dflight', NOT_LOADED, COLOR_LIGHTRED)
     end
+    return #failed == 0 and state ~= nil, restore_failed
+end
+
+function DflightWindow:toggle_preset(id)
+    self.pending = nil
+    local state = read_state()
+    if not state then
+        self.parent_view:dismiss()
+        dialogs.showMessage('dflight', NOT_LOADED, COLOR_LIGHTRED)
+        return
+    end
+    local old = self.preset
+    if old and old.preset == id then
+        local commands = {}
+        for _, entry in ipairs(PRESET_BY_ID[id].values) do
+            local name, target = table.unpack(entry)
+            local want = old.saved[name]
+            if normalized(state[name], target) ~= want then
+                table.insert(commands, command_for(name, want))
+            end
+        end
+        if self:apply(commands) then
+            os.remove(preset_path())
+            self.preset = nil
+            self:update_presets()
+        end
+        return
+    end
+
+    local base = {}
+    for k, v in pairs(state) do base[k] = v end
+    if old then
+        for k, v in pairs(old.saved) do base[k] = v end
+    end
+
+    local target_preset = PRESET_BY_ID[id]
+    local saved, touched = {}, {}
+    for _, entry in ipairs(target_preset.values) do
+        local name, target = table.unpack(entry)
+        saved[name] = normalized(base[name], target)
+        touched[name] = true
+    end
+    if not write_preset(id, saved) then
+        dialogs.showMessage('dflight',
+            'Could not save your current settings to:\n' .. preset_path() ..
+            '\n\nThe preset was not applied.', COLOR_LIGHTRED)
+        return
+    end
+
+    local commands = {}
+    if old then
+        for _, entry in ipairs(PRESET_BY_ID[old.preset].values) do
+            local name, target = table.unpack(entry)
+            if not touched[name] then
+                local want = old.saved[name]
+                if normalized(state[name], target) ~= want then
+                    table.insert(commands, command_for(name, want))
+                end
+            end
+        end
+    end
+    local restore_count = old and #commands or nil
+    for _, entry in ipairs(target_preset.values) do
+        local name, target = table.unpack(entry)
+        if normalized(state[name], target) ~= target then
+            table.insert(commands, command_for(name, target))
+        end
+    end
+
+    local _, restore_failed = self:apply(commands, restore_count)
+    if restore_failed then
+        write_preset(old.preset, old.saved)
+        self.preset = old
+        self:update_presets()
+    end
 end
 
 function DflightWindow:reset()
@@ -308,12 +477,15 @@ function DflightWindow:reset()
     local state, commands = read_state(), {}
     for _, default in ipairs(state and DEFAULTS or {}) do
         local name, value = table.unpack(default)
-        local current = state[name]
-        -- a switch reported as "unavailable" is on
-        if type(value) == 'boolean' and type(current) == 'string' then current = current ~= 'off' end
-        if current ~= value then table.insert(commands, command_for(name, value)) end
+        if normalized(state[name], value) ~= value then
+            table.insert(commands, command_for(name, value))
+        end
     end
-    self:apply(commands)
+    if self:apply(commands) then
+        os.remove(preset_path())
+        self.preset = nil
+        self:update_presets()
+    end
 end
 
 DflightScreen = defclass(DflightScreen, gui.ZScreen)

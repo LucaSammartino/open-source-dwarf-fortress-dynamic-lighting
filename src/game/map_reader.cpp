@@ -2,6 +2,17 @@
 #include "Core.h"
 #include "TileTypes.h"
 #include "modules/Maps.h"
+#include "modules/Materials.h"
+#include "df/building_bars_floorst.h"
+#include "df/building_bars_verticalst.h"
+#include "df/building_grate_floorst.h"
+#include "df/building_grate_wallst.h"
+#include "df/building_windowst.h"
+#include "df/buildingitemst.h"
+#include "df/builtin_mats.h"
+#include "df/descriptor_color.h"
+#include "df/item.h"
+#include "df/material.h"
 #include "modules/World.h"
 
 #include "df/building_bridgest.h"
@@ -13,6 +24,10 @@
 #include "df/flow_info.h"
 #include "df/global_objects.h"
 #include "df/block_square_event_grassst.h"
+#include "df/block_square_event_mineralst.h"
+#include "df/builtin_mats.h"
+#include "df/construction.h"
+#include "df/feature_init.h"
 #include "df/map_block.h"
 #include "df/map_block_column.h"
 #include "df/plant.h"
@@ -23,6 +38,7 @@
 #include "df/region_map_entry.h"
 #include "df/weather_type.h"
 #include "df/world.h"
+#include "df/world_data.h"
 
 #include "map_reader.h"
 #include "flame_logic.h"
@@ -174,6 +190,51 @@ bool open_sky(df::tile_designation des, df::tiletype tt, int x, int y, const df:
     return above && tileMaterial(above->tiletype[x & 15][y & 15]) == df::tiletype_material::TREE;
 }
 
+// Resolve only the material actually exposed at this discovered square.
+struct BlockGlows {
+    std::optional<bool> local, global;
+    std::vector<df::block_square_event_mineralst *> veins;
+    bool scanned = false;
+
+    bool metal(const df::map_block &block, df::tiletype tt, df::tiletype_material material,
+               df::tile_designation des, int x, int y, int z) {
+        if (material == df::tiletype_material::CONSTRUCTION) {
+            const auto *c = df::construction::find(df::coord(x, y, z));
+            return c && gameplay::glowing_material(c->mat_type, c->mat_index);
+        }
+        const auto shape = tileShapeBasic(tileShape(tt));
+        if (shape != df::tiletype_shape_basic::Floor && shape != df::tiletype_shape_basic::Wall)
+            return false;
+        if (material == df::tiletype_material::FEATURE) {
+            if (!des.bits.feature_local && !des.bits.feature_global)
+                return false;
+            auto &cached = des.bits.feature_local ? local : global;
+            if (!cached) {
+                auto *feature = des.bits.feature_local ?
+                    Maps::getLocalInitFeature(block.region_pos, block.local_feature) :
+                    Maps::getGlobalInitFeature(block.global_feature);
+                int16_t type = -1;
+                int32_t index = -1;
+                if (feature)
+                    feature->getMaterial(&type, &index);
+                cached = gameplay::glowing_material(type, index);
+            }
+            return *cached;
+        }
+        if (!scanned) {
+            for (auto *event : block.block_events)
+                if (auto *vein = virtual_cast<df::block_square_event_mineralst>(event))
+                    veins.push_back(vein);
+            scanned = true;
+        }
+        // DFHack's MapCache uses the last matching assignment.
+        for (auto it = veins.rbegin(); it != veins.rend(); ++it)
+            if ((*it)->getassignment(x & 15, y & 15))
+                return gameplay::glowing_material(df::builtin_mats::INORGANIC, (*it)->inorganic_mat);
+        return false;
+    }
+};
+
 // A block and those under it, looked up once each, even across a full ocean.
 class BlockStack {
     const df::coord origin;
@@ -192,20 +253,35 @@ public:
 };
 
 light::Cell read_cell(BlockStack &blocks, const df::map_block *above, int x, int y, int z,
-                      const std::set<df::coord> &covers, FlowFactors *below_factors) {
+                      const std::set<df::coord> &covers, FlowFactors *below_factors,
+                      compose::Job *glowing, BlockGlows &materials) {
     light::Cell cell;
     const df::map_block *block = blocks.at(0);
-    const df::tiletype tt = block->tiletype[x & 15][y & 15];
     const df::tile_designation des = block->designation[x & 15][y & 15];
     cell.hidden = des.bits.hidden;
     if (cell.hidden)
         return cell;
 
+    const df::tiletype tt = block->tiletype[x & 15][y & 15];
     const auto shape = shape_of(tt);
     cell.opaque = vertical::opaque(shape);
+    if (shape == vertical::Shape::Open)
+        cell.floor = light::Floor::Open;
     cell.sky = open_sky(des, tt, x, y, above);
     cell.transmission = gameplay::water_transmission(des);
     const auto material = tileMaterial(tt);
+    if (glowing && (material == df::tiletype_material::FEATURE ||
+                    material == df::tiletype_material::MINERAL ||
+                    material == df::tiletype_material::CONSTRUCTION ||
+                    tt == df::tiletype::GlowingBarrier || tt == df::tiletype::GlowingFloor)) {
+        const int dx = x - glowing->x0, dy = y - glowing->y0;
+        if (dx >= 0 && dx < glowing->w && dy >= 0 && dy < glowing->h) {
+            if (tt == df::tiletype::GlowingBarrier || tt == df::tiletype::GlowingFloor)
+                glowing->faint.push_back({dx, dy, glows::BARRIER});
+            else if (materials.metal(*block, tt, material, des, x, y, z))
+                glowing->faint.push_back({dx, dy, glows::METAL});
+        }
+    }
     if (material == df::tiletype_material::FIRE || material == df::tiletype_material::CAMPFIRE) {
         cell.emitter = light::fire();
     } else if (is_magma(des)) {
@@ -441,6 +517,10 @@ void read_shadow_trees(sun_shadow::Geometry &scene, const sun_shadow::Rect &boun
     }
 }
 
+bool visible_water(df::tile_designation des) {
+    return !des.bits.hidden && des.bits.flow_size > 0 && des.bits.liquid_type == df::tile_liquid::Water;
+}
+
 // The walls and trees that shade the ground at z, within reach of "lit", the
 // tiles of the view whose ground is at that level.
 void read_shadow_casters(sun_shadow::Geometry &scene, const sun_shadow::Rect &lit,
@@ -463,7 +543,9 @@ void read_shadow_casters(sun_shadow::Geometry &scene, const sun_shadow::Rect &li
                 receiver_at(x, y) = 0;
         }
     });
-    sun_shadow::rectangles(lit, receivers, [&](const Rect &r, std::uint8_t) {
+    sun_shadow::rectangles(lit, receivers, [&](const Rect &r, std::uint8_t kind) {
+        if (kind == 2)
+            scene.water.push_back(r);
         scene.receivers.push_back(r);
     });
     if (scene.receivers.empty())
@@ -534,7 +616,9 @@ sun_shadow::Geometry read_shadow_geometry(const sun_shadow::Rect &area, int z) {
                         if (des.bits.hidden)
                             break;
                         const auto shape = tileShape(tt);
-                        if (tileShapeBasic(shape) == df::tiletype_shape_basic::Open)
+                        // Receive on the surface even where there is no riverbed at this z.
+                        const bool wet = visible_water(des);
+                        if (!wet && tileShapeBasic(shape) == df::tiletype_shape_basic::Open)
                             continue;
                         // Trunks take shadows too, or they show as bright squares inside them.
                         const bool tree = tileMaterial(tt) == df::tiletype_material::TREE;
@@ -545,8 +629,8 @@ sun_shadow::Geometry read_shadow_geometry(const sun_shadow::Rect &area, int z) {
                             auto &level = levels[depth];
                             if (level.receivers.empty())
                                 level.receivers.assign(static_cast<size_t>(visible.w) * visible.h, 0);
-                            level.receivers[(y - visible.y) * visible.w + x - visible.x] = 1;
-                            if (tileShape(tt) == df::tiletype_shape::RAMP)
+                            level.receivers[(y - visible.y) * visible.w + x - visible.x] = wet ? 2 : 1;
+                            if (!wet && shape == df::tiletype_shape::RAMP)
                                 level.slopes.push_back({x, y, 1, 1});
                             level.x0 = std::min(level.x0, x);
                             level.y0 = std::min(level.y0, y);
@@ -576,9 +660,10 @@ sun_shadow::Geometry read_shadow_geometry(const sun_shadow::Rect &area, int z) {
             scene.receivers = std::move(part.receivers);
             scene.trees = std::move(part.trees);
             scene.slopes = std::move(level.slopes);
+            scene.water = std::move(part.water);
         } else if (!part.receivers.empty()) {
             scene.lower.push_back({std::move(part.casters), std::move(part.receivers),
-                                   std::move(part.trees), std::move(level.slopes)});
+                                   std::move(part.trees), std::move(level.slopes), std::move(part.water)});
         }
     }
     return scene;
@@ -628,11 +713,84 @@ void add_mod_lights(std::vector<light::Cell> &cells, const Area &s,
         cell->emitter = emitter;
 }
 
+// Index just the relevant building lists once per snapshot, including grates
+// between the camera and a visible pool of magma. No pointers leave the core.
+using Panes = std::map<int, std::vector<std::pair<int, light::Pane>>>;
+
+Panes read_panes(const Area &a, int span) {
+    Panes panes;
+    using light::Frame;
+    struct Material {
+        light::Rgb rgb;
+        bool glass = false, pale = false, valid = false;
+    };
+    std::map<std::pair<int16_t, int32_t>, Material> materials;
+    const auto lookup = [&](int16_t type, int32_t index) {
+        auto [it, fresh] = materials.try_emplace({type, index});
+        if (fresh) {
+            MaterialInfo info(type, index);
+            if (info.material) {
+                const auto &m = *info.material;
+                const auto &colors = world->raws.descriptors.colors;
+                const int id = m.state_color[df::matter_state::Solid];
+                light::Rgb rgb{m.mat_rgb[0], m.mat_rgb[1], m.mat_rgb[2]};
+                if (id >= 0 && static_cast<size_t>(id) < colors.size() && colors[id])
+                    rgb = {colors[id]->red, colors[id]->green, colors[id]->blue};
+                const bool pale = type == df::builtin_mats::GLASS_CLEAR ||
+                                  type == df::builtin_mats::GLASS_CRYSTAL;
+                const bool glass = pale || type == df::builtin_mats::GLASS_GREEN ||
+                                   m.flags.is_set(df::material_flags::IS_GLASS);
+                it->second = {rgb, glass, pale, true};
+            }
+        }
+        return it->second;
+    };
+    const auto add = [&](df::building_actual *b, Frame frame) {
+        const int x = b->x1 - a.x0, y = b->y1 - a.y0;
+        if (std::abs(b->z - a.z) > span || x < 0 || y < 0 || x >= a.w || y >= a.h)
+            return;
+        const auto *des = Maps::getTileDesignation(df::coord(b->x1, b->y1, b->z));
+        if (!des || des->bits.hidden || !is_built(b))
+            return;
+        light::Pane p{frame};
+        if (frame != Frame::Bars) {
+            // A gem window can contain several different cut gems.
+            light::PaneMix mix;
+            const auto include = [&](Material m) {
+                if (m.valid)
+                    mix.add(frame == Frame::Window || m.glass ?
+                            light::pane(frame, m.rgb, m.pale) : light::Pane{frame});
+            };
+            for (auto *part : b->contained_items)
+                if (part && part->item && part->use_mode == df::building_item_role_type::PERM)
+                    include(lookup(part->item->getActualMaterial(), part->item->getActualMaterialIndex()));
+            if (!mix.count)
+                include(lookup(b->mat_type, b->mat_index));
+            p = mix.finish(frame);
+        }
+        panes[b->z].emplace_back(y * a.w + x, p);
+    };
+    const auto &other = world->buildings.other;
+    for (auto *b : other.WINDOW_ANY)
+        if (b) add(b, Frame::Window);
+    const auto gates = [&](const auto &list, Frame frame) {
+        for (auto *b : list)
+            if (b && b->gate_flags.bits.closed)
+                add(b, frame);
+    };
+    gates(other.GRATE_WALL, Frame::Grate);
+    gates(other.GRATE_FLOOR, Frame::Grate);
+    gates(other.BARS_VERTICAL, Frame::Bars);
+    gates(other.BARS_FLOOR, Frame::Bars);
+    return panes;
+}
+
 // Only the viewed level collects overhead sprites and local mist.
 std::vector<light::Cell> read_level(const Area &a, const Inputs &inputs,
                                     const std::set<df::coord> &covers,
                                     compose::Job *viewed,
-                                    const gameplay::Sources &sources, const sky::State &sun) {
+                                    const gameplay::Sources &sources, const sky::State &sun,
+                                    const Panes &panes) {
     std::vector<light::Cell> cells(static_cast<size_t>(a.w) * a.h);
     FlowFactors below_factors;
     const auto outside = sky::outdoor_color(sun);
@@ -645,12 +803,14 @@ std::vector<light::Cell> read_level(const Area &a, const Inputs &inputs,
             return;
         }
         BlockStack blocks(block);
+        BlockGlows materials;
         const df::map_block *above = Maps::getTileBlock(x0, y0, a.z + 1);
         for (int y = y0; y < y1; ++y)
             for (int x = x0; x < x1; ++x) {
                 auto &cell = cells[(y - a.y0) * a.w + x - a.x0];
                 cell = read_cell(blocks, above, x, y, a.z, covers,
-                                 viewed ? &below_factors : nullptr);
+                                 viewed ? &below_factors : nullptr,
+                                 inputs.config.glows ? viewed : nullptr, materials);
                 if (inputs.config.daynight && cell.sky) {
                     cell.sky_color = outside;
                     if (!cell.opaque)
@@ -658,6 +818,23 @@ std::vector<light::Cell> read_level(const Area &a, const Inputs &inputs,
                 }
             }
     });
+    for (const auto &[z, level] : panes) {
+        const int depth = a.z - z;
+        if (depth < 0 || depth > (viewed ? MAGMA_LOOK_DOWN : 0))
+            continue;
+        for (const auto &[i, pane] : level) {
+            auto &c = cells[i];
+            if (c.hidden)
+                continue;
+            if (!depth)
+                c.pane = pane;
+            else if ((pane.r || pane.g || pane.b) && c.emitter.radius &&
+                     c.emitter.radius <= light::MAGMA_RADIUS - depth) {
+                c.emitter.color = pane.filter(c.emitter.color);
+                c.emitter.source = light::Source::FilteredMagma;
+            }
+        }
+    }
     add_flows(cells, a, inputs.clouds_ready && inputs.config.fog ? viewed : nullptr);
     visit_blockers(a.z, [&](int x, int y) {
         if (auto *cell = cell_at(cells, a, x, y))
@@ -751,10 +928,6 @@ bool water_direction(Direction dir, water::Cell &cell) {
     case Direction::southwest: cell.flow_dx = -1; cell.flow_dy = 1; return true;
     default: return false;
     }
-}
-
-bool visible_water(df::tile_designation des) {
-    return !des.bits.hidden && des.bits.flow_size > 0 && des.bits.liquid_type == df::tile_liquid::Water;
 }
 
 bool occupied(df::tile_occupancy occ) {
@@ -1005,6 +1178,13 @@ std::int64_t game_tick() {
            DF_GLOBAL_VALUE(cur_year_tick, 0);
 }
 
+std::optional<int> moon_phase() {
+    if (!world || !world->world_data)
+        return std::nullopt;
+    const int phase = world->world_data->moon_phase % sky::MOON_PHASES;
+    return phase < 0 ? phase + sky::MOON_PHASES : phase;
+}
+
 // Copies out of the game everything the snapshot of a view is made from.
 compose::Job read_job(const View &view, const Inputs &inputs) {
     const auto &config = inputs.config;
@@ -1025,10 +1205,12 @@ compose::Job read_job(const View &view, const Inputs &inputs) {
     const auto clouds = steady_sky(region, tick, job.epoch);
     job.weather = inputs.weather_override ? *inputs.weather_override
                                           : read_weather(region, region_pos, clouds);
+    const float moonlight = sky::moonlight(config.night / 100.0f, inputs.moon_phase,
+                                           config.moon && config.daynight);
     job.sun = sky::sample(tick, job.weather,
                           sky::cycle_length(World::isAdventureMode(), config.daylength),
                           config.daynight ? inputs.time_override : std::optional<double>{0.5},
-                          config.night / 100.0f);
+                          moonlight);
     const auto &sun = job.sun;
     if (!config.daynight || !config.shadows)
         job.sun.shadow_strength = 0;
@@ -1049,7 +1231,8 @@ compose::Job read_job(const View &view, const Inputs &inputs) {
     const int span = vertical::LEVELS * (config.visitors ? 2 : 1);
     const gameplay::Sources sources(area.x0, area.y0, area.w, area.h,
                                     area.z - span, area.z + span,
-                                    config.daynight && sun.elevation <= 0);
+                                    config.daynight && sun.elevation <= 0, area.z, pad,
+                                    config.glows ? &job.faint : nullptr);
     const bool water_enabled = config.water && inputs.water_ready;
     const auto covers = find_covers(area.z, sources.has_visitors() ? span : vertical::LEVELS,
                                     water_enabled);
@@ -1058,9 +1241,10 @@ compose::Job read_job(const View &view, const Inputs &inputs) {
         a.z = z;
         return a;
     };
+    const auto panes = config.glass ? read_panes(area, span) : Panes{};
     const auto read = [&](int z) {
         return read_level(level(z), inputs, covers, z == area.z ? &job : nullptr,
-                          sources, sun);
+                          sources, sun, panes);
     };
     using Cells = std::vector<light::Cell>;
     Cells &cells = job.cells;

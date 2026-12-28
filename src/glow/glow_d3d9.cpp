@@ -204,6 +204,7 @@ bool upload_bounce(const Scene &s, std::string &error) {
 // A part of the quad within one world region, and the lights that reach it.
 struct Region {
     Quad quad;
+    bool tinted;
     const std::vector<int> *lights; // borrowed from res.grid until the draw ends
 };
 
@@ -233,6 +234,7 @@ std::vector<Region> split(const Scene &s, int world_x0, int world_y0, const Quad
             if (r.quad.right <= clip.left || r.quad.left >= clip.right ||
                 r.quad.bottom <= clip.top || r.quad.top >= clip.bottom)
                 continue;
+            r.tinted = res.grid.tinted(x, y);
             r.lights = &res.grid.at(x, y);
             regions.push_back(std::move(r));
         }
@@ -427,7 +429,8 @@ bool draw(IDirect3DDevice9 *device, const Scene &scene, int world_x0, int world_
         const float info[4] = {static_cast<float>(r.lights->size()), seconds, constants[6],
                                constants[7]};
         const float light_row[4] = {(row + 0.5f) / res.light_rows,
-                                    scene.has_medium ? 1.0f : 0.0f, scene.sky_dimming, 0};
+                                    (scene.has_medium || r.tinted) ? 1.0f : 0.0f, scene.sky_dimming,
+                                    r.tinted ? 1.0f : 0.0f};
         device->SetPixelShaderConstantF(1, info, 1);
         device->SetPixelShaderConstantF(3, light_row, 1);
         const float part[4][4] = {

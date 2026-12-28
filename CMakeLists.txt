@@ -29,4 +29,5 @@ if(BUILD_PLUGINS)
     install(FILES data/chandelier.png DESTINATION ${DFHACK_DATA_DESTINATION}/data/dflight)
     install(DIRECTORY data/icons/ DESTINATION ${DFHACK_DATA_DESTINATION}/data/dflight/icons
         FILES_MATCHING PATTERN "*.png")
+    install(FILES workshop/dflight-uninstall.lua DESTINATION ${DFHACK_DATA_DESTINATION}/scripts)
 endif()

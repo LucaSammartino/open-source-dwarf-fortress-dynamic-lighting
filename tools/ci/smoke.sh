@@ -241,6 +241,7 @@ EOF
         awk -v ino="$inode" '$5 == ino && /\/dflight\.plug\.so$/ {found=1} END {exit !found}' "/proc/$game/maps"
         test -s hack/data/dflight/source.txt
         cmp "$mod/scripts_modinstalled/gui/dflight.lua" hack/scripts/gui/dflight.lua
+        cmp "$mod/plugin/dflight-uninstall.lua" hack/scripts/dflight-uninstall.lua
         rpc enable dflight
         poll 180 'Dreamfort ready' dflight-smoke load
         rpc lua 'print("pause_state:", df.global.pause_state)'
@@ -312,6 +313,25 @@ EOF
             poll 30 'sdl, active sdl' dflight
         done
         rpc dflight
+        rpc dflight uninstall | tee /dev/stderr | grep -F 'uninstalling'
+        local uninstall_deadline=$((SECONDS + 30))
+        while (( SECONDS < uninstall_deadline )); do
+            kill -0 "$game" 2>/dev/null
+            if [[ ! -e hack/plugins/dflight.plug.so && ! -e hack/data/dflight && ! -e hack/scripts/dflight-uninstall.lua ]]; then
+                break
+            fi
+            sleep 1
+        done
+        if [[ -e hack/plugins/dflight.plug.so || -e hack/data/dflight || -e hack/scripts/dflight-uninstall.lua ]]; then
+            echo "[plugin] ERROR: dflight uninstall left files behind" >&2
+            ls -la hack/plugins hack/data/dflight hack/scripts 2>&1 || true
+            exit 1
+        fi
+        if rpc dflight >/dev/null 2>&1; then
+            echo "[plugin] ERROR: dflight command still responds after uninstall" >&2
+            exit 1
+        fi
+        rpc lua 'local scr = dfhack.gui.getCurViewscreen() print("post-uninstall focus:", dfhack.gui.getCurFocus()) if dfhack.gui.matchFocusString("dfhack/", scr) then scr:feed_key(df.interface_key.LEAVESCREEN) end'
     elif [[ "$mode" == "control" ]]; then
         poll 90 'Title ready' dflight-smoke title
         if grep -Fq 'dflight.plug.so' "/proc/$game/maps"; then
@@ -381,7 +401,7 @@ if [[ -e "$plugin_file" ]]; then
     mv "$plugin_file" "$plugin_backup"
     echo "Temporarily removed $plugin_file for control run"
 else
-    echo "WARNING: $plugin_file not present before control run" >&2
+    echo "$plugin_file already absent before control run"
 fi
 
 control_run_rc=0

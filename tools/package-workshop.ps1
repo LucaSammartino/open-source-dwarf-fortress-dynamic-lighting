@@ -42,6 +42,7 @@ Copy-Item "$repo\mod\info.txt", "$repo\mod\graphics", "$repo\mod\objects" $out -
 Copy-Item "$repo\workshop\preview.png", "$repo\LICENSE" $out
 Copy-Item "$repo\workshop\dflight-install.lua" "$out\scripts_modinstalled"
 Copy-Item "$repo\workshop\gui\dflight.lua" "$out\scripts_modinstalled\gui"
+Copy-Item "$repo\workshop\dflight-uninstall.lua" "$out\plugin\dflight-uninstall.lua"
 Copy-Item -LiteralPath $Dll -Destination "$out\plugin\win64\dflight.plug.dll"
 if ($LinuxPlugin) {
     New-Item -ItemType Directory "$out\plugin\linux64" | Out-Null

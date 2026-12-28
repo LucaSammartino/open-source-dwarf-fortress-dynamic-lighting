@@ -849,7 +849,74 @@ void fungus_glow() {
 
 } // namespace
 
+void window_light() {
+    using namespace light;
+    const Pane green = pane(Frame::Window, {0, 1, 0}, false);
+    CHECK(pane(Frame::Window, {0, 1, 0}, true).r <= 4);
+    CHECK(green.r > 38 && !green.g);
+    PaneMix mix;
+    mix.add(green);
+    mix.add(pane(Frame::Window, {1, 0, 0}, false));
+    const auto mixed = mix.finish(Frame::Window);
+    CHECK(mixed.r == mixed.g && mixed.b > mixed.r);
+    std::vector<Cell> c(7);
+    c[2].pane = green;
+    std::vector<Projection> patches;
+    for (const auto &e : {torch(7), fire(), magma(), light::daylight()}) {
+        c[0].sky = e == light::daylight();
+        c[0].emitter = c[0].sky ? Emitter{} : e;
+        const auto lit = solve(7, 1, c, {}, &patches);
+        CHECK(lit[1].r >= lit[1].g && lit[3].g > lit[3].r);
+        CHECK(!patches.empty());
+        if (patches.empty()) return;
+        CHECK(patches[1].strength == 0 && patches[2].strength == 0);
+        CHECK(patches[3].dx == 1 && patches[3].dy == 0);
+        CHECK(shade(patches[3], 0, 0) < shade(patches[3], 0, 0.25f));
+    }
+    c[0].sky = false;
+    c[0].emitter = fire();
+    const auto lit = solve(7, 1, c, {});
+    const auto fill = bounce::solve(7, 1, c, lit, 32);
+    CHECK(fill[5].g > fill[5].r);
+    std::vector<Cell> below(7);
+    std::vector<char> holes(7);
+    holes[3] = 1;
+    vertical::apply_through(7, 1, below, {{holes}, {}}, [&](int) { return c; });
+    CHECK(below[3].emitter.color.g > below[3].emitter.color.r);
+    const auto scene = glow::build(7, 1, below, 0, 0);
+    CHECK(scene.lights.size() == 1);
+    if (!scene.lights.empty()) {
+        const auto glow = glow::animate(scene.lights[0], 0);
+        CHECK(glow.g > glow.r);
+    }
+    std::vector<Cell> upper(7);
+    upper[3].sky = true;
+    upper[3].pane = pane(Frame::Grate, {0, 1, 0}, false);
+    below.assign(7, {});
+    vertical::apply_through(7, 1, below, {{holes}, {}}, [&](int) { return upper; });
+    const auto down = solve(7, 1, below, {}, &patches);
+    CHECK(down[3].g > down[3].r);
+    CHECK(!patches.empty() && patches[3].frame == Frame::Grate && patches[3].strength > 0);
+    CHECK(below[3].pane.frame == Frame::None);
+    below.assign(7, {});
+    below[3].emitter = torch(4);
+    vertical::apply_through(7, 1, below, {{holes}, {}}, [&](int) { return upper; });
+    CHECK(below[3].emitter == torch(4) && below[3].floor == Floor::Solid);
+    c[2].hidden = true;
+    const auto blocked = solve(7, 1, c, {}, &patches);
+    CHECK(patches.empty() && blocked[3] == Rgb{});
+    const auto hidden = glow::build(7, 1, c, 0, 0);
+    c[2].pane = {};
+    CHECK(hidden == glow::build(7, 1, c, 0, 0));
+    c[2].hidden = false;
+    const auto plain = solve(7, 1, c, {});
+    c[2].pane = {Frame::Bars};
+    CHECK(plain == solve(7, 1, c, {}, &patches));
+    CHECK(!patches.empty());
+}
+
 int main() {
+    window_light();
     const auto view = overlay::clip(-3, 12, 4, 70, 50, 3, 5, 50, 60, 10, -8, 68);
     CHECK(view.w == 48 && view.h == 45 && view.world_z == 4);
     CHECK(view.world_x == 0 && view.world_y == 17 && view.tile_px == 17);
