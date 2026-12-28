@@ -4,9 +4,11 @@
 #include "sky.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string_view>
+#include <vector>
 
 namespace gameplay {
 
@@ -15,6 +17,7 @@ using sky::TICKS_PER_YEAR;
 constexpr int DEFAULT_BURN_DAYS = 7;
 constexpr int DARK_VISION = 10000;
 constexpr float DARK_LIMIT = 0.35f;
+constexpr int DWARF_RADIUS = 4;
 
 inline std::int64_t game_tick(int year, int year_tick) {
     return static_cast<std::int64_t>(year) * TICKS_PER_YEAR + year_tick;
@@ -35,12 +38,17 @@ inline BurnPhase burn_phase(std::int64_t now, std::int64_t last_lit, int days,
 using fixtures::wall_offset;
 
 inline bool is_torch(fixtures::Kind kind) {
-    return fixtures::emitter(kind).source == light::Source::Torch;
+    return kind != fixtures::CAMPFIRE && fixtures::emitter(kind).source == light::Source::Torch;
 }
 
 inline bool visitor_eligible(bool visiting, bool sentient, bool citizen, bool hostile,
                              bool dwarf, int low_light_vision) {
     return visiting && sentient && !citizen && !hostile && !dwarf && low_light_vision < DARK_VISION;
+}
+
+inline bool dwarf_eligible(bool citizen, bool animal, bool hostile,
+                           bool caged, bool chained, bool projectile) {
+    return citizen && !animal && !hostile && !caged && !chained && !projectile;
 }
 
 inline bool visitor_location(bool outside, bool subterranean, bool night) {
@@ -97,6 +105,55 @@ inline light::Emitter workshop_light(bool magma) {
 }
 
 inline light::Emitter visitor_light() { return light::torch(5); }
+
+inline light::Emitter dwarf_light() {
+    return {{0.58f, 0.43f, 0.22f}, DWARF_RADIUS, light::Source::Dwarf};
+}
+
+struct UnitLight {
+    std::size_t index = 0;
+    bool outside = false;
+    bool operator==(const UnitLight &o) const {
+        return index == o.index && outside == o.outside;
+    }
+};
+
+// Adds dim warm lights for fort citizens in darkness to a snapshot's cells and
+// solved tile lighting. direct_at(index) returns the baseline direct light
+// (without ambient or other dwarves) at that cell. Duplicate tiles are skipped.
+template <typename DirectAt>
+inline std::size_t apply_dwarf_lights(int w, int h, std::vector<light::Cell> &cells,
+                                      std::vector<light::Rgb> &out,
+                                      const std::vector<UnitLight> &dwarves,
+                                      const DirectAt &direct_at) {
+    if (dwarves.empty() || w <= 0 || h <= 0)
+        return 0;
+    const auto lamp = dwarf_light();
+    std::vector<std::size_t> lit;
+    lit.reserve(dwarves.size());
+    for (const auto &dwarf : dwarves) {
+        if (dwarf.index >= cells.size())
+            continue;
+        auto &cell = cells[dwarf.index];
+        if (cell.hidden || cell.opaque || cell.emitter.radius >= lamp.radius)
+            continue;
+        if (!visitor_needs_light(dwarf.outside, direct_at(dwarf.index)))
+            continue;
+        cell.emitter = lamp;
+        light::detail::brighten(out[dwarf.index], cell.pane.frame == light::Frame::None ?
+                                lamp.color : cell.pane.filter(lamp.color), cell.transmission);
+        lit.push_back(dwarf.index);
+    }
+    if (lit.empty())
+        return 0;
+    const light::detail::Grid g{w, h, cells};
+    for (const std::size_t idx : lit) {
+        const int x = static_cast<int>(idx % w);
+        const int y = static_cast<int>(idx / w);
+        light::detail::spread<true>(g, out, x, y, lamp, false, nullptr, nullptr);
+    }
+    return lit.size();
+}
 
 enum class Cloud { None, Smoke, Steam, Mist, Dust };
 

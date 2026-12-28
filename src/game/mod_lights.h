@@ -10,7 +10,7 @@
 
 namespace mod_lights {
 
-constexpr int MAX_RADIUS = 16; // as large as our own largest light
+constexpr int MAX_RADIUS = 16; // a chandelier at the panel's largest size
 constexpr int MAX_STRENGTH = 150;
 constexpr std::size_t MAX_LIGHTS = 4096; // per mod
 

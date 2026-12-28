@@ -165,18 +165,20 @@ void settings_compatibility() {
     CHECK(settings::load(path, old) && old.shadows && old.moon);
     CHECK(!old.enabled && !old.glow && old.backend == settings::GlowBackend::Sdl);
     CHECK(old.ambient == 52 && old.bounce == 0 && old.night == 60 && old.burnout == 14);
-    CHECK(!old.daynight && old.daylength == 2.125 && old.visitors && !old.fungi);
+    CHECK(!old.daynight && old.daylength == 2.125 && old.visitors && !old.dwarves && !old.fungi);
     CHECK(!old.rain_always && !settings::find_switch(old, "rain_always"));
     CHECK(!old.fog_always && !settings::find_switch(old, "fog_always"));
     CHECK(!old.rain && !old.clouds && !old.fog && !old.fireflies && !old.water);
     CHECK(settings::find_switch(old, "shadows") == &old.shadows);
     CHECK(settings::find_switch(old, "moon") == &old.moon);
+    CHECK(settings::find_switch(old, "dwarves") == &old.dwarves);
     CHECK(!settings::find_switch(old, "enabled") && !settings::find_switch(old, "glow"));
     CHECK(old.glass && settings::find_switch(old, "glass") == &old.glass);
     old.glass = false;
     CHECK(old.glows && settings::find_switch(old, "glows") == &old.glows);
     old.glows = false;
     old.shadows = false;
+    old.dwarves = true;
     settings::Values loaded;
     CHECK(settings::save(path, old) && settings::load(path, loaded));
     for (auto entry : settings::switches)
@@ -187,9 +189,9 @@ void settings_compatibility() {
     legacy.rain = legacy.fog = false;
     CHECK(settings::load(path, legacy) && legacy.rain && !legacy.rain_always);
     CHECK(legacy.fog && !legacy.fog_always);
-    std::ofstream(path) << "shadows 2\nmoon 2\nambient 101\nnight -1\nbounce 55x\ndaylength 0\nwater 0 extra\n";
+    std::ofstream(path) << "shadows 2\nmoon 2\ndwarves 2\nambient 101\nnight -1\nbounce 55x\ndaylength 0\nwater 0 extra\n";
     settings::Values defaults;
-    CHECK(settings::load(path, defaults) && defaults.shadows && defaults.moon && defaults.water);
+    CHECK(settings::load(path, defaults) && defaults.shadows && defaults.moon && !defaults.dwarves && defaults.water);
     CHECK(defaults.night == 38 && defaults.ambient == 25 && defaults.bounce == 50);
     CHECK(defaults.daylength == sky::DEFAULT_CYCLE_DAYS);
     std::filesystem::remove(path);

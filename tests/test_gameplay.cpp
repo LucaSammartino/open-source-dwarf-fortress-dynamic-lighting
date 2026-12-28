@@ -138,12 +138,22 @@ void test_controls() {
     check(e.radius == 12 && e.dx == -WALL_OFFSET && near(e.color.r,1.5f) &&
           near(e.color.g,RED.g*1.5f), "Size and intensity preserve direction");
     check(defaults(CHANDELIER).colour == Colour::Amber && defaults(IRON_CHANDELIER).colour == Colour::Amber &&
-          defaults(STAND).colour == Colour::Amber && !needs_bar(Colour::Green, defaults(CHANDELIER).colour),
-          "Torches and chandeliers all start amber, and resetting to amber is free");
+          defaults(STAND).colour == Colour::Amber && defaults(CAMPFIRE).colour == Colour::Amber &&
+          defaults(LANTERN).colour == Colour::Amber && !needs_bar(Colour::Green, defaults(CHANDELIER).colour) &&
+          !needs_bar(Colour::Green, defaults(CAMPFIRE).colour) && !needs_bar(Colour::Blue, defaults(LANTERN).colour),
+          "Torches, chandeliers, campfires and lanterns start amber, and resetting to amber is free");
     e = adjusted(CHANDELIER, *high);
     auto lamp = glow::build(1,1,cells,0,0).lights.at(0);
     check(lamp.candle && lamp.radius == 16 && near(lamp.intensity,0.9f) &&
           near(glow::animate(lamp,0).g,RED.g), "Tint chandelier without changing its animation");
+    e = adjusted(CAMPFIRE, *high);
+    lamp = glow::build(1,1,cells,0,0).lights.at(0);
+    check(lamp.fire && !lamp.candle && lamp.radius == 18 && near(lamp.intensity,1.125f) &&
+          near(glow::animate(lamp,0).r,RED.r), "Recolour and resize campfire while keeping flicker");
+    e = adjusted(LANTERN, *high);
+    lamp = glow::build(1,1,cells,0,0).lights.at(0);
+    check(lamp.candle && !lamp.fire && lamp.radius == 16 && near(lamp.intensity,0.9f) &&
+          near(glow::animate(lamp,0).g,RED.g), "Recolour and resize lantern while keeping steady glow");
     e = adjusted(STAND, {true,50,50,Colour::Amber});
     lamp = glow::build(1,1,cells,0,0).lights.at(0);
     check(lamp.radius == 4 && near(lamp.intensity,0.375f) && near(lamp.tint.g,0.66f),
@@ -214,13 +224,18 @@ void test_visitors_and_walls() {
                   near(glow.dy, wall.dy * fixtures::WALL_OFFSET), "Glow follows colour and mount");
         }
     }
-    check(!is_torch(fixtures::IRON_CHANDELIER) && !is_torch(fixtures::KINDS),
-          "Chandeliers and unrelated buildings do not consume fuel");
+    check(!is_torch(fixtures::IRON_CHANDELIER) && !is_torch(fixtures::CAMPFIRE) &&
+          !is_torch(fixtures::LANTERN) && !is_torch(fixtures::KINDS),
+          "Chandeliers, campfires, lanterns and unrelated buildings do not consume fuel");
     const auto stand = wall_offset(fixtures::STAND);
     const auto chandelier = wall_offset(fixtures::CHANDELIER);
-    check(stand.dx == 0 && stand.dy == 0 && chandelier.dx == 0 && chandelier.dy == 0,
-          "Standing and hanging fixtures have no wall requirement");
-    check(is_torch(fixtures::STAND) && is_torch(fixtures::WALL_W) && !is_torch(fixtures::CHANDELIER),
+    const auto campfire = wall_offset(fixtures::CAMPFIRE);
+    const auto lantern = wall_offset(fixtures::LANTERN);
+    check(stand.dx == 0 && stand.dy == 0 && chandelier.dx == 0 && chandelier.dy == 0 &&
+          campfire.dx == 0 && campfire.dy == 0 && lantern.dx == 0 && lantern.dy == 0,
+          "Standing, hanging, campfire and lantern fixtures have no wall requirement");
+    check(is_torch(fixtures::STAND) && is_torch(fixtures::WALL_W) && !is_torch(fixtures::CHANDELIER) &&
+          !is_torch(fixtures::CAMPFIRE) && !is_torch(fixtures::LANTERN),
           "Only standing and wall torches burn out");
 }
 
@@ -249,6 +264,73 @@ void test_emitters() {
           "Magma workshops glow more strongly and remain in the light margin");
     check(visitor_light().source == light::Source::Torch && visitor_light().radius < light::STAND_TORCH_RADIUS,
           "A carried torch uses the torch glow and has a shorter reach");
+    const auto citizen = dwarf_light();
+    check(citizen.source == light::Source::Dwarf && citizen.radius == DWARF_RADIUS &&
+              citizen.radius < visitor_light().radius && citizen.color.r < visitor_light().color.r &&
+              citizen.color.r > citizen.color.g && citizen.color.g > citizen.color.b && citizen.color.b > 0,
+          "Citizen light is smaller, dimmer and warm");
+}
+
+void test_dwarves() {
+    using namespace gameplay;
+    check(dwarf_eligible(true, false, false, false, false, false), "Sane fort citizen qualifies");
+    check(!dwarf_eligible(false, false, false, false, false, false), "Non-citizens do not qualify");
+    check(!dwarf_eligible(true, true, false, false, false, false), "Animals do not qualify");
+    check(!dwarf_eligible(true, false, true, false, false, false), "Hostile units do not qualify");
+    check(!dwarf_eligible(true, false, false, true, false, false), "Caged units do not qualify");
+    check(!dwarf_eligible(true, false, false, false, true, false), "Chained units do not qualify");
+    check(!dwarf_eligible(true, false, false, false, false, true), "Projectiles do not qualify");
+
+    const int w = 24, h = 5;
+    std::vector<light::Cell> cells(w * h);
+    cells[2 * w + 2].emitter = fixtures::emitter(fixtures::STAND); // lit area on the left
+    cells[2 * w + 12].emitter = visitor_light(); // visitor torch in the middle
+    cells[2 * w + 22].hidden = true;
+    cells[2 * w + 23].opaque = true;
+    cells[4 * w + 20].sky = true;
+    cells[4 * w + 20].sky_color = {0.25f, 0.31f, 0.38f}; // night moonlight >= DARK_LIMIT
+    cells[4 * w + 20].sky_spill = sky::spill_daylight(cells[4 * w + 20].sky_color);
+
+    const auto direct = light::solve(w, h, cells, light::Rgb{});
+    const light::Rgb ambient = light::ambient_color(0.25f);
+    std::vector<light::Rgb> out = light::solve(w, h, cells, ambient);
+
+    // Duplicate dwarves on one dark tile (18, 2), a neighbour (19, 2), one near a
+    // fixture (4, 2), one on a visitor's tile (12, 2), one next to the visitor (14, 2),
+    // one on hidden/opaque tiles, and one outdoors at night (20, 4).
+    std::vector<UnitLight> dwarves{
+        {2 * w + 4, false},
+        {2 * w + 12, false},
+        {2 * w + 14, false},
+        {2 * w + 18, false},
+        {2 * w + 18, false},
+        {2 * w + 18, false},
+        {2 * w + 19, false},
+        {2 * w + 22, false},
+        {2 * w + 23, false},
+        {4 * w + 20, true},
+    };
+    const std::size_t placed = apply_dwarf_lights(w, h, cells, out, dwarves,
+                                                  [&](std::size_t i) { return direct[i]; });
+    check(placed == 3, "Only dark unique open tiles and outdoor-night tiles are lit");
+    check(cells[2 * w + 4].emitter.radius == 0, "Fixture light keeps nearby citizen unlit");
+    check(cells[2 * w + 12].emitter == visitor_light(), "Visitor torch wins on a shared tile");
+    check(cells[2 * w + 14].emitter.radius == 0, "Visitor torch light keeps nearby citizen unlit");
+    check(cells[2 * w + 18].emitter == dwarf_light() && cells[2 * w + 19].emitter == dwarf_light(),
+          "Adjacent citizens in darkness both stay lit");
+    check(near(out[2 * w + 18].r, dwarf_light().color.r) &&
+              near(out[2 * w + 19].r, dwarf_light().color.r),
+          "Crowded citizens do not wash out above the dim warm colour");
+    check(cells[2 * w + 22].emitter.radius == 0 && cells[2 * w + 23].emitter.radius == 0,
+          "Hidden and opaque tiles are skipped");
+    check(cells[4 * w + 20].emitter == dwarf_light() && out[4 * w + 20].r > 0.5f,
+          "Outdoor night citizen gets warm light over moonlight");
+    // Radius is 4: reaches 4 tiles (18 - 4 = 14 already lit by visitor; check up to y=0, d=2, and x=18, d=4).
+    std::vector<light::Cell> lone(11);
+    std::vector<light::Rgb> lone_direct(11), lone_out(11, light::Rgb{});
+    apply_dwarf_lights(11, 1, lone, lone_out, {{0, false}}, [&](std::size_t i) { return lone_direct[i]; });
+    check(lone_out[DWARF_RADIUS].r > 0.0f && lone_out[DWARF_RADIUS + 1].r == 0.0f,
+          "Citizen light stops at its radius");
 }
 
 void test_media() {
@@ -365,6 +447,7 @@ int main() {
     test_clock_and_burnout();
     test_visitors_and_walls();
     test_emitters();
+    test_dwarves();
     test_media();
     test_permissions();
     test_mod_lights();

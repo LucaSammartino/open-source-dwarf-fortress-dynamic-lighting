@@ -18,6 +18,12 @@ inline std::uint32_t tint(std::uint32_t pixel, fixtures::Colour colour) {
     return (pixel&0xff000000u) | (c[0]*value/255) | ((c[1]*value/255)<<8) |
            ((c[2]*value/255)<<16);
 }
+// Only standing and wall torches swap viewport textures for colour designs.
+inline bool swaps_texture(fixtures::Kind kind) {
+    return kind != fixtures::KINDS &&
+           kind != fixtures::CHANDELIER && kind != fixtures::IRON_CHANDELIER &&
+           kind != fixtures::CAMPFIRE && kind != fixtures::LANTERN;
+}
 // Shared variants across materials: standing, north, south, east, west.
 inline int direction(fixtures::Kind kind) {
     const auto w=fixtures::wall_offset(kind);

@@ -16,8 +16,8 @@ struct Rgb {
 
 // Natural: magma and fire, which fill their tile. Torch and Candle are fixtures,
 // point lights standing on a tile. Shaft is light arriving through an opening
-// from another level (vertical.h).
-enum class Source { Natural, Torch, Candle, Shaft, TintedCandle, FilteredShaft, FilteredMagma };
+// from another level (vertical.h). Dwarf is a dim warm light on a citizen.
+enum class Source { Natural, Torch, Candle, Shaft, TintedCandle, FilteredShaft, FilteredMagma, Dwarf };
 
 inline bool filtered(Source source) {
     return source == Source::FilteredShaft || source == Source::FilteredMagma;
@@ -41,7 +41,7 @@ struct Emitter {
 constexpr int SKY_RADIUS = 6;
 constexpr int MAGMA_RADIUS = 7;
 constexpr int FIRE_RADIUS = 8;
-constexpr int MAX_RADIUS = 8;
+constexpr int MAX_RADIUS = 9;
 
 inline Emitter daylight() { return {{1.0f, 1.0f, 0.96f}, SKY_RADIUS}; }
 
@@ -161,9 +161,12 @@ inline Emitter magma(int depth = 0) {
 }
 
 constexpr Rgb AMBER{1.0f, 0.76f, 0.40f};
+constexpr Rgb CAMPFIRE_AMBER{1.0f, 0.64f, 0.24f};
 constexpr int STAND_TORCH_RADIUS = 7;
 constexpr int WALL_TORCH_RADIUS = 6;
 constexpr int CHANDELIER_RADIUS = 8;
+constexpr int CAMPFIRE_RADIUS = 9;
+constexpr int LANTERN_RADIUS = 8;
 
 // (dx, dy) points towards the wall a torch hangs on; zero for a standing torch.
 inline Emitter torch(int radius, float dx = 0, float dy = 0) {

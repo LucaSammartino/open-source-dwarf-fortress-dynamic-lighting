@@ -18,7 +18,7 @@ local overlay_json = config .. '/overlay.json'
 local save_file = 'data/save/region1/world.sav'
 
 local ICONS = {'LIGHTING', 'STAND_TORCH', 'COPPER_TORCH', 'IRON_TORCH', 'TIN_TORCH',
-               'CHANDELIER', 'IRON_CHANDELIER'}
+               'CHANDELIER', 'IRON_CHANDELIER', 'CAMPFIRE', 'LANTERN'}
 for _, prefix in ipairs{'', 'COPPER_', 'IRON_', 'TIN_'} do
     for _, side in ipairs{'N', 'S', 'E', 'W'} do
         table.insert(ICONS, prefix .. 'WALL_TORCH_' .. side)

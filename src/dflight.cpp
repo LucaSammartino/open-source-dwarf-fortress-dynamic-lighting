@@ -1122,7 +1122,7 @@ void apply_settings(const settings::Values &values) {
     bounce_percent = config.bounce;
     glow_backend = config.backend;
     glow_on = config.glow;
-    gameplay::set_options({config.visitors, config.burnout});
+    gameplay::set_options({config.visitors, config.dwarves, config.burnout});
     invalidate_lighting();
 }
 
@@ -1367,10 +1367,11 @@ command_result dflight(color_ostream &out, std::vector<std::string> &params) {
               time_override ? fmt::format("{}", *time_override) : "auto",
               weather_override ? sky::weather_name(weather_override->kind) : "auto");
     out.print("glass {}\n", config.glass ? "on" : "off");
-    out.print("day/night {}, cycle {} game days, visitors {}, burnout {} game days (0 off)\n",
+    out.print("day/night {}, cycle {} game days, visitors {}, dwarves {}, burnout {} game days (0 off)\n",
               config.daynight ? "on" : "off",
               sky::cycle_length(World::isAdventureMode(), config.daylength),
               config.visitors ? "on" : "off",
+              config.dwarves ? "on" : "off",
               config.burnout);
     const auto effect_status = [](bool enabled, bool ready, bool always = true) {
         return !enabled ? "off" : !ready ? "unavailable" : always ? "on" : "auto";
@@ -1601,9 +1602,10 @@ DFhackCExport command_result plugin_init(color_ostream &out, std::vector<PluginC
         "dflight night <0-100>; dflight moon <on|off>; dflight fungi <on|off>; dflight glows <on|off>; dflight test; dflight glow [auto|d3d9|sdl|on|off]; dflight bounce <0-100>; "
         "dflight daynight <on|off>; dflight shadows <on|off>; dflight daylength <game days>; dflight time <0-1|auto>; dflight moonphase <0-27|auto>; "
         "dflight weather <clear|cloudy|rain|snow|fog|auto>; dflight glass <on|off>; dflight visitors <on|off>; "
+        "dflight dwarves <on|off>; "
         "dflight <rain|fog> <on|off|auto>; dflight <clouds|fireflies|water> <on|off>; "
         "dflight burnout <on|off|days>; dflight fixtures; "
-        "dflight testlight <stand|copper|iron|tin|[copper_|iron_|tin_]wall_{n,s,e,w}|chandelier|iron_chandelier> <x> <y> <z>; "
+        "dflight testlight <stand|copper|iron|tin|[copper_|iron_|tin_]wall_{n,s,e,w}|chandelier|iron_chandelier|campfire|lantern> <x> <y> <z>; "
         "dflight testlight clear; dflight uninstall [lights]",
         dflight));
     const auto path =

@@ -18,7 +18,7 @@ foreach ($version in 'old','new') {
     if ((Get-Content "$out\plugin\win64\dflight.plug.dll") -ne $version -or
         (Get-Content "$out\plugin\manifest.txt") -ne 'dfhack=53.18-r1' -or
         (Get-FileHash "$out\info.txt").Hash -ne $before -or
-        @(Get-ChildItem "$out\plugin\data\icons\*.png").Count -ne 23 -or
+        @(Get-ChildItem "$out\plugin\data\icons\*.png").Count -ne 25 -or
         !(Test-Path "$out\scripts_modinstalled\dflight-install.lua") -or
         !(Test-Path "$out\scripts_modinstalled\gui\dflight.lua") -or
         !(Test-Path "$out\plugin\dflight-uninstall.lua") -or

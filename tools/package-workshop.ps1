@@ -49,7 +49,7 @@ if ($LinuxPlugin) {
     Copy-Item -LiteralPath $LinuxPlugin -Destination "$out\plugin\linux64\dflight.plug.so"
 }
 Copy-Item "$repo\data\chandelier.png" "$out\plugin\data"
-$icons = 'LIGHTING','STAND_TORCH','COPPER_TORCH','IRON_TORCH','TIN_TORCH','CHANDELIER','IRON_CHANDELIER'
+$icons = 'LIGHTING','STAND_TORCH','COPPER_TORCH','IRON_TORCH','TIN_TORCH','CHANDELIER','IRON_CHANDELIER','CAMPFIRE','LANTERN'
 foreach ($prefix in '','COPPER_','IRON_','TIN_') {
     foreach ($side in 'N','S','E','W') {
         $icons += "${prefix}WALL_TORCH_$side"

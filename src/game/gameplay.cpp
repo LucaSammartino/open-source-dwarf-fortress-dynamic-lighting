@@ -36,6 +36,7 @@
 
 #include <optional>
 #include <string>
+#include <unordered_set>
 
 namespace gameplay {
 namespace {
@@ -611,9 +612,10 @@ Sources::Sources(int x0, int y0, int w, int h, int min_z, int max_z, bool night,
     auto *world = df::global::world;
     if (!world || !Maps::IsValid())
         return;
-    const bool fortress = (config.visitor_torches || config.burnout_days > 0) &&
+    const bool fortress = (config.visitor_torches || config.dwarf_lights || config.burnout_days > 0) &&
                           World::isFortressMode() && World::IsSiteLoaded();
     const bool visitors = config.visitor_torches && fortress;
+    const bool dwarves = config.dwarf_lights && fortress;
     const int site_id = visitors ? World::GetCurrentSiteId() : -1;
     if (config.burnout_days > 0 && fortress && load_site())
         if (const auto now = read_clock())
@@ -694,6 +696,9 @@ Sources::Sources(int x0, int y0, int w, int h, int min_z, int max_z, bool night,
     for (auto *shop : world->buildings.other.WORKSHOP_CUSTOM)
         custom(shop, shop ? shop->custom_type : -1);
 
+    const int inner_x0 = x0 + pad, inner_y0 = y0 + pad;
+    const int inner_w = w - 2 * pad, inner_h = h - 2 * pad;
+    std::unordered_set<std::size_t> seen_dwarves;
     std::optional<bool> spare;
     const auto *plot = df::global::plotinfo;
     const auto *fort_civ = visitors && plot ? df::historical_entity::find(plot->civ_id) : nullptr;
@@ -723,11 +728,35 @@ Sources::Sources(int x0, int y0, int w, int h, int min_z, int max_z, bool night,
         else if (raw && caste)
             creature_source(pos, *raw, *caste, unit);
 
-        if (!visitors || (spare && !*spare) || !raw || !caste || unit->flags1.bits.caged ||
-            unit->flags1.bits.chained || unit->flags1.bits.projectile || !visitor_role(unit, site_id))
+        if ((!visitors && !dwarves) || !raw || !caste || unit->flags1.bits.caged ||
+            unit->flags1.bits.chained || unit->flags1.bits.projectile)
             continue;
-        const auto *des = Maps::getTileDesignation(pos);
-        if (!des || des->bits.hidden || !visitor_location(des->bits.outside, des->bits.subterranean, night))
+        const df::tile_designation *des = nullptr;
+        const auto tile_designation = [&] {
+            if (!des)
+                des = Maps::getTileDesignation(pos);
+            return des;
+        };
+        if (dwarves && pos.z == viewed_z && inner_w > 0 && inner_h > 0 &&
+            pos.x >= inner_x0 && pos.x - inner_x0 < inner_w &&
+            pos.y >= inner_y0 && pos.y - inner_y0 < inner_h) {
+            const std::size_t cell_idx =
+                static_cast<std::size_t>(pos.y - inner_y0) * inner_w + (pos.x - inner_x0);
+            if (!seen_dwarves.count(cell_idx)) {
+                const auto *tile = tile_designation();
+                if (tile && !tile->bits.hidden &&
+                    visitor_location(tile->bits.outside, tile->bits.subterranean, night) &&
+                    dwarf_eligible(Units::isCitizen(unit), Units::isAnimal(unit),
+                                   Units::isDanger(unit), false, false, false)) {
+                    seen_dwarves.insert(cell_idx);
+                    dwarves_.push_back({cell_idx, static_cast<bool>(tile->bits.outside)});
+                }
+            }
+        }
+        if (!visitors || (spare && !*spare) || !visitor_role(unit, site_id))
+            continue;
+        const auto *tile = tile_designation();
+        if (!tile || tile->bits.hidden || !visitor_location(tile->bits.outside, tile->bits.subterranean, night))
             continue;
         if (!fort_slots)
             fort_slots = fort_reaction_slots(*world);
@@ -743,7 +772,7 @@ Sources::Sources(int x0, int y0, int w, int h, int min_z, int max_z, bool night,
             spare = has_spare_torch();
         if (*spare) {
             auto &level = levels_[pos.z];
-            const bool outside = des->bits.outside;
+            const bool outside = tile->bits.outside;
             level.visitors.push_back({index(pos.x, pos.y), outside});
             level.has_underground_visitors |= !outside;
             has_visitors_ = true;

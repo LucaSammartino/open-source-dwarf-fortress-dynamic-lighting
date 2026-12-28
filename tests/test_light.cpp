@@ -286,6 +286,10 @@ void fixture_names() {
     CHECK(fixtures::emitter(fixtures::STAND).radius == 7);
     CHECK(fixtures::emitter(fixtures::WALL_N).radius == 6);
     CHECK(fixtures::emitter(fixtures::CHANDELIER).radius == 8);
+    CHECK(fixtures::emitter(fixtures::CAMPFIRE).radius == 9);
+    CHECK(fixtures::emitter(fixtures::LANTERN).radius == 8);
+    CHECK(fixtures::from_command("campfire") == fixtures::CAMPFIRE);
+    CHECK(fixtures::from_command("lantern") == fixtures::LANTERN);
     CHECK(fixtures::emitter(fixtures::WALL_N).dy < 0);
     CHECK(fixtures::emitter(fixtures::WALL_S).dy > 0);
     CHECK(fixtures::emitter(fixtures::WALL_E).dx > 0);
@@ -345,6 +349,29 @@ void fixture_lights() {
         }
     }
     CHECK(fixtures::emitter(fixtures::IRON_CHANDELIER) == light::chandelier());
+
+    // Campfire: warm orange-amber flickering light, radius 9.
+    // Lantern: steady amber light, radius 8.
+    {
+        std::vector<light::Cell> grid(9);
+        grid[4].emitter = fixtures::emitter(fixtures::CAMPFIRE);
+        const auto cf_scene = glow::build(3, 3, grid, 12, 14);
+        CHECK(cf_scene.lights.size() == 1);
+        const auto &cf = cf_scene.lights.front();
+        CHECK(cf.fire && !cf.candle && cf.fixture && cf.radius == 9.0f);
+        CHECK(cf.tint.r > cf.tint.g && cf.tint.g > cf.tint.b && cf.tint.g < light::AMBER.g);
+        grid[4].emitter = fixtures::emitter(fixtures::LANTERN);
+        const auto ln_scene = glow::build(3, 3, grid, 12, 14);
+        CHECK(ln_scene.lights.size() == 1);
+        const auto &ln = ln_scene.lights.front();
+        CHECK(ln.candle && !ln.fire && ln.fixture && ln.radius == 8.0f);
+        CHECK(ln.tint.r > ln.tint.g && ln.tint.g > ln.tint.b);
+        for (float t : {0.0f, 0.2f, 1.3f, 7.7f}) {
+            const auto f = glow::animate(ln, t);
+            CHECK(std::fabs(f.intensity / ln.intensity - 1.0f) <= glow::CANDLE_FLICKER + 0.0001f);
+            CHECK(f.x == ln.x && f.y == ln.y && f.radius == ln.radius);
+        }
+    }
 
     // Neighbouring fixtures stay separate lights, at their own places.
     std::vector<light::Cell> cells(5 * 3);
@@ -847,6 +874,56 @@ void fungus_glow() {
     CHECK(std::find(chosen.begin(), chosen.end(), 0) == chosen.end());
 }
 
+void dwarf_glow() {
+    const light::Emitter dwarf{{0.58f, 0.43f, 0.22f}, 4, light::Source::Dwarf};
+
+    // Single citizen: centered, steady, dim, non-fixture, no surface shine.
+    std::vector<light::Cell> single(9);
+    single[4].emitter = dwarf;
+    const auto one = glow::build(3, 3, single, 10, 20);
+    CHECK(one.lights.size() == 1 && !one.animated());
+    if (one.lights.size() == 1) {
+        const auto &l = one.lights[0];
+        CHECK(l.x == 1.5f && l.y == 1.5f && l.radius == 4.0f && l.steady && l.fire && !l.fixture);
+        CHECK(l.intensity > 0.1f && l.intensity < 0.3f);
+    }
+    for (const std::uint32_t texel : one.texels)
+        CHECK((texel >> 24) == 0);
+
+    // Two citizens in the same 3x3 open square (even with an empty tile between them)
+    // merge into one steady glow light with no intensity inflation.
+    std::vector<light::Cell> pair(9);
+    pair[0].emitter = pair[2].emitter = dwarf;
+    const auto merged = glow::build(3, 3, pair, 0, 0);
+    CHECK(merged.lights.size() == 1 && merged.lights[0].x == 1.5f && merged.lights[0].y == 0.5f);
+    CHECK(merged.lights[0].intensity == one.lights[0].intensity);
+
+    // A wall or diagonal wall pair inside a 3x3 square keeps citizens on opposite sides separate.
+    std::vector<light::Cell> walled(9);
+    walled[0].emitter = walled[2].emitter = dwarf;
+    walled[1].opaque = walled[4].opaque = walled[7].opaque = true;
+    CHECK(glow::build(3, 3, walled, 0, 0).lights.size() == 2);
+
+    std::vector<light::Cell> diag(9);
+    diag[0].emitter = diag[4].emitter = dwarf;
+    diag[1].opaque = diag[3].opaque = true;
+    CHECK(glow::build(3, 3, diag, 0, 0).lights.size() == 2);
+
+    // Crowded 20x10 hall with 200 citizens clusters cleanly and never crowds out a fixture.
+    const int w = 24, h = 14;
+    std::vector<light::Cell> hall(w * h);
+    for (int y = 2; y < 12; ++y)
+        for (int x = 2; x < 22; ++x)
+            hall[y * w + x].emitter = dwarf;
+    const auto crowded = glow::build(w, h, hall, 0, 0);
+    CHECK(!crowded.animated() && crowded.lights.size() <= 32);
+    for (int y = 0; y < h; y += glow::REGION)
+        for (int x = 0; x < w; x += glow::REGION)
+            CHECK(glow::lights_for(crowded.lights, float(x), float(y),
+                                   float(x + glow::REGION), float(y + glow::REGION)).size() <
+                  size_t(glow::MAX_LIGHTS));
+}
+
 } // namespace
 
 void window_light() {
@@ -924,6 +1001,7 @@ int main() {
     CHECK(overlay::clip(0, 0, 0, 5, 5, 6, 0, 7, 4, 0, 0, 128).w == 0);
     CHECK(overlay::clip(0, 0, 0, 5, 5, -2, -2, 0, 0, 0, 0, 128).h == 1);
     fungus_glow();
+    dwarf_glow();
     flicker_bounds();
     contact_shading();
     tone_and_dither();

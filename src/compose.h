@@ -6,6 +6,7 @@
 #include "bounce.h"
 #include "clouds.h"
 #include "fungi.h"
+#include "gameplay_logic.h"
 #include "glow.h"
 #include "glows.h"
 #include "light.h"
@@ -101,6 +102,7 @@ struct Job {
     std::vector<water::Cell> water_cells; // or empty
     std::vector<glows::Tile> faint;
     std::vector<fungi::Tile> fungus;      // or empty
+    std::vector<gameplay::UnitLight> dwarves; // viewed-level fort citizens, or empty
 };
 
 // Kept between jobs by whoever runs them, to avoid solving the same thing again.
@@ -260,7 +262,21 @@ inline std::shared_ptr<Snapshot> run(Job &job, Cache &cache) {
     if (!job.glowing || job.bounce_strength <= 0) {
         cache.bounce = {};
         std::vector<light::Projection> patches;
-        s->light = light::solve(s->w, s->h, inner, job.ambient, &patches);
+        if (job.dwarves.empty()) {
+            s->light = light::solve(s->w, s->h, inner, job.ambient, &patches);
+        } else {
+            const auto direct = light::solve(s->w, s->h, inner, light::Rgb{}, &patches);
+            s->light.resize(inner.size());
+            const light::Rgb &ambient = job.ambient;
+            for (std::size_t i = 0; i < inner.size(); ++i) {
+                const light::Rgb &d = direct[i];
+                s->light[i] = inner[i].sky ? d :
+                    light::Rgb{std::max(d.r, ambient.r), std::max(d.g, ambient.g),
+                               std::max(d.b, ambient.b)};
+            }
+            gameplay::apply_dwarf_lights(s->w, s->h, inner, s->light, job.dwarves,
+                                         [&](std::size_t i) { return direct[i]; });
+        }
         collect(patches, 0);
         s->outside = outside_light(inner, job.ambient);
         fill_rock(*s, inner);
@@ -293,6 +309,11 @@ inline std::shared_ptr<Snapshot> run(Job &job, Cache &cache) {
                 light::Rgb{std::max(d.r, ambient.r), std::max(d.g, ambient.g),
                            std::max(d.b, ambient.b)};
         }
+    gameplay::apply_dwarf_lights(s->w, s->h, inner, s->light, job.dwarves,
+        [&](std::size_t i) {
+            return bounced.direct[(static_cast<int>(i) / s->w + pad) * aw +
+                                  static_cast<int>(i) % s->w + pad];
+        });
     collect(bounced.patches, pad);
     s->outside = outside_light(inner, job.ambient);
     fill_rock(*s, inner);
