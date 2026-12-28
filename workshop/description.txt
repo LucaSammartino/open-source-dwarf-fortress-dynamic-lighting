@@ -4,6 +4,19 @@ Torchlight, magma glow and soft shadows, day and night, weather, water and glowi
 
 [b]Day and night:[/b] in fortress mode a full cycle takes about 1.4 real minutes at 100 FPS (2.8 at 50 FPS). For longer days and other settings type [i]gui/dflight[/i] in DFHack (35 days is about 7 minutes).
 
+[b]New in 0.19:[/b]
+[list]
+[*]Every playable civilisation can make and build the torches and chandeliers, including ones added by other mods. The world still has to be made with this mod.
+[*]Workshops and furnaces from other mods glow while they burn something.
+[*]With Rain Visuals or Detailed Weather, our rain, snow and fog pause while that mod draws its own, so nothing is doubled. To see both, set them to On in [i]gui/dflight[/i].
+[*]It can be used together with Masterfork Overhaul.
+[*]Candles from Candlelight for Dynamic Lighting stay lit when the plugin is reloaded.
+[*]Fixed: the glow stayed off after minimising the game, and a bright line showed at cave and building entrances by day.
+[*]Softer light: floors are a little darker along walls, and fades are smoother.
+[*]Mod authors can add their own lights, see the guide on GitHub.
+[/list]
+Your settings, saves and lights carry over, and no new world is needed for these changes.
+
 [b]New in 0.18:[/b] switching the lighting off no longer drops the torches and chandeliers into the Workshops menu. They stay in Build, Lighting.
 
 [b]New in 0.17:[/b] eight torch colours. Each colour has its own flame and its own stand or wall bracket: amber (the usual torch, free), green vine (copper bar), blue spear (iron), red brazier (tin), yellow sun ring (gold), cyan lantern (zinc), purple crescent (nickel) and white altar (silver). Chandeliers can take the same colours and are now amber by default. Switched-off lights show no flame. It works on lights you have already built, so no new world is needed.
@@ -22,6 +35,14 @@ Torchlight, magma glow and soft shadows, day and night, weather, water and glowi
 [list]
 [*][b]DFHack smooth movement[/b] and walking animation mods that use it, such as Dwarf Actions: no bright boxes around units.
 [*][url=https://steamcommunity.com/sharedfiles/filedetails/?id=3840624974]Adventure Mode - First Person[/url]: the lighting switches off in the 3D view and returns on the normal map.
+[*][url=https://steamcommunity.com/sharedfiles/filedetails/?id=3779888168]Rain Visuals[/url] by doctors HATE him, [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3838268998]Detailed Weather[/url] by Poss, [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3590564120]Masterfork Overhaul[/url] by Zey and contributors, and [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3863994528]Candlelight for Dynamic Lighting[/url] by Niemst.
+[*]More race, art and water mods are in the [url=https://github.com/LucaSammartino/open-source-dwarf-fortress-dynamic-lighting/blob/main/docs/compatibility/RESULTS.md]test results[/url].
+[/list]
+
+[b]Do not combine with:[/b]
+[list]
+[*][url=https://steamcommunity.com/sharedfiles/filedetails/?id=3864669189]Torchlight[/url] by grungeisdead: it also lights the whole map, so it can get too dark. Use one of the two. The game shows a warning if a fort has both.
+[*]DFCore: not compatible with this mod.
 [/list]
 
 [b]Visitors (optional, off by default):[/b] type [i]dflight visitors on[/i] in DFHack and non-dwarf visitors are lit by a torch-sized light while they are in the dark, as long as your fort has a spare torch. It is only a light that follows them: they do not actually pick up or carry a torch, and nothing is taken from your stock.
