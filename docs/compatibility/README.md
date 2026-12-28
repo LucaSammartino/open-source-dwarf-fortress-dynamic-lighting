@@ -21,17 +21,19 @@ overlap, 13 need a look in game and 10 need a change on our side.
 
 ### 1. Torches for every playable civilisation
 
-`mod/objects/entity_dfl.txt` gives the torches to `MOUNTAIN`, the vanilla dwarves,
-only. A fort of any other civilisation should have no Lighting menu.
+**Built, not yet checked in game.** `mod/objects/entity_dfl.txt` gives the torches
+to `MOUNTAIN`, the vanilla dwarves, only. When a fort loads, the plugin now permits
+them for that fort's own civilisation, so no list of mods is needed.
 
 Helps: Stella Elves (13,509), Intro's Kobold Civ (9,117), The Aeramore Expansion
 (6,881), Forthammer Fantasy (6,392), Topples' Lizardmen (5,869), All Races
 Playable (4,373), Succubus Dungeon (4,251), All Animal People (4,019), Masterfork
 Overhaul (3,892), and dozens of smaller ones.
 
-Idea: when a fort loads, the plugin adds the permissions to that fort's own
-civilisation, so no list of mods is needed. To prove first: that DF accepts this
-at run time. The torch recipe also needs a carpenter's workshop.
+To check: create a world with Dynamic Lighting and one of these mods, and embark as
+the modded race. The DFHack console should say that the lights are now available.
+Then look for "make torches" at a carpenter's workshop and for **Build > Lighting**,
+make a torch, build it, and save and reload.
 
 ### 2. Let other mods add lights
 

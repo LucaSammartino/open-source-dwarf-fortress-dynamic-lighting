@@ -43,6 +43,7 @@
 #include "icons.h"
 #include "light.h"
 #include "map_reader.h"
+#include "permissions.h"
 #include "precip_sdl.h"
 #include "render_cleanup.h"
 #include "render_view.h"
@@ -496,6 +497,7 @@ struct menu_hook : df::viewscreen_dwarfmodest {
 
     DEFINE_VMETHOD_INTERPOSE(void, logic, ()) {
         INTERPOSE_NEXT(logic)();
+        permissions::update(Core::getInstance().getConsole());
         icons::update(Core::getInstance().getConsole());
     }
 };
@@ -1372,6 +1374,7 @@ DFhackCExport command_result plugin_onstatechange(color_ostream &, state_change_
     if (event == SC_MAP_UNLOADED) {
         test_lights.clear();
         gameplay::reset_site();
+        permissions::reset();
         if (Core::getInstance().isWorldLoaded())
             icons::disable();
         else
