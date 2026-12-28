@@ -466,7 +466,7 @@ int main() {
             return in - (strip(im, mouth - q, mouth) - strip(off, mouth - q, mouth));
         };
         std::printf("entrance: line at the mouth %.1f, at full bounce %.1f\n", line(on), line(most));
-        CHECK(line(on) <= 3.0f && line(most) <= 4.0f);
+        CHECK(line(on) <= 0.5f && line(most) <= 0.5f);
     }
 
     // Fixtures in one room: a torch on the west wall, a chandelier, and a stand

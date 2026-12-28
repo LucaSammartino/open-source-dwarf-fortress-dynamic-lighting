@@ -51,12 +51,14 @@ inline float daylit(const light::Rgb &d) {
     return std::min(1.0f, d.r) * std::min(1.0f, std::max(0.0f, (d.b / d.r - 0.8f) / 0.16f));
 }
 
-// How far indoors each tile is: 0 on outdoor tiles, 1 from light::SKY_RADIUS tiles
-// of open path away. Unlike daylit() it works for every sky, which is yellow in
-// summer, orange at dusk and blue at night.
+// How far indoors each tile is: 0 on outdoor tiles and the first tile in, rising to
+// 1 over the next light::SKY_RADIUS tiles of open path. The first tile must be 0:
+// the shader blends towards it, so anything more shows as a line at the entrance.
+// Unlike daylit() it works for every sky, which is yellow in summer, orange at dusk
+// and blue at night.
 inline std::vector<float> indoors(int w, int h, const std::vector<light::Cell> &cells) {
     constexpr float DEEP = static_cast<float>(light::SKY_RADIUS);
-    std::vector<float> path(cells.size(), DEEP);
+    std::vector<float> path(cells.size(), DEEP + 1.0f);
     const auto passable = [&](int x, int y) {
         return x >= 0 && y >= 0 && x < w && y < h && open(cells[y * w + x]);
     };
@@ -87,7 +89,7 @@ inline std::vector<float> indoors(int w, int h, const std::vector<light::Cell> &
         }
     }
     for (float &p : path)
-        p /= DEEP;
+        p = std::max(0.0f, p - 1.0f) / DEEP;
     return path;
 }
 
