@@ -3,8 +3,7 @@
 For mod authors. A DFHack Lua script can add its own lights to Dynamic Lighting:
 candles, lanterns, glowing crystals. No world raws are needed.
 
-Status: checked in game on Windows (2026-12-28). Not in a release yet (the last
-one is 0.18).
+Available since Dynamic Lighting 0.19. Checked in game on Windows (2026-12-28).
 
 ```lua
 local MOD = 'my_mod_id'  -- use your mod's ID
