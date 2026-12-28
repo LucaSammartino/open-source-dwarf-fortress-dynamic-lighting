@@ -181,8 +181,7 @@ bool open_sky(df::tile_designation des, df::tiletype tt, int x, int y, const df:
         return false;
     if (tileMaterial(tt) == df::tiletype_material::TREE)
         return true;
-    return above && !above->designation[x & 15][y & 15].bits.hidden &&
-           tileMaterial(above->tiletype[x & 15][y & 15]) == df::tiletype_material::TREE;
+    return above && tileMaterial(above->tiletype[x & 15][y & 15]) == df::tiletype_material::TREE;
 }
 
 // A block and those under it, looked up once each, even across a full ocean.
