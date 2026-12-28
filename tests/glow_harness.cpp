@@ -204,6 +204,15 @@ int main() {
     render(1.0f, later);
     CHECK(later == image); // recreated after release
 
+    const int unfiltered_red = red(9.5f, 5.5f);
+    cells[5 * w + 8].pane = light::pane(light::Frame::Window, {0, 1, 0}, false);
+    scene = glow::build(w, h, cells, 100, 200);
+    render(1.0f, image);
+    CHECK(red(9.5f, 5.5f) + 20 < unfiltered_red);
+    cells[5 * w + 8].pane = {};
+    scene = glow::build(w, h, cells, 100, 200);
+    render(1.0f, image);
+
     // A dense smoke column between the magma and a clear floor tile dims
     // that tile, while the magma on the near side stays equally bright.
     for (int y = 1; y < h - 1; ++y)

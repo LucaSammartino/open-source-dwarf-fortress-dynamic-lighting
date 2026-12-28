@@ -69,6 +69,7 @@ void night_light() {
         return sky::sample(tick, weather, sky::DEFAULT_CYCLE_DAYS, std::nullopt, moon).strength;
     };
     const int noon = 7 * sky::TICKS_PER_DAY / 2;
+    CHECK(settings::Values{}.glass);
     CHECK(settings::Values{}.night / 100.0f == sky::DEFAULT_MOONLIGHT);
     CHECK(sky::sample(0).strength == sky::DEFAULT_MOONLIGHT);
     CHECK(at(0, 0) == 0);
@@ -171,6 +172,10 @@ void settings_compatibility() {
     CHECK(settings::find_switch(old, "shadows") == &old.shadows);
     CHECK(settings::find_switch(old, "moon") == &old.moon);
     CHECK(!settings::find_switch(old, "enabled") && !settings::find_switch(old, "glow"));
+    CHECK(old.glass && settings::find_switch(old, "glass") == &old.glass);
+    old.glass = false;
+    CHECK(old.glows && settings::find_switch(old, "glows") == &old.glows);
+    old.glows = false;
     old.shadows = false;
     settings::Values loaded;
     CHECK(settings::save(path, old) && settings::load(path, loaded));
@@ -486,16 +491,10 @@ void tree_timing() {
     }
 }
 
-// One column per habit, three trees of each, under a morning sun.
-void tree_preview() {
-    constexpr Rect map{0, 0, 56, 24};
-    Geometry scene{map, {}, {map}};
-    for (std::size_t i = 0; i < habits.size(); ++i)
-        for (int row = 0; row < 3; ++row)
-            scene.trees.push_back({static_cast<int>(i) * 8 + 2, row * 8 + 3, 2.2f, 3, habits[i]});
-    const auto image = rasterize(scene, quantize(sun(-1, -0.4f, 1.2f)));
-    constexpr int zoom = 3, width = map.w * SAMPLES * zoom, height = map.h * SAMPLES * zoom;
-    constexpr int stride = (3 * width + 3) & ~3;
+template<int zoom>
+void mask_preview(const Image &image, const char *path, bool tree_grid) {
+    const int width = image.view.w * SAMPLES * zoom, height = image.view.h * SAMPLES * zoom;
+    const int stride = (3 * width + 3) & ~3;
     std::vector<unsigned char> bytes(54 + stride * height, 0);
     const auto field = [&](int index, unsigned value) {
         for (int i = 0; i < 4; ++i)
@@ -509,15 +508,47 @@ void tree_preview() {
         for (int x = 0; x < width; ++x) {
             const int level = shade(image, (x + 0.5f) / (SAMPLES * zoom), (y + 0.5f) / (SAMPLES * zoom));
             const int i = 54 + (height - 1 - y) * stride + 3 * x;
-            const bool line = x % (8 * SAMPLES * zoom) == 0;
+            const bool line = tree_grid && x % (8 * SAMPLES * zoom) == 0;
             bytes[i] = static_cast<unsigned char>(line ? 0 : 110 * level / 255);
             bytes[i + 1] = static_cast<unsigned char>(line ? 0 : 170 * level / 255);
             bytes[i + 2] = static_cast<unsigned char>(line ? 0 : 140 * level / 255);
         }
-    std::ofstream bmp("tree_shapes.bmp", std::ios::binary);
+    std::ofstream bmp(path, std::ios::binary);
     bmp.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
     bmp.close();
     CHECK(bmp.good());
+}
+
+// One column per habit, three trees of each, under a morning sun.
+void tree_preview() {
+    constexpr Rect map{0, 0, 56, 24};
+    Geometry scene{map, {}, {map}};
+    for (std::size_t i = 0; i < habits.size(); ++i)
+        for (int row = 0; row < 3; ++row)
+            scene.trees.push_back({static_cast<int>(i) * 8 + 2, row * 8 + 3, 2.2f, 3, habits[i]});
+    const auto image = rasterize(scene, quantize(sun(-1, -0.4f, 1.2f)));
+    mask_preview<3>(image, "tree_shapes.bmp", true);
+}
+
+void river_corner() {
+    // The bank steps one tile east at y=3. Noon projects that step
+    // exactly one tile north into the water seen from the level above.
+    Geometry scene{{0, 0, 6, 5}, {}, {}};
+    scene.lower.push_back({{{{0, 0, 2, 3}, 0, 2}, {{0, 3, 3, 2}, 0, 2}},
+                           {{2, 0, 4, 3}, {3, 3, 3, 2}}});
+    const auto noon = quantize(sun(0, 1, 1));
+    const auto before = rasterize(scene, noon);
+    mask_preview<6>(before, "river_before.bmp", false);
+    scene.lower[0].water = scene.lower[0].receivers;
+    const auto after = rasterize(scene, noon);
+    mask_preview<6>(after, "river_after.bmp", false);
+    const float half = 0.5f / SAMPLES;
+    CHECK(shade(before, 3 - half, 2.5f) < 110 && shade(before, 3 + half, 2.5f) == 255);
+    const int center = shade(after, 2.5f, 2.5f);
+    CHECK(std::abs((255 - center) - 0.4f * (255 - shade(before, 2.5f, 2.5f))) <= 1);
+    CHECK(shade(after, 3 - half, 2.5f) > center && shade(after, 3 + half, 2.5f) < 255);
+    CHECK(shade(after, 2.5f, 2 + half) > center && shade(after, 2.5f, 2 - half) < 255);
+    CHECK(shade(after, 3.5f, 2.5f) == 255);
 }
 
 void add_tree(Geometry &scene, int x, int y, int height, bool broad) {
@@ -714,6 +745,7 @@ int main() {
     canopy_and_weather();
     tree_habits();
     lower_ground();
+    river_corner();
     timing();
     tree_timing();
     pan_equivalence();

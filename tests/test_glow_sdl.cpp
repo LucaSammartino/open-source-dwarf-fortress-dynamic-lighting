@@ -51,5 +51,16 @@ int main() {
         return pixels;
     };
     CHECK(crop(255) == crop(256));
+    std::vector<light::Cell> room(w * h);
+    room[5 * w + 8].emitter = light::torch(7);
+    const auto through = [&](light::Pane pane) {
+        room[5 * w + 9].pane = pane;
+        auto s = glow::build(w, h, room, 0, 0);
+        glow_sdl::rasterize(s, 0, 0, 0, 0, w, h, 1, 0, pixels);
+        return red(10, 5);
+    };
+    const auto plain = through({});
+    CHECK(plain > 0 && through({light::Frame::Bars}) == plain);
+    CHECK(through(light::pane(light::Frame::Grate, {0, 1, 0}, false)) < plain / 2);
     std::puts("SDL glow raster tests passed");
 }
