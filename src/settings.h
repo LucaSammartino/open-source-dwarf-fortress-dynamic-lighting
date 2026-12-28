@@ -35,8 +35,10 @@ struct Values {
     bool visitors = false;
     int burnout = 0;
     bool rain = true;
+    bool rain_always = false;
     bool clouds = true;
     bool fog = true;
+    bool fog_always = false;
     bool fireflies = true;
     bool water = true;
     bool fungi = true;
@@ -110,6 +112,8 @@ inline bool load(const std::filesystem::path &path, Values &values) {
         if (key == "burnout" && integer >= 0) values.burnout = integer;
         if (integer == 0 || integer == 1) {
             if (key == "enabled") values.enabled = integer != 0;
+            if (key == "rain_always") values.rain_always = integer != 0;
+            if (key == "fog_always") values.fog_always = integer != 0;
             if (key == "glow") values.glow = integer != 0;
             if (auto *setting = find_switch(values, key))
                 *setting = integer != 0;
@@ -130,6 +134,8 @@ inline bool save(const std::filesystem::path &path, const Values &values) {
            << values.daylength << "\nburnout " << values.burnout << "\nnight " << values.night << '\n';
     for (const auto &entry : switches)
         output << entry.name << ' ' << values.*entry.member << '\n';
+    output << "rain_always " << values.rain_always << '\n';
+    output << "fog_always " << values.fog_always << '\n';
     output.close();
     std::error_code ec;
     if (output) {

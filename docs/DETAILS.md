@@ -49,9 +49,9 @@ tested there, and the Workshop mod is Windows only.
     dflight time <0-1|auto>           test phase (0 midnight, 0.5 noon, auto follows time)
     dflight weather <clear|cloudy|rain|snow|fog|auto>
                                      preview sky lighting and weather effects
-    dflight rain on|off               rain, splashes, and snow (default on)
+    dflight rain on|off|auto          rain, splashes, and snow (default auto)
     dflight clouds on|off             drifting cloud shadows (default on)
-    dflight fog on|off                outdoor fog and local mist (default on)
+    dflight fog on|off|auto           outdoor fog, local mist, and steam (default auto)
     dflight fireflies on|off          warm-season fireflies (default on)
     dflight water on|off              water tint, ripples, and shimmer (default on)
     dflight visitors on|off           torchlight around visitors (default off, display only)
@@ -140,6 +140,16 @@ Fireflies favor grass, plants, and water on clear, warm nights.
 `dflight weather auto` follows the embark, and the other weather modes preview
 the chosen conditions with the effect switches applied. Weather overlays can
 run with day/night lighting off. Fireflies use the day/night cycle.
+
+By default, `dflight rain auto` pauses our rain, splashes, and snow while
+Rain Visuals or Detailed Weather draws them. `dflight fog auto` pauses our
+outdoor fog while Detailed Weather draws fog. Local mist and steam continue,
+and the sky still darkens. Run `dflight` to see which mod draws each effect.
+
+Use `dflight rain on` or `dflight fog on` to draw both mods' effects together.
+A `dflight weather` preview also draws our effects in auto mode.
+`dflight rain off` hides our precipitation and `dflight fog off` hides our
+fog, mist, and steam, even during previews.
 
 Water gains a blue depth tint, moving ripples, and shimmer from the sky and
 nearby lights. The effect softens over creatures and items. Water can appear

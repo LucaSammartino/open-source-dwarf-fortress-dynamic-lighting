@@ -53,6 +53,7 @@
 #include "sky.h"
 #include "sun_shadow_sdl.h"
 #include "water_sdl.h"
+#include "weather_mods.h"
 #include "worker.h"
 #include "workshop.h"
 
@@ -386,6 +387,29 @@ void publish_finished(const View &view) {
     request_redraw();
 }
 
+void invalidate_lighting() {
+    ++input_revision;
+    dirty = true;
+}
+
+bool draw_rain() {
+    return weather_mods::draw(config.rain, config.rain_always, !weather_mods::names().rain.empty(),
+                              weather_override.has_value());
+}
+
+bool draw_fog() {
+    return weather_mods::draw(config.fog, config.fog_always, !weather_mods::names().fog.empty(),
+                              weather_override.has_value());
+}
+
+bool rain_paused() {
+    return is_enabled && sdl_precip_ready && config.rain && !draw_rain();
+}
+
+bool fog_paused() {
+    return is_enabled && sdl_clouds_ready && config.fog && !draw_fog();
+}
+
 void update_lighting() {
     if (!Maps::IsValid()) {
         if (map_loaded) {
@@ -395,6 +419,8 @@ void update_lighting() {
         return;
     }
     map_loaded = true;
+    if (weather_mods::update())
+        invalidate_lighting();
 
     const df::graphic_viewportst *vp = gps->main_viewport;
     if (!vp || vp->dim_x <= 0 || vp->dim_y <= 0)
@@ -415,10 +441,11 @@ void update_lighting() {
     if (!worker)
         worker = new compose::Worker;
     auto effective = config;
+    effective.rain = draw_rain();
     effective.shadows &= sdl_shadows_ready;
     const map_reader::Inputs inputs{effective, test_lights, other_lights, time_override, weather_override,
         epoch, input_revision, tick, glow_on && !glow_failed, sdl_water_ready,
-        sdl_precip_ready, sdl_clouds_ready};
+        sdl_precip_ready, sdl_clouds_ready, draw_fog()};
     const auto milliseconds_since = [](std::chrono::steady_clock::time_point start) {
         return std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - start).count();
@@ -509,8 +536,11 @@ struct menu_hook : df::viewscreen_dwarfmodest {
         icons::update(Core::getInstance().getConsole());
         // Here and not in plugin_onupdate, which also runs while DF loads the map
         // once more to save it, and would warn a second time.
-        if (is_enabled)
-            conflicts::update(Core::getInstance().getConsole());
+        if (is_enabled) {
+            auto &console = Core::getInstance().getConsole();
+            conflicts::update(console);
+            weather_mods::notify_once(console, rain_paused(), fog_paused());
+        }
     }
 };
 IMPLEMENT_VMETHOD_INTERPOSE(menu_hook, logic);
@@ -946,11 +976,6 @@ IMPLEMENT_VMETHOD_INTERPOSE_PRIO(overlay_hook, update_all, -100);
 
 // ---- Control ----------------------------------------------------------------
 
-void invalidate_lighting() {
-    ++input_revision;
-    dirty = true;
-}
-
 bool set_hook(color_ostream &out, bool enable) {
     if (enable == is_enabled)
         return true;
@@ -1101,6 +1126,12 @@ command_result change_setting(color_ostream &out, const std::string &name, const
         int &percent = name == "ambient" ? next.ambient : name == "night" ? next.night : next.bounce;
         if (!parse_number(arg, percent) || percent < 0 || percent > 100)
             return CR_WRONG_USAGE;
+    } else if (name == "rain") {
+        if (!weather_mods::parse_mode(arg, next.rain, next.rain_always))
+            return CR_WRONG_USAGE;
+    } else if (name == "fog") {
+        if (!weather_mods::parse_mode(arg, next.fog, next.fog_always))
+            return CR_WRONG_USAGE;
     } else if (auto *setting = settings::find_switch(next, name)) {
         if (!parse_switch(arg, *setting))
             return CR_WRONG_USAGE;
@@ -1194,15 +1225,19 @@ command_result dflight(color_ostream &out, std::vector<std::string> &params) {
               sky::cycle_length(World::isAdventureMode(), config.daylength),
               config.visitors ? "on" : "off",
               config.burnout);
-    const auto effect_status = [](bool enabled, bool ready) {
-        return !enabled ? "off" : ready ? "on" : "unavailable";
+    const auto effect_status = [](bool enabled, bool ready, bool always = true) {
+        return !enabled ? "off" : !ready ? "unavailable" : always ? "on" : "auto";
     };
     out.print("rain/snow {}, clouds {}, fog {}, fireflies {}, water {}\n",
-              effect_status(config.rain, sdl_precip_ready),
+              effect_status(config.rain, sdl_precip_ready, config.rain_always),
               effect_status(config.clouds, sdl_clouds_ready),
-              effect_status(config.fog, sdl_clouds_ready),
+              effect_status(config.fog, sdl_clouds_ready, config.fog_always),
               effect_status(config.fireflies, sdl_precip_ready),
               effect_status(config.water, sdl_water_ready && !water_failed));
+    if (rain_paused())
+        out.print("our rain and snow are paused: {} draws them\n", weather_mods::names().rain);
+    if (fog_paused())
+        out.print("our outdoor fog is paused: {} draws it\n", weather_mods::names().fog);
     if (is_enabled) {
         out.print("map update: last {:.1f} ms, worst {:.1f} ms since the last report\n",
                   last_build_ms, worst_build_ms);
@@ -1419,7 +1454,7 @@ DFhackCExport command_result plugin_init(color_ostream &out, std::vector<PluginC
         "dflight night <0-100>; dflight fungi <on|off>; dflight test; dflight glow [auto|d3d9|sdl|on|off]; dflight bounce <0-100>; "
         "dflight daynight <on|off>; dflight shadows <on|off>; dflight daylength <game days>; dflight time <0-1|auto>; "
         "dflight weather <clear|cloudy|rain|snow|fog|auto>; dflight visitors <on|off>; "
-        "dflight <rain|clouds|fog|fireflies|water> <on|off>; "
+        "dflight <rain|fog> <on|off|auto>; dflight <clouds|fireflies|water> <on|off>; "
         "dflight burnout <on|off|days>; dflight fixtures; "
         "dflight testlight <stand|copper|iron|tin|[copper_|iron_|tin_]wall_{n,s,e,w}|chandelier|iron_chandelier> <x> <y> <z>; "
         "dflight testlight clear",
@@ -1530,6 +1565,7 @@ DFhackCExport command_result plugin_onstatechange(color_ostream &, state_change_
         gameplay::reset_site();
         permissions::reset();
         conflicts::reset();
+        weather_mods::reset();
         if (Core::getInstance().isWorldLoaded())
             icons::disable();
         else

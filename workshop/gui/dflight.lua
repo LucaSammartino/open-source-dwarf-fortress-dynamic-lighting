@@ -15,14 +15,14 @@ local dialogs = require('gui.dialogs')
 local NOT_LOADED = 'The dflight plugin is not loaded. Restart the game, or type\n' ..
     '"load dflight" in DFHack. Check the DFHack console for errors.'
 
-local SWITCHES = {'daynight', 'shadows', 'rain', 'clouds', 'fog', 'fireflies', 'water',
+local SWITCHES = {'daynight', 'shadows', 'clouds', 'fireflies', 'water',
                   'fungi', 'visitors'}
 
 -- What "Reset to defaults" restores; as in src/settings.h, plus no overrides.
 local DEFAULTS = {
     {'enabled', true}, {'daynight', true}, {'daylength', 7}, {'time', 'auto'},
-    {'weather', 'auto'}, {'shadows', true}, {'rain', true}, {'clouds', true},
-    {'fog', true}, {'fireflies', true}, {'water', true}, {'fungi', true},
+    {'weather', 'auto'}, {'shadows', true}, {'rain', 'auto'}, {'clouds', true},
+    {'fog', 'auto'}, {'fireflies', true}, {'water', true}, {'fungi', true},
     {'visitors', false}, {'burnout', 0}, {'night', 38}, {'ambient', 25},
     {'bounce', 50},
 }
@@ -186,9 +186,17 @@ function DflightWindow:init()
         {label='Cloudy', value='cloudy'}, {label='Rain', value='rain'},
         {label='Snow', value='snow'}, {label='Fog', value='fog'},
     })
-    switch('rain', 'R', 'Rain and snow')
+    local function weather_setting(name, key, label)
+        setting(name, key, label, {
+            {label='Auto', value='auto'},
+            {label=function() return self.unavailable[name] and 'Unavailable' or 'On' end,
+             value='on', pen=COLOR_GREEN},
+            {label='Off', value='off'},
+        })
+    end
+    weather_setting('rain', 'R', 'Rain and snow')
     switch('clouds', 'C', 'Clouds')
-    switch('fog', 'F', 'Fog')
+    weather_setting('fog', 'F', 'Fog')
     switch('fireflies', 'I', 'Fireflies')
     switch('water', 'W', 'Water')
     y = y + 1
@@ -267,6 +275,10 @@ function DflightWindow:load(state)
     end
     self.subviews.enabled:setOption(state.enabled)
     self.subviews.weather:setOption(state.weather)
+    for _, name in ipairs{'rain', 'fog'} do
+        self.unavailable[name] = state[name] == 'unavailable'
+        self.subviews[name]:setOption(self.unavailable[name] and 'on' or state[name])
+    end
 end
 
 -- Runs the commands, then shows the plugin's values again.

@@ -32,7 +32,7 @@ struct Inputs {
     std::optional<sky::Weather> weather_override;
     std::uint64_t epoch, input_revision;
     std::int64_t tick;
-    bool glowing, water_ready, precip_ready, clouds_ready;
+    bool glowing, water_ready, precip_ready, clouds_ready, outdoor_fog;
 };
 
 std::int64_t game_tick();

@@ -1114,7 +1114,7 @@ compose::Job read_job(const View &view, const Inputs &inputs) {
         job.conditions = particle_conditions(inputs, sun, job.weather, region, clouds,
                                              outdoor_temperature(job));
     job.atmosphere = inputs.clouds_ready &&
-        (job.weather.kind == sky::WeatherKind::Fog ? config.fog :
+        (job.weather.kind == sky::WeatherKind::Fog ? inputs.outdoor_fog :
          job.weather.kind != sky::WeatherKind::Clear && config.clouds);
     job.motes = inputs.precip_ready;
     scan_effects(job, covers, water_enabled);

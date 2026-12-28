@@ -82,17 +82,46 @@ counts the message in the game as a repeat of the first instead of adding a line
 ## Rain and water mods
 
 Looked at by day and by night with both effects on, only theirs, only ours, and neither.
-Rain Visuals was only looked at by day. All of this was seen.
+Rain Visuals was only looked at by day. All of this was seen. Detailed Weather has its own section below.
 
 | Mod (version) | Result |
 | --- | --- |
-| Rain Visuals (2.10.0) | **Rain is drawn twice:** its blue drops and our streaks and rings. `dflight rain off` or `overlay disable rain-visuals.rain` leaves a good picture |
+| Rain Visuals (2.10.0) | **Fixed.** Rain was drawn twice, its blue drops and our streaks and rings. Ours now pauses while the mod's overlay is on, and comes back when it is turned off |
 | Improved Water (1.0) | Works, on a pond and at the sea. Its fine lines and waves lie together with our soft ripples, and get dark at night like the rest |
 | Flowing Waves (1.3) | Works. Its waves run up the beach and get dark at night. We draw no waves on the beach, so nothing is doubled there |
-| Detailed Weather | **Not tested.** It installs its own compiled program, which cannot be read before running it |
 
 For the two water mods, `dflight water off` removes only our ripples, for players who prefer the
 mod's look alone.
+
+Our rain, snow and fog are now `auto` by default. `dflight rain on` and `dflight fog on` draw ours
+next to the other mod's, and `off` hides ours. The settings window has the same three choices.
+
+## Detailed Weather
+
+Version 2.1 (Workshop 3838268998, by Poss), with Detailed Landscapes 2.4, in a new fort in a separate test
+copy of the game. **Rain, snow and fog were drawn twice. Fixed:** ours pause while the mod draws them.
+
+Seen in the game:
+
+- Rain was doubled without its compiled file, snow and fog with it.
+- With the fix, only the mod's rain and fog show, and `dflight` says what is paused and why. Each of ours
+  comes back when that part of the mod is turned off. Snow uses the same switch as rain; its picture
+  was not taken again after the fix.
+- The mod's rain is lit by our torches and goes dark at night like the rest of the map.
+- Light rain from the mod is hard to see under our dark rainy sky.
+- In fog, a few squares next to the wagon stay clear. They do so with our lighting off too.
+- No crash or script error in about half an hour, with a save and two loads.
+
+What it installs: when a fort loads it asks first. On "Install" it copies one file,
+`dfhooks_detailed_weather.dll`, from its own folder into the Dwarf Fortress folder, and the game loads that at
+the next start. It also wrote a version file and two logs there, and its settings in `dfhack-config`.
+`detailed_weather uninstall` is its command to take the file out (not tried).
+
+Read, not proven: the mod comes with the file's source code, which draws into the game's map picture and
+writes a log. The file is not signed, it lists no network functions, and we did not check that it was
+built from that source.
+
+Not tested: adventure mode, falling leaves and blossom, settled snow, and its lower quality profiles.
 
 ## One unexplained crash
 
