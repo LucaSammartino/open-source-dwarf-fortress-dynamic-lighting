@@ -4,6 +4,8 @@
 #include "gameplay_logic.h"
 #include "glows.h"
 
+#include <cstddef>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 
@@ -29,6 +31,7 @@ fixtures::Controls controls(int id, fixtures::Kind kind);
 bool set_controls(int id, fixtures::Kind kind, const fixtures::Controls &next);
 bool has_bar(fixtures::Colour colour);
 void reset_site(); // On map unload and plugin shutdown.
+std::optional<std::size_t> clear_site_data(); // Deletes CONTROL_KEY and BURN_KEY records for the loaded fort.
 
 enum class FixtureStatus { Unfinished, Hidden, Unsupported, BurnedOut, Lit };
 FixtureStatus fixture_status(df::building_workshopst &building, fixtures::Kind kind);
