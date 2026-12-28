@@ -75,6 +75,15 @@ time and weather overrides, alignment pattern, and test fixtures last for
 the current session. Test fixtures are cleared when the map unloads, but stay when
 the plugin is reloaded.
 
+`gui/dflight` also has **Bright preset** (`night` 80, `ambient` 60, `bounce` 75)
+and **Performance preset** (`bounce` 0 and `shadows`, `clouds`, `fog`,
+`fireflies`, `water`, and `rain` off, leaving lighting, day/night and glow alone).
+Before applying a preset, the window saves your previous values for the settings
+it touches in `dfhack-config/dflight-preset.json`; clicking the active preset
+again restores them, even after reopening the window or restarting the game.
+Switching directly between presets still remembers your values from before the
+first preset, and **Reset to defaults** clears the saved preset.
+
 Run `dflight` to see whether a time or weather preview is still active.
 Restore the simulation with `dflight time auto` and `dflight weather auto`.
 
@@ -461,6 +470,7 @@ is required for that test. Additional checks from the repository root are
     powershell -ExecutionPolicy Bypass -File tools\check-plugin.ps1 -Project <path-to-dflight.vcxproj>
     lua tests\test_install.lua
     lua tests\test_uninstall.lua
+    lua tests\test_presets.lua
     powershell -ExecutionPolicy Bypass -File tests\test_package.ps1 -Lua <path-to-lua.exe>
 
 The syntax check uses the generated Release x64 project, with this checkout's
