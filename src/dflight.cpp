@@ -1163,11 +1163,91 @@ command_result change_setting(color_ostream &out, const std::string &name, const
     return CR_OK;
 }
 
+std::string lua_quote(const std::string &text) {
+    std::string out = "\"";
+    for (unsigned char c : text) {
+        if (c == '\\' || c == '"') {
+            out.push_back('\\');
+            out.push_back(static_cast<char>(c));
+        } else if (c < 0x20 || c == 0x7f) {
+            out.push_back('\\');
+            out.push_back(static_cast<char>('0' + c / 100));
+            out.push_back(static_cast<char>('0' + (c / 10) % 10));
+            out.push_back(static_cast<char>('0' + c % 10));
+        } else {
+            out.push_back(static_cast<char>(c));
+        }
+    }
+    out.push_back('"');
+    return out;
+}
+
+command_result uninstall(color_ostream &out, const std::vector<std::string> &params) {
+    if (params.size() > 2 || (params.size() == 2 && params[1] != "lights"))
+        return CR_WRONG_USAGE;
+    const bool remove_lights = params.size() == 2;
+    if (remove_lights && (!Maps::IsValid() || !World::isFortressMode() ||
+                          !World::IsSiteLoaded() || World::GetCurrentSiteId() < 0)) {
+        out.printerr("dflight: no fortress is loaded; nothing was changed.\n");
+        return CR_FAILURE;
+    }
+    std::error_code ec;
+    const auto hack_path = Core::getInstance().getHackPath();
+    const auto installed = hack_path / "scripts" / "dflight-uninstall.lua";
+    const bool use_installed = std::filesystem::is_regular_file(installed, ec) && !ec;
+    std::string fallback_path;
+    if (!use_installed) {
+        if (const auto source = workshop::read_source(hack_path / "data" / "dflight" / "source.txt")) {
+            const auto candidate = *source / "plugin" / "dflight-uninstall.lua";
+            ec.clear();
+            if (std::filesystem::is_regular_file(candidate, ec) && !ec) {
+                const auto u8 = candidate.u8string();
+                fallback_path.assign(u8.begin(), u8.end());
+            }
+        }
+    }
+    if (!use_installed && fallback_path.empty()) {
+        out.printerr("dflight: missing dflight-uninstall.lua; cannot uninstall.\n");
+        return CR_FAILURE;
+    }
+    if (remove_lights) {
+        const auto removed = gameplay::clear_site_data();
+        if (!removed) {
+            out.printerr("dflight: no fortress is loaded; nothing was changed.\n");
+            return CR_FAILURE;
+        }
+        invalidate_lighting();
+        request_redraw();
+        out.print("dflight: removed {} saved light record(s) from this fort. "
+                  "Save the game for that to stick.\n", *removed);
+    }
+    std::string schedule;
+    if (use_installed) {
+        schedule = remove_lights
+            ? "dfhack.timeout(1, 'frames', function() dfhack.run_command('dflight-uninstall', 'lights-removed') end)"
+            : "dfhack.timeout(1, 'frames', function() dfhack.run_command('dflight-uninstall') end)";
+    } else {
+        schedule = "dfhack.timeout(1, 'frames', function() local f, err = loadfile(" +
+                   lua_quote(fallback_path) +
+                   ") if not f then dfhack.printerr('dflight: ' .. tostring(err)) else f(" +
+                   (remove_lights ? "'lights-removed'" : "") + ") end end)";
+    }
+    if (!Lua::SafeCallString(out, Core::getInstance().getLuaState(), schedule.c_str(),
+                             0, 0, true, "@dflight-uninstall")) {
+        out.printerr("dflight: could not schedule dflight-uninstall\n");
+        return CR_FAILURE;
+    }
+    out.print("dflight: uninstalling...\n");
+    return CR_OK;
+}
+
 command_result dflight(color_ostream &out, std::vector<std::string> &params) {
     if (params.size() == 1 && params[0] == "fixtures")
         return print_fixtures(out);
     if (!params.empty() && params[0] == "testlight")
         return test_light(out, params);
+    if (!params.empty() && params[0] == "uninstall")
+        return uninstall(out, params);
     if (params.size() == 1 && params[0] == "test") {
         test_pattern = !test_pattern;
         invalidate_lighting();
@@ -1457,7 +1537,7 @@ DFhackCExport command_result plugin_init(color_ostream &out, std::vector<PluginC
         "dflight <rain|fog> <on|off|auto>; dflight <clouds|fireflies|water> <on|off>; "
         "dflight burnout <on|off|days>; dflight fixtures; "
         "dflight testlight <stand|copper|iron|tin|[copper_|iron_|tin_]wall_{n,s,e,w}|chandelier|iron_chandelier> <x> <y> <z>; "
-        "dflight testlight clear",
+        "dflight testlight clear; dflight uninstall [lights]",
         dflight));
     const auto path =
         (Core::getInstance().getHackPath() / "data" / "dflight" / "chandelier.png").u8string();
