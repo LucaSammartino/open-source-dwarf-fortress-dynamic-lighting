@@ -862,8 +862,8 @@ void window_light() {
     std::vector<Cell> c(7);
     c[2].pane = green;
     std::vector<Projection> patches;
-    for (const auto &e : {torch(7), fire(), magma(), daylight()}) {
-        c[0].sky = e == daylight();
+    for (const auto &e : {torch(7), fire(), magma(), light::daylight()}) {
+        c[0].sky = e == light::daylight();
         c[0].emitter = c[0].sky ? Emitter{} : e;
         const auto lit = solve(7, 1, c, {}, &patches);
         CHECK(lit[1].r >= lit[1].g && lit[3].g > lit[3].r);
