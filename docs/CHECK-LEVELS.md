@@ -1,8 +1,11 @@
 # In-game check: light between levels and daylight at entrances
 
-Not run yet. Neither feature counts as checked in game until someone has done
-these steps in Dwarf Fortress and noted the results. The expected light below
-comes from running the plugin's solvers on this scene's layout outside the game.
+Run on 2026-12-28 on Windows (Dwarf Fortress 53.18, DFHack 53.18-r1, Direct3D 9
+glow). Steps 1 to 6 matched. Step 7 showed a bright line at the entrance, which is
+fixed; the step was run again after the fix and has no line. For step 8, the
+entrance was dug in the test fort and had a ramp, not a flat doorway.
+The expected light below comes from running the plugin's solvers on this scene's
+layout outside the game. Run the steps again after changing either feature.
 
 It takes about 15 minutes. `demo/dflight-levels.lua` carves a small scene into
 solid rock and moves the view for each step.
