@@ -14,7 +14,8 @@ enum Kind { STAND, WALL_N, WALL_S, WALL_E, WALL_W, CHANDELIER,
             COPPER_TORCH, IRON_TORCH, IRON_CHANDELIER, TIN_TORCH,
             COPPER_WALL_N, COPPER_WALL_S, COPPER_WALL_E, COPPER_WALL_W,
             IRON_WALL_N, IRON_WALL_S, IRON_WALL_E, IRON_WALL_W,
-            TIN_WALL_N, TIN_WALL_S, TIN_WALL_E, TIN_WALL_W, KINDS };
+            TIN_WALL_N, TIN_WALL_S, TIN_WALL_E, TIN_WALL_W,
+            CAMPFIRE, LANTERN, KINDS };
 
 // How far a wall torch's glow sits from the tile centre, towards its wall.
 constexpr float WALL_OFFSET = 0.35f;
@@ -62,6 +63,8 @@ constexpr Info INFO[KINDS] = {
     {"DFL_TIN_WALL_TORCH_S", "tin_wall_s", 17, RED, {0, 1}},
     {"DFL_TIN_WALL_TORCH_E", "tin_wall_e", 18, RED, {1, 0}},
     {"DFL_TIN_WALL_TORCH_W", "tin_wall_w", 19, RED, {-1, 0}},
+    {"DFL_CAMPFIRE", "campfire", 22, light::CAMPFIRE_AMBER},
+    {"DFL_LANTERN", "lantern", 23},
 };
 
 // KINDS when the name is none of ours.
@@ -100,6 +103,11 @@ inline light::Emitter emitter(Kind kind) {
         return {};
     if (kind == CHANDELIER || kind == IRON_CHANDELIER)
         return light::chandelier();
+    if (kind == CAMPFIRE)
+        return {light::CAMPFIRE_AMBER, light::CAMPFIRE_RADIUS, light::Source::Torch};
+    if (kind == LANTERN)
+        return {light::scaled(light::AMBER, 0.90f), light::LANTERN_RADIUS,
+                light::Source::TintedCandle};
     const auto wall = wall_offset(kind);
     const int radius = wall.dx || wall.dy ? light::WALL_TORCH_RADIUS : light::STAND_TORCH_RADIUS;
     return {INFO[kind].torch_color, radius, light::Source::Torch,
@@ -147,10 +155,11 @@ inline light::Emitter adjusted(Kind kind, const Controls &settings) {
     if (!settings.on || kind == KINDS)
         return {};
     auto e = emitter(kind);
-    const bool chandelier = e.source == light::Source::Candle;
-    const light::Rgb colours[] = {light::AMBER, GREEN, BLUE, RED, e.color, YELLOW, CYAN, PURPLE, WHITE};
+    const bool steady = light::is_candle(e.source);
+    const light::Rgb amber = kind == CAMPFIRE ? light::CAMPFIRE_AMBER : light::AMBER;
+    const light::Rgb colours[] = {amber, GREEN, BLUE, RED, e.color, YELLOW, CYAN, PURPLE, WHITE};
     e.color = colours[static_cast<int>(settings.colour)];
-    if (chandelier && settings.colour != Colour::WarmWhite) {
+    if (steady && settings.colour != Colour::WarmWhite) {
         e.color = light::scaled(e.color, 0.90f);
         e.source = light::Source::TintedCandle;
     }

@@ -13,7 +13,7 @@ local function check(fault)
     disk[plugin..'data/chandelier.png'] = 'new sprite'
     disk[plugin..'../scripts_modinstalled/gui/dflight.lua'] = 'new window'
     local icons = {'LIGHTING', 'STAND_TORCH', 'COPPER_TORCH', 'IRON_TORCH', 'TIN_TORCH',
-                   'CHANDELIER', 'IRON_CHANDELIER'}
+                   'CHANDELIER', 'IRON_CHANDELIER', 'CAMPFIRE', 'LANTERN'}
     for _, prefix in ipairs{'', 'COPPER_', 'IRON_', 'TIN_'} do
         for _, side in ipairs{'N', 'S', 'E', 'W'} do
             table.insert(icons, prefix..'WALL_TORCH_'..side)

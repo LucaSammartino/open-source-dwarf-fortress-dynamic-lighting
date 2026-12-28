@@ -24,6 +24,9 @@ constexpr int PAD = 12;
 // What matters of a tile's shape.
 enum class Shape { Other, Wall, Fortification, Open, DownStair };
 
+// The reach of full light carried to another level.
+constexpr int SPILL_RADIUS = 8;
+
 // Fortifications are walls that arrows, and light, pass through.
 inline bool opaque(Shape s) { return s == Shape::Wall; }
 
@@ -34,8 +37,8 @@ inline bool open_floor(Shape s) { return s == Shape::Open || s == Shape::DownSta
 inline light::Emitter pass(const light::Rgb &arriving, float receiver_transmission = 1) {
     const light::Rgb c{arriving.r * KEEP, arriving.g * KEEP, arriving.b * KEEP};
     const float peak = std::max({c.r, c.g, c.b}) * receiver_transmission;
-    const int radius = std::min(light::MAX_RADIUS,
-                                static_cast<int>(peak * light::MAX_RADIUS + 0.01f));
+    const int radius = std::min(SPILL_RADIUS,
+                                static_cast<int>(peak * SPILL_RADIUS + 0.01f));
     if (radius < MIN_RADIUS)
         return {};
     return {c, radius, light::Source::Shaft};

@@ -286,6 +286,10 @@ void fixture_names() {
     CHECK(fixtures::emitter(fixtures::STAND).radius == 7);
     CHECK(fixtures::emitter(fixtures::WALL_N).radius == 6);
     CHECK(fixtures::emitter(fixtures::CHANDELIER).radius == 8);
+    CHECK(fixtures::emitter(fixtures::CAMPFIRE).radius == 9);
+    CHECK(fixtures::emitter(fixtures::LANTERN).radius == 8);
+    CHECK(fixtures::from_command("campfire") == fixtures::CAMPFIRE);
+    CHECK(fixtures::from_command("lantern") == fixtures::LANTERN);
     CHECK(fixtures::emitter(fixtures::WALL_N).dy < 0);
     CHECK(fixtures::emitter(fixtures::WALL_S).dy > 0);
     CHECK(fixtures::emitter(fixtures::WALL_E).dx > 0);
@@ -345,6 +349,29 @@ void fixture_lights() {
         }
     }
     CHECK(fixtures::emitter(fixtures::IRON_CHANDELIER) == light::chandelier());
+
+    // Campfire: warm orange-amber flickering light, radius 9.
+    // Lantern: steady amber light, radius 8.
+    {
+        std::vector<light::Cell> grid(9);
+        grid[4].emitter = fixtures::emitter(fixtures::CAMPFIRE);
+        const auto cf_scene = glow::build(3, 3, grid, 12, 14);
+        CHECK(cf_scene.lights.size() == 1);
+        const auto &cf = cf_scene.lights.front();
+        CHECK(cf.fire && !cf.candle && cf.fixture && cf.radius == 9.0f);
+        CHECK(cf.tint.r > cf.tint.g && cf.tint.g > cf.tint.b && cf.tint.g < light::AMBER.g);
+        grid[4].emitter = fixtures::emitter(fixtures::LANTERN);
+        const auto ln_scene = glow::build(3, 3, grid, 12, 14);
+        CHECK(ln_scene.lights.size() == 1);
+        const auto &ln = ln_scene.lights.front();
+        CHECK(ln.candle && !ln.fire && ln.fixture && ln.radius == 8.0f);
+        CHECK(ln.tint.r > ln.tint.g && ln.tint.g > ln.tint.b);
+        for (float t : {0.0f, 0.2f, 1.3f, 7.7f}) {
+            const auto f = glow::animate(ln, t);
+            CHECK(std::fabs(f.intensity / ln.intensity - 1.0f) <= glow::CANDLE_FLICKER + 0.0001f);
+            CHECK(f.x == ln.x && f.y == ln.y && f.radius == ln.radius);
+        }
+    }
 
     // Neighbouring fixtures stay separate lights, at their own places.
     std::vector<light::Cell> cells(5 * 3);

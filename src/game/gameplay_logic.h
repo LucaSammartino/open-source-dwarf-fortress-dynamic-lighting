@@ -35,7 +35,7 @@ inline BurnPhase burn_phase(std::int64_t now, std::int64_t last_lit, int days,
 using fixtures::wall_offset;
 
 inline bool is_torch(fixtures::Kind kind) {
-    return fixtures::emitter(kind).source == light::Source::Torch;
+    return kind != fixtures::CAMPFIRE && fixtures::emitter(kind).source == light::Source::Torch;
 }
 
 inline bool visitor_eligible(bool visiting, bool sentient, bool citizen, bool hostile,

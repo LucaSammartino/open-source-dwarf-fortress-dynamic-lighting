@@ -1456,7 +1456,7 @@ DFhackCExport command_result plugin_init(color_ostream &out, std::vector<PluginC
         "dflight weather <clear|cloudy|rain|snow|fog|auto>; dflight visitors <on|off>; "
         "dflight <rain|fog> <on|off|auto>; dflight <clouds|fireflies|water> <on|off>; "
         "dflight burnout <on|off|days>; dflight fixtures; "
-        "dflight testlight <stand|copper|iron|tin|[copper_|iron_|tin_]wall_{n,s,e,w}|chandelier|iron_chandelier> <x> <y> <z>; "
+        "dflight testlight <stand|copper|iron|tin|[copper_|iron_|tin_]wall_{n,s,e,w}|chandelier|iron_chandelier|campfire|lantern> <x> <y> <z>; "
         "dflight testlight clear",
         dflight));
     const auto path =

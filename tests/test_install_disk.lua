@@ -41,7 +41,7 @@ else
     assert(#errors == 0 and dll == read(source..'/plugin/win64/dflight.plug.dll'))
     assert(marker == source..'\n' and sprite == read(source..'/plugin/data/chandelier.png'))
     local icons = {'LIGHTING', 'STAND_TORCH', 'COPPER_TORCH', 'IRON_TORCH', 'TIN_TORCH',
-                   'CHANDELIER', 'IRON_CHANDELIER'}
+                   'CHANDELIER', 'IRON_CHANDELIER', 'CAMPFIRE', 'LANTERN'}
     for _, prefix in ipairs{'', 'COPPER_', 'IRON_', 'TIN_'} do
         for _, side in ipairs{'N', 'S', 'E', 'W'} do
             table.insert(icons, prefix..'WALL_TORCH_'..side)

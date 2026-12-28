@@ -112,6 +112,16 @@ std::filesystem::path mod_icon(const std::string &file) {
     return std::filesystem::path(source) / "plugin" / "data" / "icons" / file;
 }
 
+bool world_has_fixture(fixtures::Kind kind) {
+    if (!df::global::world)
+        return false;
+    const char *code = fixtures::INFO[kind].code;
+    for (const auto *def : df::global::world->raws.buildings.all)
+        if (def && def->code == code)
+            return true;
+    return false;
+}
+
 void ensure_loaded(DFHack::color_ostream &out) {
     if (!df::global::enabler)
         return;
@@ -120,6 +130,8 @@ void ensure_loaded(DFHack::color_ostream &out) {
 
     for (int k = 0; k <= CATEGORY; ++k) {
         if (load_attempted[k])
+            continue;
+        if (k < CATEGORY && !world_has_fixture(static_cast<fixtures::Kind>(k)))
             continue;
         load_attempted[k] = true;
 

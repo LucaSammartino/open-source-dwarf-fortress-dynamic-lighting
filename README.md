@@ -8,7 +8,7 @@
 Dynamic lighting for Dwarf Fortress, as a DFHack plugin (53.18-r1). MIT licence.
 
 - Torchlight and magma glow with soft shadows, bounce light and light across z-levels
-- **Build > Lighting** with standing and wall torches in amber, green, blue and red, plus two chandeliers
+- **Build > Lighting** with standing and wall torches in amber, green, blue and red, chandeliers, campfires and lanterns
 - Day/night cycle with seasons and sun shadows, also from trees and buildings on lower levels
 - Rain, snow, fog, cloud shadows, fireflies and animated water
 - Bioluminescent caverns: each fungus tree its own colour, breathing slowly, with drifting spores
@@ -26,7 +26,7 @@ with `dflight shadows on`. Run `dflight` to check the current settings and timin
 
 [Install, commands and technical details](docs/DETAILS.md)
 
-**Get it:** [Dynamic Lighting on the Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3854490667) (needs DFHack; Windows only). The newer torch colours, wall torches, iron chandelier and Lighting menu entries need a newly generated world.
+**Get it:** [Dynamic Lighting on the Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3854490667) (needs DFHack; Windows only). The newer torch colours, wall torches, iron chandelier, campfire, lantern and Lighting menu entries need a newly generated world.
 
 ## Video
 
@@ -44,7 +44,7 @@ Some scenes were set up by script to show an effect.
 **Wall torches:** every colour comes as a standing torch and as wall torches for all four wall sides. Amber, green, blue and red rooms.
 ![Wall torches in four colours](docs/screenshots/wall-torches.jpg)
 
-**Lighting menu:** all 22 lights have their own category in the Build menu.
+**Lighting menu:** all 24 lights have their own category in the Build menu.
 
 **Light panel:** click any light to rename it, switch it on or off, change its intensity and size, or change its colour for one metal bar (tin for red, gold for yellow, copper for green, zinc for cyan, iron for blue, nickel for purple, silver for white; amber is free). It works on lights you have already built.
 
@@ -58,6 +58,7 @@ Green has a twisting vine, blue a pointed silver holder, red a heavy brazier,
 yellow a solar ring, cyan a cage lantern, purple a crescent, and white a fluted altar.
 The shapes remain visible when switched off or burned out, with no flame.
 All four wall directions are supported. Chandeliers keep their shape and take the colour in their candle flames.
+Campfires and lanterns change light colour in the panel while keeping their own art and flame colour.
 No new world or building raws are needed for these panel-selected designs.
 
 ![The eight torch colours and designs](docs/screenshots/torch-designs.png)

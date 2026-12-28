@@ -21,7 +21,7 @@ tested there, and the Workshop mod is Windows only.
    5.42), replace its last line, `exit $errorlevel;`, with
    `STDOUT->flush(); require POSIX; POSIX::_exit($errorlevel);`.
 4. The install rules place the plugin in `hack/plugins/`, `data/chandelier.png`
-   in `hack/data/dflight/`, and all 23 PNGs from `data/icons/` in
+   in `hack/data/dflight/`, and all 25 PNGs from `data/icons/` in
    `hack/data/dflight/icons/`. Use the same paths for a manual install.
 5. For craftable torches and fixtures, install `mod/` as a Dwarf Fortress mod
    and select it when creating a world. The plugin's lighting also works
@@ -61,8 +61,8 @@ tested there, and the Workshop mod is Windows only.
     dflight testlight stand <x> <y> <z>
                             light a tile as a fixture would, without the mod
                             (stand, copper, iron, tin, chandelier, iron_chandelier,
-                             wall_n, wall_s, wall_e, wall_w or a wall name
-                             prefixed with copper_, iron_ or tin_, e.g. tin_wall_n)
+                             campfire, lantern, wall_n, wall_s, wall_e, wall_w or a
+                             wall name prefixed with copper_, iron_ or tin_, e.g. tin_wall_n)
     dflight testlight clear remove the test lights (they are never saved)
 
 The plugin starts enabled with automatic glow on a first install. It saves
@@ -210,7 +210,7 @@ The `mod` folder adds buildings (custom workshops) that the plugin lights once
 they are fully built on a discovered tile. The Carpenter's **make torches**
 reaction makes two torch items from one log. With the plugin enabled in
 graphics mode, open **Build > Lighting** using the lantern icon. Standing torches
-come first, then wall torches by colour, then chandeliers. Pick the side with
+come first, then wall torches by colour, chandeliers, campfires and lanterns. Pick the side with
 the supporting wall. For example, place a **Red Wall Torch (N)** on the floor
 immediately south of the wall. Smelt cassiterite for tin bars.
 
@@ -233,10 +233,14 @@ Status: checked in game on Windows with a home-made test race (2026-12-28).
 | Red Wall Torch (N/S/E/W) | 1 torch and 1 tin bar | red | 6 |
 | Chandelier | 1 log | amber | 8 |
 | Iron Chandelier | 1 log and 1 iron bar | amber | 8 |
+| Campfire | 1 log | warm orange-amber | 9 |
+| Lantern | 1 torch and 1 iron bar | amber (steady) | 8 |
 
 DF stores building definitions in the world. Create a new world with these
-raws for the extra recipes. Older worlds keep their original building codes,
-materials and tooltips. Disabling the plugin returns the entries to Workshops.
+raws for the extra recipes, including campfires and lanterns. Older worlds
+(including 0.19 worlds) keep working as before with their original building
+codes, materials and tooltips, and only newly generated worlds offer campfires
+and lanterns. Disabling the plugin returns the entries to Workshops.
 
 Fixtures cast no shadows themselves. The flicker, and a wall torch's glow
 sitting towards its wall, need `dflight glow`; the tile lighting is steady and
@@ -254,7 +258,7 @@ who are dwarves, citizens, hostile or good at seeing in the dark are left out.
 With burnout enabled, standing and wall
 torches go dark when their lifetime expires. After at least one game day a
 fixture can relight by consuming a spare torch from fort stock. Torch ages are
-stored with the fortress site. Chandeliers burn indefinitely.
+stored with the fortress site. Chandeliers, campfires and lanterns burn indefinitely.
 
 A chandelier hangs above dwarves and items, so the plugin draws it itself, over
 2 x 2 tiles, from a 64-pixel frame in `hack/data/dflight/chandelier.png`.
@@ -289,8 +293,10 @@ the DFHack overlay with `overlay enable dflight.light` if needed.
   The original construction materials stay in the building.
 * **Reset** turns the light on and restores both sliders and the original
   colour. The name stays. Returning to a different metal colour still costs
-  its bar. If none is available, nothing changes. Both chandeliers reset to
-  amber for free. Chandeliers saved with the old warm white now start amber too.
+  its bar. If none is available, nothing changes. Chandeliers, campfires and
+  lanterns reset to amber for free. Chandeliers saved with the old warm white
+  now start amber too. Campfires and lanterns keep their own art and flame
+  colour when recoloured in the panel; only their emitted light changes colour.
 
 A spare bar is a whole, single bar on a revealed tile, including one in
 an available bin. Reserved, forbidden, owned, carried and installed items
@@ -477,7 +483,8 @@ are explicitly authored in each design, never inferred from body colours. Off ti
 rendered from the body alone, restoring its outline and any pixels behind the flame.
 `flame_logic.h` maps materials to a shared direction and colour/burning appearance key.
 The 20 torch kinds in FIXTURES (wood/copper/iron/tin, each standing and N/S/E/W) all use
-the selected design. Amber and legacy WarmWhite keep each kind's original frame; metal-native flames
+the selected design. Campfires and lanterns are skipped and keep their own building art.
+Amber and legacy WarmWhite keep each kind's original frame; metal-native flames
 are translated back to amber using explicit authored flame pixels.
 `flame_masks.h` removes only its native flame when extinguished. That mask is generated
 by `python tools/generate-flame-masks.py` from the original art before wall enamel
@@ -495,7 +502,8 @@ There are at most 16 generated appearances per torch source (seven lit/off pairs
 amber off, and amber lit for material raws with coloured flames), so 20 kinds need
 at most 320 slots for one source texture per kind. Additional material
 texture content variants share the same 512-entry cap. DFHack 53.18-r1 reserves 10,000
-slots globally; the plugin also loads 23 menu icons. Other plugins can consume that
+slots globally; the plugin also loads up to 25 menu icons (only for fixtures present in the
+world). Other plugins can consume that
 shared reserve; safe fallback and slot checks remain necessary. No handles or texture
 positions are serialized. A full plugin unload retains DFHack-owned surfaces until
 process shutdown, so repeated unload/reload cycles may consume additional slots.

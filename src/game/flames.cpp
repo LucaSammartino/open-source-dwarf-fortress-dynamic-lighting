@@ -115,7 +115,7 @@ void update() {
     for(auto *b:df::global::world->buildings.other.WORKSHOP_CUSTOM) {
         if(!b || b->z>*df::global::window_z || b->z<*df::global::window_z-8) continue;
         auto kind=map_reader::fixture_kind(b);
-        if(kind==fixtures::KINDS || kind==fixtures::CHANDELIER || kind==fixtures::IRON_CHANDELIER) continue;
+        if(!swaps_texture(kind)) continue;
         auto c=gameplay::controls(b->id,kind);
         const auto status=gameplay::fixture_status(*b,kind);
         if(status!=gameplay::FixtureStatus::Lit && status!=gameplay::FixtureStatus::BurnedOut) continue;

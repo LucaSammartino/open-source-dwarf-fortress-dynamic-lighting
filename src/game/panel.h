@@ -25,7 +25,7 @@ package.preload['plugins.dflight'] = function()
     local overlay = require('plugins.overlay')
     local Light = defclass(nil, overlay.OverlayWidget)
     Light.ATTRS{
-        desc='Adjust a torch or chandelier on its building sheet.',
+        desc='Adjust a light fixture on its building sheet.',
         viewscreens='dwarfmode/ViewSheets/BUILDING/Workshop/Custom',
         default_enabled=true, version=1,
         default_pos={x=-41, y=16},
