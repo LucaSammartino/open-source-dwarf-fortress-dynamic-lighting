@@ -109,6 +109,8 @@ void settings_compatibility() {
     CHECK(!settings::find_switch(old, "enabled") && !settings::find_switch(old, "glow"));
     CHECK(old.glass && settings::find_switch(old, "glass") == &old.glass);
     old.glass = false;
+    CHECK(old.glows && settings::find_switch(old, "glows") == &old.glows);
+    old.glows = false;
     old.shadows = false;
     settings::Values loaded;
     CHECK(settings::save(path, old) && settings::load(path, loaded));

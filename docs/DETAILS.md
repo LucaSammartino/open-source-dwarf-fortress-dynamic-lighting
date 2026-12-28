@@ -37,6 +37,7 @@ tested there, and the Workshop mod is Windows only.
     dflight night <0-100>             outdoor light level at night (default 38)
     dflight glass on|off              coloured glass and floor patterns (default on)
     dflight fungi on|off              glowing cavern plants (default on)
+    dflight glows on|off              extra material, ghost and creature lights (default on)
     dflight glow                     toggle glow (default on)
     dflight glow auto                select Direct3D 9 when available, with SDL fallback
     dflight glow sdl                 force the SDL glow backend
@@ -125,6 +126,31 @@ from a lamp, fire or daylight.
 - `night` is the strength of the blue moonlight on tiles open to the sky. Bad
   weather never makes the day darker than this. Water, smoke and mist, cloud
   shadows and fog still darken what lies under them, in proportion.
+
+## Extra glows
+
+`dflight glows off` restores the previous creature lighting and turns off the
+extra sources below. The switch is saved and starts on. The separate
+`dflight glow` command controls soft shadows and the glow rendering pass.
+
+- Discovered adamantine walls, floors and constructions give off a cool blue
+  light. The plugin checks the feature or mineral assignment at that square,
+  or the construction's own material. It recognises `DEEP_SPECIAL` ore and
+  its thread metal, plus `DIVINE` materials marked `IS_METAL`.
+- The underworld's glowing barriers and glowing floors have a pink tint.
+  Eerie pits have none.
+- Active ghosts give off pale light only after announcement and while visible.
+  Creatures can also glow from a species glow symbol, a game-marked glow
+  such as eyes, or body layers made of the same luminous materials.
+
+These faint lights reach at most one open tile in each cardinal direction on
+the viewed level. They never stack, bounce, travel between levels or compete
+with existing emitters, including Lua lights. The worker applies them after
+building the glow scene, so a metal floor adds no lights to the renderer.
+
+Existing luminous creatures keep their reach and use the caste's glow
+foreground and brightness when supplied, falling back to the species glow
+colour for a species glow symbol. Fire and magma keep their original colours.
 
 ## Glowing caverns
 

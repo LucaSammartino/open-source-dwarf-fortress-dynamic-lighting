@@ -43,6 +43,7 @@ struct Values {
     bool water = true;
     bool fungi = true;
     bool glass = true;
+    bool glows = true;
 };
 
 // These switches use identical command and config names. Keep glowing and
@@ -58,6 +59,7 @@ inline constexpr Switch switches[] = {
     {"visitors", &Values::visitors}, {"rain", &Values::rain},
     {"clouds", &Values::clouds}, {"fog", &Values::fog},
     {"fireflies", &Values::fireflies}, {"water", &Values::water}, {"fungi", &Values::fungi},
+    {"glows", &Values::glows},
 };
 
 inline bool *find_switch(Values &values, const std::string &key) {
