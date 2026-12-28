@@ -435,7 +435,7 @@ embark, then run:
 
 ## Research
 
-See [docs/research](research/README.md).
+See [docs/research](research/README.md), and [working with other mods](compatibility/README.md).
 
 ## Colour-selected fixture textures
 
