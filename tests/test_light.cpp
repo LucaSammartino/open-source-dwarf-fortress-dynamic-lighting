@@ -442,15 +442,27 @@ void bounce_entrance() {
            "SSSS..........",
            "SSSS..........",
            "##############"});
-    const auto b = bounced(m);
-    const auto shown = [&](int x) {
-        const float fill = std::pow(b[m.w + x].r, 0.7f); // as the shader brightens
-        return m.at(x, 1).r * (1.0f + std::min(1.0f, fill));
-    };
-    CHECK(b[m.w + 3].r == 0); // daylit
-    // The slack covers where daylight sinks below the ambient level.
-    for (int x = 4; x < m.w; ++x)
-        CHECK(shown(x) <= shown(x - 1) + 0.015f);
+    // White, then the skies of a summer noon, a winter noon and a sunset (sky.h).
+    for (const light::Rgb sky : {light::Rgb{1, 1, 1}, light::Rgb{0.98f, 0.96f, 0.86f},
+                                 light::Rgb{0.83f, 0.88f, 0.94f}, light::Rgb{0.9f, 0.6f, 0.36f}}) {
+        for (light::Cell &c : m.cells) {
+            c.sky_color = sky;
+            c.sky_spill = light::daylight();
+            c.sky_spill.color.r *= sky.r;
+            c.sky_spill.color.g *= sky.g;
+            c.sky_spill.color.b *= sky.b;
+        }
+        const auto b = bounced(m);
+        const auto direct = light::solve(m.w, m.h, m.cells, light::Rgb{});
+        const auto shown = [&](int x) {
+            const float fill = std::pow(b[m.w + x].r, 0.7f); // as the shader brightens
+            return std::max(direct[m.w + x].r, 0.25f) * (1.0f + std::min(1.0f, fill));
+        };
+        CHECK(b[m.w + 3].r == 0); // outdoors
+        // The slack covers where daylight sinks below the ambient level.
+        for (int x = 4; x < m.w; ++x)
+            CHECK(shown(x) <= shown(x - 1) + 0.02f);
+    }
 }
 
 // A stack of one-row levels, [0] at the lowest dz.

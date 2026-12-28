@@ -435,6 +435,9 @@ int main() {
                 light::Cell &c = lc[y * w2 + x];
                 c.opaque = y < 2 || y > 3 || x < 1 || x > 28;
                 c.sky = !c.opaque && x <= 6;
+                c.sky_color = {1.0f, 0.98f, 0.88f}; // summer noon in sky.h, not pure white
+                c.sky_spill.color.g *= c.sky_color.g;
+                c.sky_spill.color.b *= c.sky_color.b;
             }
         const auto off = map_shot(w2, h2, t, lc, 0.0f, "entrance_off.bmp");
         const auto on = map_shot(w2, h2, t, lc, 0.5f, "entrance_on.bmp");
@@ -447,6 +450,23 @@ int main() {
         }
         std::printf("\nentrance: largest rise going in %d\n", rise);
         CHECK(rise <= 3);
+        // Nor may the bounce start with a visible line at the mouth: compare what it
+        // adds in the quarter tile on each side of it.
+        const auto strip = [&](const std::vector<DWORD> &im, int from, int to) {
+            int sum = 0;
+            for (int y = 2 * t; y < 4 * t; ++y)
+                for (int x = from; x < to; ++x)
+                    sum += (im[y * w2 * t + x] >> 16) & 255;
+            return static_cast<float>(sum) / ((to - from) * 2 * t);
+        };
+        const auto most = map_shot(w2, h2, t, lc, 1.0f, "entrance_max.bmp");
+        const int mouth = 7 * t, q = t / 4;
+        const auto line = [&](const std::vector<DWORD> &im) {
+            const float in = strip(im, mouth, mouth + q) - strip(off, mouth, mouth + q);
+            return in - (strip(im, mouth - q, mouth) - strip(off, mouth - q, mouth));
+        };
+        std::printf("entrance: line at the mouth %.1f, at full bounce %.1f\n", line(on), line(most));
+        CHECK(line(on) <= 3.0f && line(most) <= 4.0f);
     }
 
     // Fixtures in one room: a torch on the west wall, a chandelier, and a stand

@@ -51,6 +51,46 @@ inline float daylit(const light::Rgb &d) {
     return std::min(1.0f, d.r) * std::min(1.0f, std::max(0.0f, (d.b / d.r - 0.8f) / 0.16f));
 }
 
+// How far indoors each tile is: 0 on outdoor tiles, 1 from light::SKY_RADIUS tiles
+// of open path away. Unlike daylit() it works for every sky, which is yellow in
+// summer, orange at dusk and blue at night.
+inline std::vector<float> indoors(int w, int h, const std::vector<light::Cell> &cells) {
+    constexpr float DEEP = static_cast<float>(light::SKY_RADIUS);
+    std::vector<float> path(cells.size(), DEEP);
+    const auto passable = [&](int x, int y) {
+        return x >= 0 && y >= 0 && x < w && y < h && open(cells[y * w + x]);
+    };
+    std::vector<int> queue;
+    for (size_t i = 0; i < cells.size(); ++i)
+        if (cells[i].sky && open(cells[i]))
+            path[i] = 0;
+    for (size_t i = 0; i < cells.size(); ++i) {
+        if (path[i] > 0)
+            continue;
+        const int x = static_cast<int>(i) % w, y = static_cast<int>(i) / w;
+        for (int k = 0; k < 8; ++k)
+            if (passable(x + NX[k], y + NY[k]) && !cells[(y + NY[k]) * w + x + NX[k]].sky) {
+                queue.push_back(static_cast<int>(i)); // only the edge has work to do
+                break;
+            }
+    }
+    for (size_t n = 0; n < queue.size(); ++n) {
+        const int i = queue[n], x = i % w, y = i / w;
+        for (int k = 0; k < 8; ++k) {
+            const int nx = x + NX[k], ny = y + NY[k];
+            const float next = path[i] + (k < 4 ? 1.0f : 1.41421f);
+            if (!passable(nx, ny) || next >= path[ny * w + nx] ||
+                (k >= 4 && !(passable(nx, y) && passable(x, ny))))
+                continue;
+            path[ny * w + nx] = next;
+            queue.push_back(ny * w + nx);
+        }
+    }
+    for (float &p : path)
+        p /= DEEP;
+    return path;
+}
+
 inline int bucket(float level) {
     return std::min(BUCKETS - 1, static_cast<int>(level * (BUCKETS - 1)));
 }
@@ -107,11 +147,12 @@ inline std::vector<light::Rgb> solve(int w, int h, const std::vector<light::Cell
     // tiles get none, and it fades in with distance from them, so that an entrance
     // has no edge and is never brighter inside than out.
     std::vector<light::Rgb> out(cells.size());
+    const std::vector<float> inside = detail::indoors(w, h, cells);
     for (size_t i = 0; i < cells.size(); ++i) {
         const light::Rgb &d = direct[i];
         const float k = level[i] *
                         (1.0f - DOMINANCE * std::min(1.0f, std::max({d.r, d.g, d.b}))) *
-                        (1.0f - detail::daylit(d));
+                        std::min(inside[i], 1.0f - detail::daylit(d));
         out[i] = {colour[i].r * k, colour[i].g * k, colour[i].b * k};
     }
     return out;
