@@ -474,9 +474,10 @@ void river_corner() {
     mask_preview<6>(after, "river_after.bmp", false);
     const float half = 0.5f / SAMPLES;
     CHECK(shade(before, 3 - half, 2.5f) < 110 && shade(before, 3 + half, 2.5f) == 255);
-    CHECK(shade(after, 2.5f, 2.5f) < 110);
-    CHECK(shade(after, 3 - half, 2.5f) > 110 && shade(after, 3 + half, 2.5f) < 255);
-    CHECK(shade(after, 2.5f, 2 + half) > 110 && shade(after, 2.5f, 2 - half) < 255);
+    const int center = shade(after, 2.5f, 2.5f);
+    CHECK(std::abs((255 - center) - 0.4f * (255 - shade(before, 2.5f, 2.5f))) <= 1);
+    CHECK(shade(after, 3 - half, 2.5f) > center && shade(after, 3 + half, 2.5f) < 255);
+    CHECK(shade(after, 2.5f, 2 + half) > center && shade(after, 2.5f, 2 - half) < 255);
     CHECK(shade(after, 3.5f, 2.5f) == 255);
 }
 

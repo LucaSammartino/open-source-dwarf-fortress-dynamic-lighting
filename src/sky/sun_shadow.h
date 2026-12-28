@@ -19,6 +19,7 @@ constexpr int MAX_DISTANCE = 32; // horizontal tiles
 constexpr int MAX_LEVELS = 8;    // above the ground that takes the shadow
 constexpr int MAX_DEPTH = 8;     // levels seen below the viewed one
 constexpr float SLOPE_SHADE = 0.45f; // most that a ramp is darkened
+constexpr float WATER_WALL_SHADE = 0.4f; // fraction of wall darkness retained on water
 constexpr int HALO = MAX_DISTANCE + 2; // includes the widest penumbra
 
 struct Rect {
@@ -641,7 +642,9 @@ inline Image rasterize_level(const Geometry &scene, const Step &sun, TreeLayer *
                         for (int i = -2; i <= 2; ++i)
                             sum += weight[j + 2] * weight[i + 2] * row[std::clamp(x + i, 0, w - 1)];
                     }
-                    levels[y * w + x] = static_cast<std::uint8_t>((sum + 128) / 256);
+                    const int blurred = (sum + 128) / 256;
+                    levels[y * w + x] = static_cast<std::uint8_t>(
+                        255 - std::lround((255 - blurred) * WATER_WALL_SHADE));
                 }
             }
         }

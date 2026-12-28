@@ -169,7 +169,8 @@ and point east in the evening. The penumbra widens with distance from the
 caster, fading through three bands into direct light. Shadows retain a cool
 skylight tint. Each visible ground level receives its own shadows, up to eight
 levels below the camera. Ramps limit the darkness at a wall base.
-Bank shadows fade gently across the water surface, even at corners.
+On water, wall shadows have feathered edges even at bank corners and retain
+40% of their darkness. Tree shadows keep their usual strength.
 Cloud cover softens and fades the shadows, and they disappear under
 overcast skies, rain or fog. Wall tops and underground tiles are excluded.
 
