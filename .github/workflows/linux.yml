@@ -55,7 +55,7 @@ jobs:
   smoke:
     needs: build
     runs-on: ubuntu-22.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -64,20 +64,25 @@ jobs:
           path: artifact
       - run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xauth imagemagick p7zip-full libsdl2-2.0-0 libsdl2-image-2.0-0 libglu1-mesa
+          sudo apt-get install -y xvfb xauth imagemagick p7zip-full libsdl2-2.0-0 libsdl2-image-2.0-0 libglu1-mesa gdb
       - name: Install DF, DFHack, Dreamfort and Dynamic Lighting
         run: bash tools/ci/install-linux.sh
       - name: Test the plugin and Workshop update
+        env:
+          CORE_DIR: /tmp/dflight-cores
         run: |
           set -o pipefail
-          timeout -k 15s 8m xvfb-run -a -s '-screen 0 1440x900x24' bash tools/ci/smoke.sh 2>&1 | tee smoke.log
+          mkdir -p "$CORE_DIR"
+          sudo sysctl -w "kernel.core_pattern=$CORE_DIR/core.%p.%e"
+          ulimit -c unlimited
+          timeout -k 15s 15m xvfb-run -a -s '-screen 0 1440x900x24' bash tools/ci/smoke.sh 2>&1 | tee smoke.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: dflight-linux-smoke
           path: |
             smoke.log
-            DF/screen.png
+            DF/screen*.png
             DF/**/*.log
             DF/**/gamelog*
             DF/**/errorlog*
