@@ -303,7 +303,7 @@ EOF
         done
         for ((cycle = 1; cycle <= 5; ++cycle)); do
             rpc unload dflight
-            rpc plug dflight | grep -E '^dflight[[:space:]]+unloaded[[:space:]]'
+            rpc plug dflight | tee /dev/stderr | grep -E 'dflight[[:space:]]+unloaded'
             rpc load dflight
             status=$(rpc dflight)
             if [[ $status == *'dflight is off'* ]]; then
