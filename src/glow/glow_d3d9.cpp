@@ -351,7 +351,7 @@ bool draw(IDirect3DDevice9 *device, const Scene &scene, int world_x0, int world_
         return false;
     }
     // A lost device (alt-tab from full screen) is not an error: skip the frame.
-    if (device->TestCooperativeLevel() != D3D_OK)
+    if (device_lost(device))
         return true;
     if (!create(device, error))
         return false;
@@ -463,6 +463,8 @@ void release() {
     res.frames.clear();
 }
 
+bool device_lost(IDirect3DDevice9 *device) { return device->TestCooperativeLevel() != D3D_OK; }
+
 void release_device(IDirect3DDevice9 *device) { device->Release(); }
 
 bool pin_module() {
@@ -490,6 +492,8 @@ bool draw(IDirect3DDevice9 *, const Scene &, int, int, const Quad &, const Clip 
 }
 
 void release() {}
+
+bool device_lost(IDirect3DDevice9 *) { return false; }
 
 void release_device(IDirect3DDevice9 *) {}
 

@@ -30,6 +30,10 @@ bool draw(IDirect3DDevice9 *device, const Scene &scene, int world_x0, int world_
           const Quad &quad, const Clip &clip, float seconds, std::string &error,
           float bounce = 0.0f);
 
+// True while the device cannot draw, such as with the game minimised. Nothing can be
+// created on it until its owner resets it.
+bool device_lost(IDirect3DDevice9 *device);
+
 // Drop every device resource. Render thread only; safe to call repeatedly.
 void release();
 
