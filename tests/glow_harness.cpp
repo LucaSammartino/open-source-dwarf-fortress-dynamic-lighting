@@ -416,7 +416,7 @@ int main() {
                 with += (on[(14 * t + row) * W + x] >> 16) & 255;
                 without += (off[(14 * t + row) * W + x] >> 16) & 255;
             }
-            return static_cast<float>(with) / without;
+            return static_cast<float>(with) / std::max(without, 1);
         };
         std::printf("bounce lift beside the wall %.2f, mid corridor %.2f\n", lift(1), lift(t - 1));
         CHECK(lift(1) > 1.0f && lift(1) + 0.15f < lift(t - 1));
