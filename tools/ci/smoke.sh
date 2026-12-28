@@ -35,6 +35,7 @@ poll() {
 poll 90 'Title ready' dflight-smoke title
 rpc dflight
 mod=mods/df_lighting
+rpc lua 'local fs=dfhack.filesystem; local b=fs.getBaseDir() print("base", b, "hack", dfhack.getHackPath(), "os", dfhack.getOSType(), dfhack.getDFHackVersion()) for _,f in ipairs(fs.listdir_recursive(b.."mods/",0) or {}) do print("mod", f.path, f.isdir) end'
 rpc lua -f "$mod/scripts_modinstalled/dflight-install.lua"
 cmp "$mod/plugin/linux64/dflight.plug.so" hack/plugins/dflight.plug.so
 # Verify the loader actually mapped the replacement, even if dlclose
