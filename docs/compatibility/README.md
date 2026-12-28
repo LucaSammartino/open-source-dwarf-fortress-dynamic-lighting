@@ -1,6 +1,7 @@
 # Working with other mods
 
-Which Steam Workshop mods to support, and in what order.
+Which Steam Workshop mods to support, and in what order. The list for players is
+[COMPATIBLE-MODS.md](../COMPATIBLE-MODS.md). The Steam page links to it, so do not move or rename it.
 
 [workshop-mods.csv](workshop-mods.csv) lists all 1,608 mods on the Workshop on
 2026-12-28, by current subscribers.
