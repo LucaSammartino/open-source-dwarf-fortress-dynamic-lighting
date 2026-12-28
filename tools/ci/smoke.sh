@@ -79,6 +79,11 @@ collect_backtrace() {
         else
             echo "ERROR: No core dump from DF/dwarfort found in $CORE_DIR"
         fi
+        if [[ -f "gdb-${run}.log" ]]; then
+            sleep 5
+            echo "--- gdb watching the process ---"
+            grep -v '^\[New\|^\[Thread' "gdb-${run}.log" | head -n 80
+        fi
         # DFHack catches crashes itself and exits 1, leaving its own report here.
         cat crashlog/*.txt 2>/dev/null || echo "no DFHack crashlog"
         echo "--- last 50 lines of stderr.log ---"
@@ -253,6 +258,12 @@ EOF
         poll 30 'sdl, active sdl' dflight
 
         # Screenshots while Dreamfort remains paused: disabled, noon (0.5), midnight (0).
+        # DFHack's crash handler keeps only one frame, so watch with gdb, which
+        # sees the signal first, for the whole off and on sequence.
+        sudo timeout -k 5 300 gdb -batch -iex 'set debuginfod enabled off' -p "$game" \
+            -ex 'handle SIGPIPE SIG32 SIG33 SIG34 nostop noprint pass' \
+            -ex continue -ex 'thread apply all bt' -ex 'info sharedlibrary' -ex detach >gdb-plugin.log 2>&1 &
+        sleep 8
         rpc disable dflight
         poll 30 'dflight is off' dflight
         poll 30 'active none' dflight
