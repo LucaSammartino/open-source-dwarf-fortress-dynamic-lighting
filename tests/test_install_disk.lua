@@ -44,7 +44,7 @@ else
     assert(marker == source..'\n' and sprite == read(source..'/plugin/data/chandelier.png'))
     assert(read(target..'/scripts/dflight-uninstall.lua') == assert(read(source..'/plugin/dflight-uninstall.lua')))
     local icons = {'LIGHTING', 'STAND_TORCH', 'COPPER_TORCH', 'IRON_TORCH', 'TIN_TORCH',
-                   'CHANDELIER', 'IRON_CHANDELIER'}
+                   'CHANDELIER', 'IRON_CHANDELIER', 'CAMPFIRE', 'LANTERN'}
     for _, prefix in ipairs{'', 'COPPER_', 'IRON_', 'TIN_'} do
         for _, side in ipairs{'N', 'S', 'E', 'W'} do
             table.insert(icons, prefix..'WALL_TORCH_'..side)

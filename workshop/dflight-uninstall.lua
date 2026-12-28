@@ -208,7 +208,7 @@ local function uninstall()
     remove_managed(hack .. 'data/dflight/chandelier.png')
 
     local icons = {'LIGHTING', 'STAND_TORCH', 'COPPER_TORCH', 'IRON_TORCH', 'TIN_TORCH',
-                   'CHANDELIER', 'IRON_CHANDELIER'}
+                   'CHANDELIER', 'IRON_CHANDELIER', 'CAMPFIRE', 'LANTERN'}
     for _, prefix in ipairs{'', 'COPPER_', 'IRON_', 'TIN_'} do
         for _, side in ipairs{'N', 'S', 'E', 'W'} do
             table.insert(icons, prefix .. 'WALL_TORCH_' .. side)

@@ -15,7 +15,10 @@ int main() {
   const auto kind=static_cast<Kind>(k);
   const auto w=wall_offset(kind);
   assert(flames::direction(kind)==(w.dy<0 ? 1 : w.dy>0 ? 2 : w.dx>0 ? 3 : w.dx<0 ? 4 : 0));
+  const bool plain = kind==CHANDELIER || kind==IRON_CHANDELIER || kind==CAMPFIRE || kind==LANTERN;
+  assert(flames::swaps_texture(kind)==!plain);
  }
+ assert(!flames::swaps_texture(KINDS));
  for(int d=0;d<5;++d) for(int c=0;c<7;++c) {
   int visible=0,changed=0;
   for(int i=0;i<1024;++i) {

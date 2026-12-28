@@ -35,6 +35,10 @@ PAL = {
     'b': (130, 92, 24), 'B': (206, 160, 48), 'G': (255, 228, 120),
     # wax
     'c': (236, 228, 200), 'C': (190, 176, 146),
+    # stone, ash and lantern glass
+    'K': (84, 80, 74), 'M': (132, 126, 118), 'S': (178, 172, 160),
+    'A': (58, 46, 38),
+    'g': (158, 186, 198), 'z': (212, 232, 240),
 }
 OUTLINE = (22, 14, 12)
 FLAME_KEYS = set('rowyvmautsRFh')
@@ -145,6 +149,96 @@ def tin_torch():
     put(px, 10, 1, ['.....F.....', '....FF.....', '....FhF..F.', '.F.RFhF..F.',
                     '.FRFFhFFFF.', '.FFhhhhFFFR', 'RFhhwwhhFFR', 'RFhwwwwhhFR',
                     'RFhhwwwhhFR', '.RFhhhhhFR.', '..RFFFFFR..'])
+    return px
+
+
+def campfire(lit=True):
+    # Ring of cobble stones with crossed logs and a warm fire, seen from above.
+    px = {}
+    # Charred ash pit inside the ring.
+    for y in range(8, 25):
+        for x in range(6, 26):
+            if ((x - 15.5) / 9.2) ** 2 + ((y - 16.5) / 7.8) ** 2 <= 1.0:
+                px[(x, y)] = 'A'
+    # Eight rounded cobble stones around the perimeter.
+    put(px, 12, 5, ['..SSSS..', '.SSMMMK.', '.SMMMKK.', '..KKKK..'])
+    put(px, 6, 7, ['..SSS.', '.SMMMK', 'SMMMKK', 'SMMKK.', '.KKK..'])
+    put(px, 20, 7, ['.SSS..', 'SMMMK.', 'SMMMKK', '.MMKKK', '..KKK.'])
+    put(px, 3, 13, ['.SSS.', 'SMMMK', 'SMMMK', 'SMMKK', 'SMKK.', '.KK..'])
+    put(px, 24, 13, ['.SSS.', 'SMMMK', 'SMMMK', 'SMMKK', '.MKKK', '..KK.'])
+    put(px, 6, 20, ['.SSS..', 'SMMMK.', 'SMMMKK', '.SMKKK', '..KKK.'])
+    put(px, 20, 20, ['..SSS.', '.SMMMK', 'SMMMKK', 'MMKKK.', '.KKK..'])
+    put(px, 12, 23, ['..SSSS..', '.SMMMMK.', '.SMMMKK.', '..KKKK..'])
+    # Crossed logs resting across the fire pit.
+    for i in range(13):
+        x1, y1 = 9 + i, 11 + (i * 10) // 12
+        px[(x1, y1 - 1)] = 'L'
+        px[(x1, y1)] = 'W'
+        px[(x1, y1 + 1)] = 'D'
+        x2, y2 = 22 - i, 11 + (i * 10) // 12
+        px[(x2, y2 - 1)] = 'L'
+        px[(x2, y2)] = 'W'
+        px[(x2, y2 + 1)] = 'D'
+    if lit:
+        # Central campfire flame with stray sparks.
+        put(px, 10, 7, [
+            '.....r......',
+            '....rr...r..',
+            '..r.ror.....',
+            '...roor.r...',
+            '..rooyoor...',
+            '.rroyyyoor..',
+            '.royywwyor..',
+            '.roywwwwyor.',
+            '.royywwyor..',
+            '..rooyyoor..',
+            '...rooor....',
+            '....rrr.....',
+        ])
+    return px
+
+
+def lantern(lit=True):
+    # Small iron and glass lantern on a sturdy post.
+    px = {}
+    put(px, 14, 1, ['.HI.', 'H..k', '.Ik.'])
+    put(px, 9, 4, [
+        '....HIIIIk....',
+        '..HHIIIIIIkk..',
+        '.HIIIIIIIIIIk.',
+        'HIIIIIIIIIIIIk',
+    ])
+    put(px, 10, 8, [
+        'HIzzggggggIk',
+        'HIzgggggggIk',
+        'HIzgggggggIk',
+        'HIggggggggIk',
+        'HIggggggggIk',
+        'HIggggggggIk',
+        'HIggggggggIk',
+        'HIggggggggIk',
+        'HIggGBBbggIk',
+        'HIIIIIIIIIIk',
+        '.HIIIIIIIIk.',
+    ])
+    if lit:
+        put(px, 13, 9, [
+            '..rr..',
+            '.roor.',
+            'royyor',
+            'oywwyo',
+            'oywwyo',
+            'rooyor',
+            '.rrrr.',
+        ])
+    put(px, 14, 19, ['HIIk', 'HLWD', 'HLWD', 'HLWD', 'HLWD', 'HLWD', 'HIIk'])
+    put(px, 10, 26, [
+        '...HIIIIk...',
+        '..HHIIIIkk..',
+        '.HIIIIIIIIk.',
+        'HIIIIIIIIIIk',
+        'kkkkkkkkkkkk',
+    ])
     return px
 
 
@@ -361,6 +455,10 @@ FIXTURES = [
     *wall_set('Green', 'COPPER'),
     *wall_set('Blue', 'IRON'),
     *wall_set('Red', 'TIN'),
+    ('DFL_CAMPFIRE', 'Campfire', campfire,
+     'Wide, warm flickering firelight. Needs one log.', None),
+    ('DFL_LANTERN', 'Lantern', lantern,
+     'Steady amber light. Needs one torch from a carpenter and one iron bar.', 'IRON'),
 ]
 
 
@@ -410,7 +508,8 @@ def main():
             icon = sprite_art.resize((32, 32), Image.Resampling.LANCZOS)
         else:
             pixels = paint()
-            unbuilt, sprite = render(pixels, unbuilt=True), render(pixels)
+            unbuilt_px = paint(False) if paint in (campfire, lantern) else pixels
+            unbuilt, sprite = render(unbuilt_px, unbuilt=True), render(pixels)
             icon = sprite
         page.paste(unbuilt, (32 * i, 32))
         page.paste(sprite, (32 * i, 64))
@@ -436,7 +535,7 @@ def main():
             for dy, y in ((0, 0), (1, row)):
                 gfx.append('[TILE_GRAPHICS:DFL_FIXTURES:%d:%d:WORKSHOP_CUSTOM:%s:%d:0:%d]'
                            % (i, y, code, stage, dy))
-        glyph = "'Y'" if paint is None else '19' if 'WALL' not in code else "'!'"
+        glyph = "'Y'" if paint is None else '15' if code == 'DFL_CAMPFIRE' else '19' if 'WALL' not in code else "'!'"
         raws += [
             '',
             '[BUILDING_WORKSHOP:%s]' % code,
@@ -451,7 +550,7 @@ def main():
             '\t[TILE:1:1:%s]' % glyph,
             '\t[COLOR:1:1:6:0:1]',
         ]
-        if paint is None:
+        if paint is None or code == 'DFL_CAMPFIRE':
             raws.append('\t[BUILD_ITEM:1:WOOD:NONE:NONE:NONE]')
         else:
             raws.append(f'\t[BUILD_ITEM:1:TOOL:{TORCH_ITEM}:NONE:NONE]')

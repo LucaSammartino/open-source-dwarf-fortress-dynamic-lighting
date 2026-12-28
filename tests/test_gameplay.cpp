@@ -138,12 +138,22 @@ void test_controls() {
     check(e.radius == 12 && e.dx == -WALL_OFFSET && near(e.color.r,1.5f) &&
           near(e.color.g,RED.g*1.5f), "Size and intensity preserve direction");
     check(defaults(CHANDELIER).colour == Colour::Amber && defaults(IRON_CHANDELIER).colour == Colour::Amber &&
-          defaults(STAND).colour == Colour::Amber && !needs_bar(Colour::Green, defaults(CHANDELIER).colour),
-          "Torches and chandeliers all start amber, and resetting to amber is free");
+          defaults(STAND).colour == Colour::Amber && defaults(CAMPFIRE).colour == Colour::Amber &&
+          defaults(LANTERN).colour == Colour::Amber && !needs_bar(Colour::Green, defaults(CHANDELIER).colour) &&
+          !needs_bar(Colour::Green, defaults(CAMPFIRE).colour) && !needs_bar(Colour::Blue, defaults(LANTERN).colour),
+          "Torches, chandeliers, campfires and lanterns start amber, and resetting to amber is free");
     e = adjusted(CHANDELIER, *high);
     auto lamp = glow::build(1,1,cells,0,0).lights.at(0);
     check(lamp.candle && lamp.radius == 16 && near(lamp.intensity,0.9f) &&
           near(glow::animate(lamp,0).g,RED.g), "Tint chandelier without changing its animation");
+    e = adjusted(CAMPFIRE, *high);
+    lamp = glow::build(1,1,cells,0,0).lights.at(0);
+    check(lamp.fire && !lamp.candle && lamp.radius == 18 && near(lamp.intensity,1.125f) &&
+          near(glow::animate(lamp,0).r,RED.r), "Recolour and resize campfire while keeping flicker");
+    e = adjusted(LANTERN, *high);
+    lamp = glow::build(1,1,cells,0,0).lights.at(0);
+    check(lamp.candle && !lamp.fire && lamp.radius == 16 && near(lamp.intensity,0.9f) &&
+          near(glow::animate(lamp,0).g,RED.g), "Recolour and resize lantern while keeping steady glow");
     e = adjusted(STAND, {true,50,50,Colour::Amber});
     lamp = glow::build(1,1,cells,0,0).lights.at(0);
     check(lamp.radius == 4 && near(lamp.intensity,0.375f) && near(lamp.tint.g,0.66f),
@@ -214,13 +224,18 @@ void test_visitors_and_walls() {
                   near(glow.dy, wall.dy * fixtures::WALL_OFFSET), "Glow follows colour and mount");
         }
     }
-    check(!is_torch(fixtures::IRON_CHANDELIER) && !is_torch(fixtures::KINDS),
-          "Chandeliers and unrelated buildings do not consume fuel");
+    check(!is_torch(fixtures::IRON_CHANDELIER) && !is_torch(fixtures::CAMPFIRE) &&
+          !is_torch(fixtures::LANTERN) && !is_torch(fixtures::KINDS),
+          "Chandeliers, campfires, lanterns and unrelated buildings do not consume fuel");
     const auto stand = wall_offset(fixtures::STAND);
     const auto chandelier = wall_offset(fixtures::CHANDELIER);
-    check(stand.dx == 0 && stand.dy == 0 && chandelier.dx == 0 && chandelier.dy == 0,
-          "Standing and hanging fixtures have no wall requirement");
-    check(is_torch(fixtures::STAND) && is_torch(fixtures::WALL_W) && !is_torch(fixtures::CHANDELIER),
+    const auto campfire = wall_offset(fixtures::CAMPFIRE);
+    const auto lantern = wall_offset(fixtures::LANTERN);
+    check(stand.dx == 0 && stand.dy == 0 && chandelier.dx == 0 && chandelier.dy == 0 &&
+          campfire.dx == 0 && campfire.dy == 0 && lantern.dx == 0 && lantern.dy == 0,
+          "Standing, hanging, campfire and lantern fixtures have no wall requirement");
+    check(is_torch(fixtures::STAND) && is_torch(fixtures::WALL_W) && !is_torch(fixtures::CHANDELIER) &&
+          !is_torch(fixtures::CAMPFIRE) && !is_torch(fixtures::LANTERN),
           "Only standing and wall torches burn out");
 }
 
