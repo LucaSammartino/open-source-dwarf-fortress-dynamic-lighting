@@ -63,7 +63,9 @@ No new world or building raws are needed for these panel-selected designs.
 ![The eight torch colours and designs](docs/screenshots/torch-designs.png)
 
 Original pixel art is authored in `mod/make_designs.py` and embedded in the DLL;
-run `python mod/make_designs.py` after editing it. No additional runtime asset ships.
+run `python mod/make_designs.py` after editing it. Add
+`docs/screenshots/torch-designs.png` to that command to redraw the sheet above.
+No additional runtime asset ships.
 
 ![Lighting category in the Build menu](docs/screenshots/lighting-menu.jpg)
 

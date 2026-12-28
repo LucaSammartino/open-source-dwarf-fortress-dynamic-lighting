@@ -1,7 +1,11 @@
-"""Original colour-selected fixture art. No external assets. Run to embed RGBA tiles."""
+"""Original colour-selected fixture art. No external assets. Run to embed RGBA tiles.
+
+Usage: python make_designs.py [preview.png]
+"""
 from pathlib import Path
+import sys
 import make_art as a
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 
 COLOURS = (1, 2, 3, 5, 6, 7, 8)
 
@@ -131,4 +135,31 @@ def generate():
         lines.append('{'+','.join(hex(v) for v in values)+'},')
     lines+=['};','}']
     target.write_text('\n'.join(lines)+'\n')
-if __name__=='__main__':generate()
+
+def preview(path):
+    """Sheet of all eight colours: standing lit, standing unlit, wall lit, wall unlit."""
+    names = {0:'Amber',1:'Green',2:'Blue',3:'Red',5:'Yellow',6:'Cyan',7:'Purple',8:'White'}
+    rows = [('Standing',0,True),('Unlit',0,False),('On a wall',1,True),('Unlit',1,False)]
+    size, gap, left, top = 128, 8, 100, 36
+    sheet = Image.new('RGB', (left+len(names)*(size+gap), top+len(rows)*(size+gap)), (20,20,20))
+    draw = ImageDraw.Draw(sheet)
+    font = ImageFont.load_default(18)
+    for i,(colour,name) in enumerate(names.items()):
+        draw.text((left+i*(size+gap)+size//2, top//2), name, (230,230,230), font, 'mm')
+        for j,(_,direction,burning) in enumerate(rows):
+            if colour:
+                art = rgba(colour,direction,burning)
+            else:  # amber keeps the fixture's original drawing
+                p = a.wall_torch_n() if direction else a.standing_torch()
+                art = a.render(p if burning else {q:c for q,c in p.items() if c not in a.FLAME_KEYS})
+            tile = Image.new('RGBA', (32,32), (74,70,66,255))
+            tile.alpha_composite(art)
+            sheet.paste(tile.convert('RGB').resize((size,size), Image.Resampling.NEAREST),
+                        (left+i*(size+gap), top+j*(size+gap)))
+    for j,(label,_,_) in enumerate(rows):
+        draw.text((left//2, top+j*(size+gap)+size//2), label, (230,230,230), font, 'mm')
+    sheet.save(path)
+
+if __name__=='__main__':
+    generate()
+    if len(sys.argv) > 1: preview(sys.argv[1])
