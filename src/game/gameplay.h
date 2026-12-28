@@ -2,7 +2,10 @@
 #pragma once
 
 #include "gameplay_logic.h"
+#include "glows.h"
 
+#include <cstddef>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 
@@ -20,6 +23,7 @@ struct Options {
 };
 
 void set_options(const Options &options);
+bool glowing_material(int type, int index);
 void prune_controls();
 int fixture_margin();
 light::Emitter fixture_emitter(int id, fixtures::Kind kind);
@@ -27,6 +31,7 @@ fixtures::Controls controls(int id, fixtures::Kind kind);
 bool set_controls(int id, fixtures::Kind kind, const fixtures::Controls &next);
 bool has_bar(fixtures::Colour colour);
 void reset_site(); // On map unload and plugin shutdown.
+std::optional<std::size_t> clear_site_data(); // Deletes CONTROL_KEY and BURN_KEY records for the loaded fort.
 
 enum class FixtureStatus { Unfinished, Hidden, Unsupported, BurnedOut, Lit };
 FixtureStatus fixture_status(df::building_workshopst &building, fixtures::Kind kind);
@@ -38,7 +43,8 @@ class Sources {
 public:
     // Bounds are in world tiles. min_z and max_z are inclusive. Collect once per
     // snapshot, before reading any levels. This also services site-wide burnout.
-    Sources(int x0, int y0, int w, int h, int min_z, int max_z, bool night);
+    Sources(int x0, int y0, int w, int h, int min_z, int max_z, bool night,
+            int viewed_z, int pad, std::vector<glows::Tile> *faint);
 
     bool has_visitors() const { return has_visitors_; }
     void add_emitters(int z, std::vector<light::Cell> &cells) const;
