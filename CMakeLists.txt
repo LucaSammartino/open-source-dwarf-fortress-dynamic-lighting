@@ -5,6 +5,7 @@ set(DFLIGHT_DIRS src src/light src/glow src/sky src/weather src/game)
 # A plugin with a vmethod interpose must link to lua.
 dfhack_plugin(dflight
     src/dflight.cpp
+    src/game/conflicts.cpp
     src/game/gameplay.cpp
     src/game/flames.cpp
     src/game/icons.cpp

@@ -1,3 +1,4 @@
+#include "conflicts.h"
 #include "gameplay_logic.h"
 #include "glow.h"
 #include "mod_lights.h"
@@ -276,6 +277,25 @@ void test_mod_lights() {
           outshines(emitter({1, 1, 1}, 10, 4, true), candle), "Larger, then brighter");
 }
 
+void test_burning_reactions() {
+    using gameplay::reaction_burns;
+    check(!reaction_burns(false, false, false), "A modded workbench stays dark");
+    check(reaction_burns(true, false, false), "Using fuel is burning");
+    check(reaction_burns(false, true, false) && reaction_burns(false, false, true),
+          "So is leaving ash or charcoal");
+}
+
+void test_conflicts() {
+    using conflicts::is_torchlight;
+    check(is_torchlight("torchlight", "Anything", "") && is_torchlight("some_id", "Torchlight", "") &&
+          is_torchlight("SNOW_TORCHLIGHT", "", ""), "By id or name, in any case");
+    check(is_torchlight("x", "y", "[ID:x]\n[STEAM_FILE_ID:3864669189]\n"), "By its Workshop number");
+    check(!is_torchlight("df_lighting_fixtures", "Dynamic Lighting", "[STEAM_FILE_ID:3854490667]"),
+          "Not ourselves");
+    check(!is_torchlight("vanilla_items", "Vanilla Items", "") &&
+          !is_torchlight("candles", "Torchlight holders", ""), "Not a mod that only mentions it");
+}
+
 } // namespace
 
 int main() {
@@ -287,5 +307,7 @@ int main() {
     test_media();
     test_permissions();
     test_mod_lights();
+    test_burning_reactions();
+    test_conflicts();
     std::cout << "gameplay tests passed\n";
 }
