@@ -874,9 +874,126 @@ void fungus_glow() {
     CHECK(std::find(chosen.begin(), chosen.end(), 0) == chosen.end());
 }
 
+void dwarf_glow() {
+    const light::Emitter dwarf{{0.58f, 0.43f, 0.22f}, 4, light::Source::Dwarf};
+
+    // Single citizen: centered, steady, dim, non-fixture, no surface shine.
+    std::vector<light::Cell> single(9);
+    single[4].emitter = dwarf;
+    const auto one = glow::build(3, 3, single, 10, 20);
+    CHECK(one.lights.size() == 1 && !one.animated());
+    if (one.lights.size() == 1) {
+        const auto &l = one.lights[0];
+        CHECK(l.x == 1.5f && l.y == 1.5f && l.radius == 4.0f && l.steady && l.fire && !l.fixture);
+        CHECK(l.intensity > 0.1f && l.intensity < 0.3f);
+    }
+    for (const std::uint32_t texel : one.texels)
+        CHECK((texel >> 24) == 0);
+
+    // Two citizens in the same 3x3 open square (even with an empty tile between them)
+    // merge into one steady glow light with no intensity inflation.
+    std::vector<light::Cell> pair(9);
+    pair[0].emitter = pair[2].emitter = dwarf;
+    const auto merged = glow::build(3, 3, pair, 0, 0);
+    CHECK(merged.lights.size() == 1 && merged.lights[0].x == 1.5f && merged.lights[0].y == 0.5f);
+    CHECK(merged.lights[0].intensity == one.lights[0].intensity);
+
+    // A wall or diagonal wall pair inside a 3x3 square keeps citizens on opposite sides separate.
+    std::vector<light::Cell> walled(9);
+    walled[0].emitter = walled[2].emitter = dwarf;
+    walled[1].opaque = walled[4].opaque = walled[7].opaque = true;
+    CHECK(glow::build(3, 3, walled, 0, 0).lights.size() == 2);
+
+    std::vector<light::Cell> diag(9);
+    diag[0].emitter = diag[4].emitter = dwarf;
+    diag[1].opaque = diag[3].opaque = true;
+    CHECK(glow::build(3, 3, diag, 0, 0).lights.size() == 2);
+
+    // Crowded 20x10 hall with 200 citizens clusters cleanly and never crowds out a fixture.
+    const int w = 24, h = 14;
+    std::vector<light::Cell> hall(w * h);
+    for (int y = 2; y < 12; ++y)
+        for (int x = 2; x < 22; ++x)
+            hall[y * w + x].emitter = dwarf;
+    const auto crowded = glow::build(w, h, hall, 0, 0);
+    CHECK(!crowded.animated() && crowded.lights.size() <= 32);
+    for (int y = 0; y < h; y += glow::REGION)
+        for (int x = 0; x < w; x += glow::REGION)
+            CHECK(glow::lights_for(crowded.lights, float(x), float(y),
+                                   float(x + glow::REGION), float(y + glow::REGION)).size() <
+                  size_t(glow::MAX_LIGHTS));
+}
+
 } // namespace
 
+void window_light() {
+    using namespace light;
+    const Pane green = pane(Frame::Window, {0, 1, 0}, false);
+    CHECK(pane(Frame::Window, {0, 1, 0}, true).r <= 4);
+    CHECK(green.r > 38 && !green.g);
+    PaneMix mix;
+    mix.add(green);
+    mix.add(pane(Frame::Window, {1, 0, 0}, false));
+    const auto mixed = mix.finish(Frame::Window);
+    CHECK(mixed.r == mixed.g && mixed.b > mixed.r);
+    std::vector<Cell> c(7);
+    c[2].pane = green;
+    std::vector<Projection> patches;
+    for (const auto &e : {torch(7), fire(), magma(), light::daylight()}) {
+        c[0].sky = e == light::daylight();
+        c[0].emitter = c[0].sky ? Emitter{} : e;
+        const auto lit = solve(7, 1, c, {}, &patches);
+        CHECK(lit[1].r >= lit[1].g && lit[3].g > lit[3].r);
+        CHECK(!patches.empty());
+        if (patches.empty()) return;
+        CHECK(patches[1].strength == 0 && patches[2].strength == 0);
+        CHECK(patches[3].dx == 1 && patches[3].dy == 0);
+        CHECK(shade(patches[3], 0, 0) < shade(patches[3], 0, 0.25f));
+    }
+    c[0].sky = false;
+    c[0].emitter = fire();
+    const auto lit = solve(7, 1, c, {});
+    const auto fill = bounce::solve(7, 1, c, lit, 32);
+    CHECK(fill[5].g > fill[5].r);
+    std::vector<Cell> below(7);
+    std::vector<char> holes(7);
+    holes[3] = 1;
+    vertical::apply_through(7, 1, below, {{holes}, {}}, [&](int) { return c; });
+    CHECK(below[3].emitter.color.g > below[3].emitter.color.r);
+    const auto scene = glow::build(7, 1, below, 0, 0);
+    CHECK(scene.lights.size() == 1);
+    if (!scene.lights.empty()) {
+        const auto glow = glow::animate(scene.lights[0], 0);
+        CHECK(glow.g > glow.r);
+    }
+    std::vector<Cell> upper(7);
+    upper[3].sky = true;
+    upper[3].pane = pane(Frame::Grate, {0, 1, 0}, false);
+    below.assign(7, {});
+    vertical::apply_through(7, 1, below, {{holes}, {}}, [&](int) { return upper; });
+    const auto down = solve(7, 1, below, {}, &patches);
+    CHECK(down[3].g > down[3].r);
+    CHECK(!patches.empty() && patches[3].frame == Frame::Grate && patches[3].strength > 0);
+    CHECK(below[3].pane.frame == Frame::None);
+    below.assign(7, {});
+    below[3].emitter = torch(4);
+    vertical::apply_through(7, 1, below, {{holes}, {}}, [&](int) { return upper; });
+    CHECK(below[3].emitter == torch(4) && below[3].floor == Floor::Solid);
+    c[2].hidden = true;
+    const auto blocked = solve(7, 1, c, {}, &patches);
+    CHECK(patches.empty() && blocked[3] == Rgb{});
+    const auto hidden = glow::build(7, 1, c, 0, 0);
+    c[2].pane = {};
+    CHECK(hidden == glow::build(7, 1, c, 0, 0));
+    c[2].hidden = false;
+    const auto plain = solve(7, 1, c, {});
+    c[2].pane = {Frame::Bars};
+    CHECK(plain == solve(7, 1, c, {}, &patches));
+    CHECK(!patches.empty());
+}
+
 int main() {
+    window_light();
     const auto view = overlay::clip(-3, 12, 4, 70, 50, 3, 5, 50, 60, 10, -8, 68);
     CHECK(view.w == 48 && view.h == 45 && view.world_z == 4);
     CHECK(view.world_x == 0 && view.world_y == 17 && view.tile_px == 17);
@@ -884,6 +1001,7 @@ int main() {
     CHECK(overlay::clip(0, 0, 0, 5, 5, 6, 0, 7, 4, 0, 0, 128).w == 0);
     CHECK(overlay::clip(0, 0, 0, 5, 5, -2, -2, 0, 0, 0, 0, 128).h == 1);
     fungus_glow();
+    dwarf_glow();
     flicker_bounds();
     contact_shading();
     tone_and_dither();

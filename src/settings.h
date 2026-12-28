@@ -28,11 +28,13 @@ struct Values {
     GlowBackend backend = GlowBackend::Auto;
     int ambient = 25;
     int night = 38; // percent; sky::DEFAULT_MOONLIGHT
+    bool moon = true;
     int bounce = 50;
     bool daynight = true;
     bool shadows = true;
     double daylength = sky::DEFAULT_CYCLE_DAYS;
     bool visitors = false;
+    bool dwarves = false;
     int burnout = 0;
     bool rain = true;
     bool rain_always = false;
@@ -42,6 +44,8 @@ struct Values {
     bool fireflies = true;
     bool water = true;
     bool fungi = true;
+    bool glass = true;
+    bool glows = true;
 };
 
 // These switches use identical command and config names. Keep glowing and
@@ -52,10 +56,12 @@ struct Switch {
 };
 
 inline constexpr Switch switches[] = {
-    {"daynight", &Values::daynight}, {"shadows", &Values::shadows},
-    {"visitors", &Values::visitors}, {"rain", &Values::rain},
+    {"daynight", &Values::daynight}, {"moon", &Values::moon}, {"shadows", &Values::shadows},
+    {"glass", &Values::glass},
+    {"visitors", &Values::visitors}, {"dwarves", &Values::dwarves}, {"rain", &Values::rain},
     {"clouds", &Values::clouds}, {"fog", &Values::fog},
     {"fireflies", &Values::fireflies}, {"water", &Values::water}, {"fungi", &Values::fungi},
+    {"glows", &Values::glows},
 };
 
 inline bool *find_switch(Values &values, const std::string &key) {

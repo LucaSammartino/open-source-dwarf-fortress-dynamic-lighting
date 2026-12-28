@@ -9,12 +9,18 @@ Dynamic lighting for Dwarf Fortress, as a DFHack plugin (53.18-r1). MIT licence.
 
 - Torchlight and magma glow with soft shadows, bounce light and light across z-levels
 - **Build > Lighting** with standing and wall torches in amber, green, blue and red, chandeliers, campfires and lanterns
-- Day/night cycle with seasons and sun shadows, also from trees and buildings on lower levels
+- Glass and gem windows colour passing light. Frames, grates and bars cast soft
+  patterns on lit floors. Use `dflight glass off` to disable both effects.
+- Day/night cycle with seasons, moon phases and sun shadows, also from trees and buildings on lower levels
 - Rain, snow, fog, cloud shadows, fireflies and animated water
 - Bioluminescent caverns: each fungus tree its own colour, breathing slowly, with drifting spores
+- Faint light from exposed adamantine, glowing barriers and floors, visible ghosts and more creatures. Turn it off with `dflight glows off`.
 - Optional (off by default): torchlight that follows non-dwarf visitors in the dark while your fort has a spare torch. It is only a light: visitors do not actually carry a torch. `dflight visitors on` turns it on.
+- Optional (off by default): a smaller, dim warm light around your fort's own citizens in the dark, with no torch required (`dflight dwarves on`, display only).
 
-**Settings window:** type `gui/dflight` in the DFHack console.
+**Settings window:** type `gui/dflight` in the DFHack console. It includes
+**Bright** and **Performance** presets; click an active preset again to restore
+your own settings.
 
 **Too dark?** In the DFHack console, `dflight ambient 50` brightens underground
 and indoor areas (default 25), and `dflight night 60` brightens nights outdoors
@@ -23,6 +29,8 @@ and indoor areas (default 25), and `dflight night 60` brightens nights outdoors
 **Dense forests slow to scroll?** Try `dflight shadows off` to keep the
 day/night cycle and lamp shadows while skipping sun shadows. Restore them
 with `dflight shadows on`. Run `dflight` to check the current settings and timings.
+
+**Removing it?** Type `dflight uninstall` in the DFHack console (or `dflight-uninstall` if the plugin did not load), then quit and unsubscribe.
 
 [Install, commands and technical details](docs/DETAILS.md)
 
@@ -73,7 +81,7 @@ No additional runtime asset ships.
 **Coloured torches:** wood burns amber, a copper bar green and an iron bar blue. Below them, the two chandeliers.
 ![Amber, green and blue torches and two chandeliers](docs/screenshots/light-colors.jpg)
 
-**Settings window:** sliders and toggles, with a reset to defaults button.
+**Settings window:** presets, sliders and toggles, with a reset to defaults button.
 ![Settings window](docs/screenshots/settings.jpg)
 
 **Underground:** torches, chandelier and magma, with doors and pillars blocking light.

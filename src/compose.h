@@ -6,7 +6,9 @@
 #include "bounce.h"
 #include "clouds.h"
 #include "fungi.h"
+#include "gameplay_logic.h"
 #include "glow.h"
+#include "glows.h"
 #include "light.h"
 #include "precip.h"
 #include "sky.h"
@@ -37,6 +39,7 @@ struct Chandelier {
 struct Snapshot {
     int x0, y0, z, w, h;
     std::vector<light::Rgb> light;
+    std::vector<std::pair<int, light::Projection>> patches;
     std::vector<char> rock; // walls and undiscovered tiles not open to the sky
     std::vector<char> contact; // for contact shading: 1 wall, 2 floor under a roof
     std::vector<Chandelier> chandeliers; // world x, y
@@ -51,7 +54,7 @@ struct Snapshot {
 
     bool operator==(const Snapshot &o) const {
         return x0 == o.x0 && y0 == o.y0 && z == o.z && w == o.w && h == o.h && light == o.light &&
-               rock == o.rock && contact == o.contact && chandeliers == o.chandeliers && glow == o.glow &&
+               patches == o.patches && rock == o.rock && contact == o.contact && chandeliers == o.chandeliers && glow == o.glow &&
                shadows == o.shadows && atmosphere == o.atmosphere && particles == o.particles &&
                water == o.water && outside == o.outside;
     }
@@ -97,7 +100,9 @@ struct Job {
     bool any_habitat = false;
     precip::Conditions conditions;
     std::vector<water::Cell> water_cells; // or empty
+    std::vector<glows::Tile> faint;
     std::vector<fungi::Tile> fungus;      // or empty
+    std::vector<gameplay::UnitLight> dwarves; // viewed-level fort citizens, or empty
 };
 
 // Kept between jobs by whoever runs them, to avoid solving the same thing again.
@@ -109,6 +114,7 @@ struct Cache {
         float reach = 0;
         std::vector<light::Cell> cells;
         std::vector<light::Rgb> direct, field;
+        std::vector<light::Projection> patches;
     } bounce;
     // The shadow raster survives lighting updates and glow flicker.
     struct Shadow {
@@ -187,8 +193,9 @@ inline void effects(Job &job, Cache &cache, Snapshot &s, const std::vector<light
                                water::from_sky(job.sun, job.daynight), job.ambient);
 }
 
-// The glow of cavern plants, added after the tile light and glow scene are made.
-inline void add_fungi(const Job &job, Snapshot &s, const std::vector<light::Cell> &inner) {
+// Local glows, added after the tile light and glow scene are made.
+inline void add_local_glows(const Job &job, Snapshot &s, const std::vector<light::Cell> &inner) {
+    glows::apply(s.w, s.h, inner, job.faint, s.light);
     if (job.fungus.empty())
         return;
     fungi::apply(s.w, s.h, inner, job.fungus, s.x0, s.y0, s.light,
@@ -235,6 +242,18 @@ inline std::shared_ptr<Snapshot> run(Job &job, Cache &cache) {
     }
     effects(job, cache, *s, inner);
 
+    const auto collect = [&](const std::vector<light::Projection> &patches, int inset) {
+        if (patches.empty())
+            return;
+        for (int y = 0; y < s->h; ++y)
+            for (int x = 0; x < s->w; ++x) {
+                const int i = y * s->w + x;
+                const auto &p = patches[(y + inset) * (s->w + 2 * inset) + x + inset];
+                const auto &c = s->light[i];
+                if (p.strength > 0.12f && p.strength >= std::max({c.r, c.g, c.b}))
+                    s->patches.emplace_back(i, p);
+            }
+    };
     const auto glow_scene = [&] {
         s->glow = glow::build(s->w, s->h, inner, s->x0, s->y0);
         if (job.daynight)
@@ -242,12 +261,28 @@ inline std::shared_ptr<Snapshot> run(Job &job, Cache &cache) {
     };
     if (!job.glowing || job.bounce_strength <= 0) {
         cache.bounce = {};
-        s->light = light::solve(s->w, s->h, inner, job.ambient);
+        std::vector<light::Projection> patches;
+        if (job.dwarves.empty()) {
+            s->light = light::solve(s->w, s->h, inner, job.ambient, &patches);
+        } else {
+            const auto direct = light::solve(s->w, s->h, inner, light::Rgb{}, &patches);
+            s->light.resize(inner.size());
+            const light::Rgb &ambient = job.ambient;
+            for (std::size_t i = 0; i < inner.size(); ++i) {
+                const light::Rgb &d = direct[i];
+                s->light[i] = inner[i].sky ? d :
+                    light::Rgb{std::max(d.r, ambient.r), std::max(d.g, ambient.g),
+                               std::max(d.b, ambient.b)};
+            }
+            gameplay::apply_dwarf_lights(s->w, s->h, inner, s->light, job.dwarves,
+                                         [&](std::size_t i) { return direct[i]; });
+        }
+        collect(patches, 0);
         s->outside = outside_light(inner, job.ambient);
         fill_rock(*s, inner);
         if (job.glowing)
             glow_scene();
-        add_fungi(job, *s, inner);
+        add_local_glows(job, *s, inner);
         return s;
     }
 
@@ -258,7 +293,7 @@ inline std::shared_ptr<Snapshot> run(Job &job, Cache &cache) {
         bounced.w = aw;
         bounced.h = ah;
         bounced.reach = reach;
-        bounced.direct = light::solve(aw, ah, cells, light::Rgb{});
+        bounced.direct = light::solve(aw, ah, cells, light::Rgb{}, &bounced.patches);
         bounced.field = bounce::solve(aw, ah, cells, bounced.direct, reach);
         bounced.cells = std::move(cells);
     }
@@ -274,12 +309,18 @@ inline std::shared_ptr<Snapshot> run(Job &job, Cache &cache) {
                 light::Rgb{std::max(d.r, ambient.r), std::max(d.g, ambient.g),
                            std::max(d.b, ambient.b)};
         }
+    gameplay::apply_dwarf_lights(s->w, s->h, inner, s->light, job.dwarves,
+        [&](std::size_t i) {
+            return bounced.direct[(static_cast<int>(i) / s->w + pad) * aw +
+                                  static_cast<int>(i) % s->w + pad];
+        });
+    collect(bounced.patches, pad);
     s->outside = outside_light(inner, job.ambient);
     fill_rock(*s, inner);
     glow_scene();
     if (!s->glow.texels.empty())
         s->glow.bounce = bounce::pack(aw, bounced.cells, bounced.field, pad, pad, s->w, s->h);
-    add_fungi(job, *s, inner);
+    add_local_glows(job, *s, inner);
     return s;
 }
 

@@ -139,11 +139,18 @@ inline std::vector<light::Rgb> solve(int w, int h, const std::vector<light::Cell
                 if (!open(nx, ny) || unfiltered <= level[j] ||
                     (k >= 4 && !(open(nx, y) && open(x, ny))))
                     continue;
-                const float next = unfiltered * cells[j].transmission;
+                float next = unfiltered * cells[j].transmission;
+                auto hue = colour[i];
+                if (cells[j].pane.frame != light::Frame::None) {
+                    hue = cells[j].pane.filter(hue);
+                    const float peak = std::max({hue.r, hue.g, hue.b});
+                    next *= peak;
+                    hue = light::scaled(hue, 1 / peak);
+                }
                 if (next <= level[j])
                     continue;
                 level[j] = next;
-                colour[j] = colour[i];
+                colour[j] = hue;
                 queue[detail::bucket(next)].push_back(j);
             }
         }

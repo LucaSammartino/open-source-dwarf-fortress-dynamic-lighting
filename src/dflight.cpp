@@ -146,6 +146,7 @@ std::string chandelier_path; // set once in plugin_init
 std::filesystem::path config_path;
 settings::Values config;
 std::optional<double> time_override;
+std::optional<int> moonphase_override;
 std::optional<sky::Weather> weather_override;
 
 // Render thread only. The texture belongs to the SDL renderer that made it.
@@ -176,6 +177,7 @@ constexpr auto UPDATE_INTERVAL = std::chrono::milliseconds(100);
 // read it now and then.
 constexpr auto PAUSED_INTERVAL = std::chrono::milliseconds(1000);
 std::int64_t last_tick = -1;
+std::optional<int> last_moon_phase;
 
 // Core thread only; made on first use, destroyed (and joined) on disable. A plain
 // pointer, so that process exit runs no destructor for a thread already gone.
@@ -429,13 +431,16 @@ void update_lighting() {
     publish_finished(view);
     const auto now = std::chrono::steady_clock::now();
     const auto tick = map_reader::game_tick();
-    const bool still = DF_GLOBAL_VALUE(pause_state, false) && tick == last_tick;
+    const auto phase = moonphase_override ? moonphase_override : map_reader::moon_phase();
+    const bool still = DF_GLOBAL_VALUE(pause_state, false) && tick == last_tick &&
+                       phase == last_moon_phase;
     if (!dirty && view == last_view &&
         now - last_update < (still ? PAUSED_INTERVAL : UPDATE_INTERVAL))
         return;
     last_view = view;
     last_update = now;
     last_tick = tick;
+    last_moon_phase = phase;
     dirty = false;
 
     if (!worker)
@@ -443,8 +448,8 @@ void update_lighting() {
     auto effective = config;
     effective.rain = draw_rain();
     effective.shadows &= sdl_shadows_ready;
-    const map_reader::Inputs inputs{effective, test_lights, other_lights, time_override, weather_override,
-        epoch, input_revision, tick, glow_on && !glow_failed, sdl_water_ready,
+    const map_reader::Inputs inputs{effective, test_lights, other_lights, time_override, phase,
+        weather_override, epoch, input_revision, tick, glow_on && !glow_failed, sdl_water_ready,
         sdl_precip_ready, sdl_clouds_ready, draw_fog()};
     const auto milliseconds_since = [](std::chrono::steady_clock::time_point start) {
         return std::chrono::duration<double, std::milli>(
@@ -657,6 +662,28 @@ void draw_lighting(SDL_Renderer *target, const overlay::Viewport &view,
                         add_quad(indices, q, q + 1, q + 3, q + 4);
                     }
             }
+    }
+
+    // A second multiplicative mesh only on floors reached through a frame.
+    if (s && !pattern) {
+        constexpr int n = 8;
+        for (const auto &[i, patch] : s->patches) {
+            const int x = s->x0 + i % s->w - world_x, y = s->y0 + i / s->w - world_y;
+            if (x < 0 || y < 0 || x >= nx || y >= ny)
+                continue;
+            const int base = static_cast<int>(vertices.size());
+            for (int v = 0; v <= n; ++v)
+                for (int u = 0; u <= n; ++u) {
+                    const float a = float(u) / n, b = float(v) / n;
+                    const float k = light::shade(patch, a - 0.5f, b - 0.5f);
+                    vertices.push_back(vertex(screen_x(x) + a * tile_px, screen_y(y) + b * tile_px,
+                                              {k, k, k}));
+                    if (u && v) {
+                        const int q = base + (v - 1) * (n + 1) + u - 1;
+                        add_quad(indices, q, q + 1, q + n + 1, q + n + 2);
+                    }
+                }
+        }
     }
 
     SDL_BlendMode mode;
@@ -1082,7 +1109,7 @@ void apply_settings(const settings::Values &values) {
     bounce_percent = config.bounce;
     glow_backend = config.backend;
     glow_on = config.glow;
-    gameplay::set_options({config.visitors, config.burnout});
+    gameplay::set_options({config.visitors, config.dwarves, config.burnout});
     invalidate_lighting();
 }
 
@@ -1163,11 +1190,91 @@ command_result change_setting(color_ostream &out, const std::string &name, const
     return CR_OK;
 }
 
+std::string lua_quote(const std::string &text) {
+    std::string out = "\"";
+    for (unsigned char c : text) {
+        if (c == '\\' || c == '"') {
+            out.push_back('\\');
+            out.push_back(static_cast<char>(c));
+        } else if (c < 0x20 || c == 0x7f) {
+            out.push_back('\\');
+            out.push_back(static_cast<char>('0' + c / 100));
+            out.push_back(static_cast<char>('0' + (c / 10) % 10));
+            out.push_back(static_cast<char>('0' + c % 10));
+        } else {
+            out.push_back(static_cast<char>(c));
+        }
+    }
+    out.push_back('"');
+    return out;
+}
+
+command_result uninstall(color_ostream &out, const std::vector<std::string> &params) {
+    if (params.size() > 2 || (params.size() == 2 && params[1] != "lights"))
+        return CR_WRONG_USAGE;
+    const bool remove_lights = params.size() == 2;
+    if (remove_lights && (!Maps::IsValid() || !World::isFortressMode() ||
+                          !World::IsSiteLoaded() || World::GetCurrentSiteId() < 0)) {
+        out.printerr("dflight: no fortress is loaded; nothing was changed.\n");
+        return CR_FAILURE;
+    }
+    std::error_code ec;
+    const auto hack_path = Core::getInstance().getHackPath();
+    const auto installed = hack_path / "scripts" / "dflight-uninstall.lua";
+    const bool use_installed = std::filesystem::is_regular_file(installed, ec) && !ec;
+    std::string fallback_path;
+    if (!use_installed) {
+        if (const auto source = workshop::read_source(hack_path / "data" / "dflight" / "source.txt")) {
+            const auto candidate = *source / "plugin" / "dflight-uninstall.lua";
+            ec.clear();
+            if (std::filesystem::is_regular_file(candidate, ec) && !ec) {
+                const auto u8 = candidate.u8string();
+                fallback_path.assign(u8.begin(), u8.end());
+            }
+        }
+    }
+    if (!use_installed && fallback_path.empty()) {
+        out.printerr("dflight: missing dflight-uninstall.lua; cannot uninstall.\n");
+        return CR_FAILURE;
+    }
+    if (remove_lights) {
+        const auto removed = gameplay::clear_site_data();
+        if (!removed) {
+            out.printerr("dflight: no fortress is loaded; nothing was changed.\n");
+            return CR_FAILURE;
+        }
+        invalidate_lighting();
+        request_redraw();
+        out.print("dflight: removed {} saved light record(s) from this fort. "
+                  "Save the game for that to stick.\n", *removed);
+    }
+    std::string schedule;
+    if (use_installed) {
+        schedule = remove_lights
+            ? "dfhack.timeout(1, 'frames', function() dfhack.run_command('dflight-uninstall', 'lights-removed') end)"
+            : "dfhack.timeout(1, 'frames', function() dfhack.run_command('dflight-uninstall') end)";
+    } else {
+        schedule = "dfhack.timeout(1, 'frames', function() local f, err = loadfile(" +
+                   lua_quote(fallback_path) +
+                   ") if not f then dfhack.printerr('dflight: ' .. tostring(err)) else f(" +
+                   (remove_lights ? "'lights-removed'" : "") + ") end end)";
+    }
+    if (!Lua::SafeCallString(out, Core::getInstance().getLuaState(), schedule.c_str(),
+                             0, 0, true, "@dflight-uninstall")) {
+        out.printerr("dflight: could not schedule dflight-uninstall\n");
+        return CR_FAILURE;
+    }
+    out.print("dflight: uninstalling...\n");
+    return CR_OK;
+}
+
 command_result dflight(color_ostream &out, std::vector<std::string> &params) {
     if (params.size() == 1 && params[0] == "fixtures")
         return print_fixtures(out);
     if (!params.empty() && params[0] == "testlight")
         return test_light(out, params);
+    if (!params.empty() && params[0] == "uninstall")
+        return uninstall(out, params);
     if (params.size() == 1 && params[0] == "test") {
         test_pattern = !test_pattern;
         invalidate_lighting();
@@ -1181,6 +1288,18 @@ command_result dflight(color_ostream &out, std::vector<std::string> &params) {
             time_override.reset();
         else if (parse_number(params[1], phase) && phase >= 0 && phase <= 1)
             time_override = phase;
+        else
+            return CR_WRONG_USAGE;
+        invalidate_lighting();
+        request_redraw();
+        return CR_OK;
+    }
+    if (params.size() == 2 && params[0] == "moonphase") {
+        int phase;
+        if (params[1] == "auto")
+            moonphase_override.reset();
+        else if (parse_number(params[1], phase) && phase >= 0 && phase < sky::MOON_PHASES)
+            moonphase_override = phase;
         else
             return CR_WRONG_USAGE;
         invalidate_lighting();
@@ -1217,13 +1336,23 @@ command_result dflight(color_ostream &out, std::vector<std::string> &params) {
               config.fungi ? "on" : "off",
               !config.shadows ? "off" : sdl_shadows_ready ? "on" : "unavailable",
               config.shadows && !config.daynight ? " (day/night off)" : "");
+    const auto phase = moonphase_override ? moonphase_override : map_reader::moon_phase();
+    const int effective_night = static_cast<int>(
+        std::lround(sky::moonlight(config.night / 100.0f, phase, config.moon) * 100.0f));
+    out.print("moon phases {}, night now {}%, moon phase {}{}\n",
+              config.moon ? "on" : "off", effective_night,
+              phase ? fmt::format("{}/{}", *phase, sky::MOON_PHASES - 1) : "unknown",
+              moonphase_override ? " (override)" : "");
+    out.print("glows {}\n", config.glows ? "on" : "off");
     out.print("time {}, weather {}\n",
               time_override ? fmt::format("{}", *time_override) : "auto",
               weather_override ? sky::weather_name(weather_override->kind) : "auto");
-    out.print("day/night {}, cycle {} game days, visitors {}, burnout {} game days (0 off)\n",
+    out.print("glass {}\n", config.glass ? "on" : "off");
+    out.print("day/night {}, cycle {} game days, visitors {}, dwarves {}, burnout {} game days (0 off)\n",
               config.daynight ? "on" : "off",
               sky::cycle_length(World::isAdventureMode(), config.daylength),
               config.visitors ? "on" : "off",
+              config.dwarves ? "on" : "off",
               config.burnout);
     const auto effect_status = [](bool enabled, bool ready, bool always = true) {
         return !enabled ? "off" : !ready ? "unavailable" : always ? "on" : "auto";
@@ -1451,13 +1580,14 @@ DFhackCExport command_result plugin_init(color_ostream &out, std::vector<PluginC
     commands.push_back(PluginCommand(
         "dflight",
         "Map lighting. Usage: enable dflight; disable dflight; dflight ambient <0-100>; "
-        "dflight night <0-100>; dflight fungi <on|off>; dflight test; dflight glow [auto|d3d9|sdl|on|off]; dflight bounce <0-100>; "
-        "dflight daynight <on|off>; dflight shadows <on|off>; dflight daylength <game days>; dflight time <0-1|auto>; "
-        "dflight weather <clear|cloudy|rain|snow|fog|auto>; dflight visitors <on|off>; "
+        "dflight night <0-100>; dflight moon <on|off>; dflight fungi <on|off>; dflight glows <on|off>; dflight test; dflight glow [auto|d3d9|sdl|on|off]; dflight bounce <0-100>; "
+        "dflight daynight <on|off>; dflight shadows <on|off>; dflight daylength <game days>; dflight time <0-1|auto>; dflight moonphase <0-27|auto>; "
+        "dflight weather <clear|cloudy|rain|snow|fog|auto>; dflight glass <on|off>; dflight visitors <on|off>; "
+        "dflight dwarves <on|off>; "
         "dflight <rain|fog> <on|off|auto>; dflight <clouds|fireflies|water> <on|off>; "
         "dflight burnout <on|off|days>; dflight fixtures; "
         "dflight testlight <stand|copper|iron|tin|[copper_|iron_|tin_]wall_{n,s,e,w}|chandelier|iron_chandelier|campfire|lantern> <x> <y> <z>; "
-        "dflight testlight clear",
+        "dflight testlight clear; dflight uninstall [lights]",
         dflight));
     const auto path =
         (Core::getInstance().getHackPath() / "data" / "dflight" / "chandelier.png").u8string();
@@ -1591,6 +1721,7 @@ DFhackCExport command_result plugin_shutdown(color_ostream &out) {
     test_lights_map = current_map();
     other_lights.reset();
     time_override.reset();
+    moonphase_override.reset();
     weather_override.reset();
     test_pattern = false;
     glow_on = false;

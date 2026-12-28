@@ -17,6 +17,7 @@ dfhack = {
     getOSType=function() return 'windows' end,
     getDFHackVersion=function() return '53.18-r1' end,
     getHackPath=function() return target end,
+    getConfigPath=function() return target end,
     run_command_silent=function(action, name)
         assert(name == 'dflight')
         table.insert(calls, action)
@@ -25,6 +26,7 @@ dfhack = {
     printerr=function(message) table.insert(errors, message) end,
     filesystem={
         exists=exists, isfile=exists, mkdir_recursive=function() end,
+        mtime=function() return 1700000000 end,
         getBaseDir=function() return '' end,
         listdir_recursive=function(path)
             if path == 'mods/' then return {{isdir=true,path=source}} end
@@ -40,6 +42,7 @@ if mode == 'locked' then
 else
     assert(#errors == 0 and dll == read(source..'/plugin/win64/dflight.plug.dll'))
     assert(marker == source..'\n' and sprite == read(source..'/plugin/data/chandelier.png'))
+    assert(read(target..'/scripts/dflight-uninstall.lua') == assert(read(source..'/plugin/dflight-uninstall.lua')))
     local icons = {'LIGHTING', 'STAND_TORCH', 'COPPER_TORCH', 'IRON_TORCH', 'TIN_TORCH',
                    'CHANDELIER', 'IRON_CHANDELIER', 'CAMPFIRE', 'LANTERN'}
     for _, prefix in ipairs{'', 'COPPER_', 'IRON_', 'TIN_'} do

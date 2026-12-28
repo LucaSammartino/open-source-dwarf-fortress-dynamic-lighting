@@ -1,6 +1,7 @@
 #include "conflicts.h"
 #include "gameplay_logic.h"
 #include "glow.h"
+#include "glows.h"
 #include "mod_lights.h"
 #include "panel.h"
 #include "weather_mods.h"
@@ -22,6 +23,49 @@ void check(bool condition, const char *message) {
 
 bool near(float actual, float expected) {
     return std::abs(actual - expected) < 0.0001f;
+}
+
+void test_glows() {
+    using namespace glows;
+    check(luminous(true, false, false) && luminous(false, true, true) &&
+          !luminous(false, true, false) && !luminous(false, false, true), "Deep ore and divine metal");
+    check(visible_ghost(true, false, false, false, true) &&
+          !visible_ghost(false, false, false, false, true) &&
+          !visible_ghost(true, true, false, false, true) &&
+          !visible_ghost(true, false, true, false, true) &&
+          !visible_ghost(true, false, false, true, true) &&
+          !visible_ghost(true, false, false, false, false), "Only revealed, visible ghosts");
+    check(!symbol(0) && !symbol(32) && !symbol(255) && symbol(42), "Ignore blank glow symbols");
+    const auto old = gameplay::creature_light(gameplay::Heat::None, false, false, true);
+    const auto blue = tinted(old, 1, 1);
+    check(blue.radius == old.radius && blue.source == light::Source::TintedCandle &&
+          blue.color.b > blue.color.r && tinted(old, 0, 0) == old &&
+          tinted(light::fire(), 1, 1) == light::fire() && tinted(light::magma(), 1, 1) == light::magma(),
+          "Tint both lighting passes without changing heat");
+    const auto red = ink(4, 1, GHOST);
+    check(red.r > red.g && red.r == GHOST.b && ink(0, 0, GHOST) == GHOST &&
+          ink(-1, 1, GHOST) == GHOST && ink(8, 0, GHOST) == GHOST, "Glow foreground and fallback");
+
+    std::vector<light::Cell> cells(9);
+    std::vector<light::Rgb> field(9);
+    cells[4].hidden = true;
+    glows::apply(3, 3, cells, {{1, 1, METAL}}, field);
+    check(field == std::vector<light::Rgb>(9), "No hint of hidden metal");
+    cells[4].hidden = false;
+    cells[4].opaque = true;
+    cells[1].hidden = cells[3].opaque = true;
+    cells[5].emitter = light::fire();
+    glows::apply(3, 3, cells, std::vector<Tile>(1000, {1, 1, METAL}), field);
+    check(field[4] == METAL && field[7].b > 0 && field[7].b < METAL.b &&
+          field[1].b == 0 && field[3].b == 0 && field[5].b == 0 && field[8].b == 0,
+          "Only open neighbours and no stacking");
+    for (auto emitter : {light::torch(7), light::fire(), light::magma(), light::chandelier(),
+                         mod_lights::emitter({1,0,0}, 1, 1, false)}) {
+        cells[4].emitter = emitter;
+        field.assign(9, {});
+        glows::apply(3, 3, cells, {{1, 1, GHOST}, {1, 1, BARRIER}}, field);
+        check(field == std::vector<light::Rgb>(9), "Existing light wins even at radius one");
+    }
 }
 
 void test_sheet_cover() {
@@ -220,6 +264,73 @@ void test_emitters() {
           "Magma workshops glow more strongly and remain in the light margin");
     check(visitor_light().source == light::Source::Torch && visitor_light().radius < light::STAND_TORCH_RADIUS,
           "A carried torch uses the torch glow and has a shorter reach");
+    const auto citizen = dwarf_light();
+    check(citizen.source == light::Source::Dwarf && citizen.radius == DWARF_RADIUS &&
+              citizen.radius < visitor_light().radius && citizen.color.r < visitor_light().color.r &&
+              citizen.color.r > citizen.color.g && citizen.color.g > citizen.color.b && citizen.color.b > 0,
+          "Citizen light is smaller, dimmer and warm");
+}
+
+void test_dwarves() {
+    using namespace gameplay;
+    check(dwarf_eligible(true, false, false, false, false, false), "Sane fort citizen qualifies");
+    check(!dwarf_eligible(false, false, false, false, false, false), "Non-citizens do not qualify");
+    check(!dwarf_eligible(true, true, false, false, false, false), "Animals do not qualify");
+    check(!dwarf_eligible(true, false, true, false, false, false), "Hostile units do not qualify");
+    check(!dwarf_eligible(true, false, false, true, false, false), "Caged units do not qualify");
+    check(!dwarf_eligible(true, false, false, false, true, false), "Chained units do not qualify");
+    check(!dwarf_eligible(true, false, false, false, false, true), "Projectiles do not qualify");
+
+    const int w = 24, h = 5;
+    std::vector<light::Cell> cells(w * h);
+    cells[2 * w + 2].emitter = fixtures::emitter(fixtures::STAND); // lit area on the left
+    cells[2 * w + 12].emitter = visitor_light(); // visitor torch in the middle
+    cells[2 * w + 22].hidden = true;
+    cells[2 * w + 23].opaque = true;
+    cells[4 * w + 20].sky = true;
+    cells[4 * w + 20].sky_color = {0.25f, 0.31f, 0.38f}; // night moonlight >= DARK_LIMIT
+    cells[4 * w + 20].sky_spill = sky::spill_daylight(cells[4 * w + 20].sky_color);
+
+    const auto direct = light::solve(w, h, cells, light::Rgb{});
+    const light::Rgb ambient = light::ambient_color(0.25f);
+    std::vector<light::Rgb> out = light::solve(w, h, cells, ambient);
+
+    // Duplicate dwarves on one dark tile (18, 2), a neighbour (19, 2), one near a
+    // fixture (4, 2), one on a visitor's tile (12, 2), one next to the visitor (14, 2),
+    // one on hidden/opaque tiles, and one outdoors at night (20, 4).
+    std::vector<UnitLight> dwarves{
+        {2 * w + 4, false},
+        {2 * w + 12, false},
+        {2 * w + 14, false},
+        {2 * w + 18, false},
+        {2 * w + 18, false},
+        {2 * w + 18, false},
+        {2 * w + 19, false},
+        {2 * w + 22, false},
+        {2 * w + 23, false},
+        {4 * w + 20, true},
+    };
+    const std::size_t placed = apply_dwarf_lights(w, h, cells, out, dwarves,
+                                                  [&](std::size_t i) { return direct[i]; });
+    check(placed == 3, "Only dark unique open tiles and outdoor-night tiles are lit");
+    check(cells[2 * w + 4].emitter.radius == 0, "Fixture light keeps nearby citizen unlit");
+    check(cells[2 * w + 12].emitter == visitor_light(), "Visitor torch wins on a shared tile");
+    check(cells[2 * w + 14].emitter.radius == 0, "Visitor torch light keeps nearby citizen unlit");
+    check(cells[2 * w + 18].emitter == dwarf_light() && cells[2 * w + 19].emitter == dwarf_light(),
+          "Adjacent citizens in darkness both stay lit");
+    check(near(out[2 * w + 18].r, dwarf_light().color.r) &&
+              near(out[2 * w + 19].r, dwarf_light().color.r),
+          "Crowded citizens do not wash out above the dim warm colour");
+    check(cells[2 * w + 22].emitter.radius == 0 && cells[2 * w + 23].emitter.radius == 0,
+          "Hidden and opaque tiles are skipped");
+    check(cells[4 * w + 20].emitter == dwarf_light() && out[4 * w + 20].r > 0.5f,
+          "Outdoor night citizen gets warm light over moonlight");
+    // Radius is 4: reaches 4 tiles (18 - 4 = 14 already lit by visitor; check up to y=0, d=2, and x=18, d=4).
+    std::vector<light::Cell> lone(11);
+    std::vector<light::Rgb> lone_direct(11), lone_out(11, light::Rgb{});
+    apply_dwarf_lights(11, 1, lone, lone_out, {{0, false}}, [&](std::size_t i) { return lone_direct[i]; });
+    check(lone_out[DWARF_RADIUS].r > 0.0f && lone_out[DWARF_RADIUS + 1].r == 0.0f,
+          "Citizen light stops at its radius");
 }
 
 void test_media() {
@@ -330,11 +441,13 @@ void test_conflicts() {
 } // namespace
 
 int main() {
+    test_glows();
     test_sheet_cover();
     test_controls();
     test_clock_and_burnout();
     test_visitors_and_walls();
     test_emitters();
+    test_dwarves();
     test_media();
     test_permissions();
     test_mod_lights();

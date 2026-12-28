@@ -21,8 +21,9 @@ tested there, and the Workshop mod is Windows only.
    5.42), replace its last line, `exit $errorlevel;`, with
    `STDOUT->flush(); require POSIX; POSIX::_exit($errorlevel);`.
 4. The install rules place the plugin in `hack/plugins/`, `data/chandelier.png`
-   in `hack/data/dflight/`, and all 25 PNGs from `data/icons/` in
-   `hack/data/dflight/icons/`. Use the same paths for a manual install.
+   in `hack/data/dflight/`, all 25 PNGs from `data/icons/` in
+   `hack/data/dflight/icons/`, and `workshop/dflight-uninstall.lua` in
+   `hack/scripts/`. Use the same paths for a manual install.
 5. For craftable torches and fixtures, install `mod/` as a Dwarf Fortress mod
    and select it when creating a world. The plugin's lighting also works
    without the fixture mod.
@@ -35,7 +36,10 @@ tested there, and the Workshop mod is Windows only.
     dflight                          print settings, active backend and update timings
     dflight ambient <0-100>           underground and indoor light level (default 25)
     dflight night <0-100>             outdoor light level at night (default 38)
+    dflight moon on|off               moon phases vary outdoor night brightness (default on)
+    dflight glass on|off              coloured glass and floor patterns (default on)
     dflight fungi on|off              glowing cavern plants (default on)
+    dflight glows on|off              extra material, ghost and creature lights (default on)
     dflight glow                     toggle glow (default on)
     dflight glow auto                select Direct3D 9 when available, with SDL fallback
     dflight glow sdl                 force the SDL glow backend
@@ -47,6 +51,7 @@ tested there, and the Workshop mod is Windows only.
     dflight daylength <game days>     cycle length (default 7, fractions allowed);
                                       adventure mode always uses 1
     dflight time <0-1|auto>           test phase (0 midnight, 0.5 noon, auto follows time)
+    dflight moonphase <0-27|auto>     test moon phase (0 full, 14 new, auto follows calendar)
     dflight weather <clear|cloudy|rain|snow|fog|auto>
                                      preview sky lighting and weather effects
     dflight rain on|off|auto          rain, splashes, and snow (default auto)
@@ -55,6 +60,7 @@ tested there, and the Workshop mod is Windows only.
     dflight fireflies on|off          warm-season fireflies (default on)
     dflight water on|off              water tint, ripples, and shimmer (default on)
     dflight visitors on|off           torchlight around visitors (default off, display only)
+    dflight dwarves on|off            dim warm light around fort citizens in the dark (default off, display only)
     dflight burnout on|off|<days>     torch lifetime (default off, on uses 7, 0 off)
     dflight fixtures                 count fixtures by status
     dflight test                     toggle the alignment test pattern
@@ -64,15 +70,27 @@ tested there, and the Workshop mod is Windows only.
                              campfire, lantern, wall_n, wall_s, wall_e, wall_w or a
                              wall name prefixed with copper_, iron_ or tin_, e.g. tin_wall_n)
     dflight testlight clear remove the test lights (they are never saved)
+    dflight uninstall                remove the plugin and its DFHack files
+    dflight uninstall lights         also clear saved light records in the loaded fort (save to keep)
+    dflight-uninstall                run the uninstaller directly (also works when the plugin did not load)
 
 The plugin starts enabled with automatic glow on a first install. It saves
 the enable state, lighting settings, and effect switches in `dfhack-config/dflight.conf`. The
-time and weather overrides, alignment pattern, and test fixtures last for
+time, moon phase and weather overrides, alignment pattern, and test fixtures last for
 the current session. Test fixtures are cleared when the map unloads, but stay when
 the plugin is reloaded.
 
-Run `dflight` to see whether a time or weather preview is still active.
-Restore the simulation with `dflight time auto` and `dflight weather auto`.
+`gui/dflight` also has **Bright preset** (`night` 80, `ambient` 60, `bounce` 75)
+and **Performance preset** (`bounce` 0 and `shadows`, `clouds`, `fog`,
+`fireflies`, `water`, and `rain` off, leaving lighting, day/night and glow alone).
+Before applying a preset, the window saves your previous values for the settings
+it touches in `dfhack-config/dflight-preset.json`; clicking the active preset
+again restores them, even after reopening the window or restarting the game.
+Switching directly between presets still remembers your values from before the
+first preset, and **Reset to defaults** clears the saved preset.
+
+Run `dflight` to see whether a time, moon phase or weather preview is still active.
+Restore the simulation with `dflight time auto`, `dflight moonphase auto` and `dflight weather auto`.
 
 The test pattern is a checkerboard on world tiles with a magenta tile every 10
 tiles. It should stay stuck to the terrain while scrolling and zooming.
@@ -96,6 +114,24 @@ tiles. It should stay stuck to the terrain while scrolling and zooming.
   glow and bounce light. Open doors, windows, grates and bars pass it. A closed
   hatch or a lowered bridge hides the magma below it.
 
+## Glass and window light
+
+Daylight spilling indoors, lamps, fire and magma pick up colour as they pass
+through finished windows and glass grates. Each pane absorbs some of the
+other colours, so two panes in a row combine. Clear and crystal glass absorb
+at most about 6% per channel. Gem windows average the filters of their cut
+gems. Colours come from solid material colours, including modded materials
+marked `IS_GLASS`. Bars and non-glass grates cast shadows without tinting.
+
+On lit floors, the strongest direct ray through a frame projects a
+window sash, lattice or stripes, straight out from the wall it sits in. The drawing uses distances from the frame
+in world tiles and fades with the light. It stays steady during flame flicker.
+Bounce and light carried through openings keep the colour. A floor grate
+or bars can project straight down onto the next floor. Diffuse bounce
+casts no pattern. The SDL and Direct3D glow passes
+read the same filters from the shadow map. No extra emitter occupies the
+window tile. `dflight glass off` disables both tint and patterns.
+
 ## Dark areas
 
 Two settings decide how dark the darkest places get; neither ever lowers light
@@ -103,9 +139,39 @@ from a lamp, fire or daylight.
 
 - `ambient` is the floor everywhere without a view of the sky: underground,
   roofed rooms on the surface, rock and undiscovered tiles, on every z-level.
-- `night` is the strength of the blue moonlight on tiles open to the sky. Bad
-  weather never makes the day darker than this. Water, smoke and mist, cloud
-  shadows and fog still darken what lies under them, in proportion.
+- `night` is the strength of the blue moonlight on tiles open to the sky on an
+  average (half moon) night. With `dflight moon on` (the default), nights follow
+  the game's 28-day lunar calendar, brighter around a full moon (phase 0) and
+  darker around a new moon (phase 14); at the default 38%, night ranges from
+  about 49% to 27%, while 0% and 100% stay fixed. Turn `dflight moon off` for a
+  constant night level. Bad weather never makes the day darker than the night.
+  Water, smoke and mist, cloud shadows and fog still darken what lies under
+  them, in proportion.
+
+## Extra glows
+
+`dflight glows off` restores the previous creature lighting and turns off the
+extra sources below. The switch is saved and starts on. The separate
+`dflight glow` command controls soft shadows and the glow rendering pass.
+
+- Discovered adamantine walls, floors and constructions give off a cool blue
+  light. The plugin checks the feature or mineral assignment at that square,
+  or the construction's own material. It recognises `DEEP_SPECIAL` ore and
+  its thread metal, plus `DIVINE` materials marked `IS_METAL`.
+- The underworld's glowing barriers and glowing floors have a pink tint.
+  Eerie pits have none.
+- Active ghosts give off pale light only after announcement and while visible.
+  Creatures can also glow from a species glow symbol, a game-marked glow
+  such as eyes, or body layers made of the same luminous materials.
+
+These faint lights reach at most one open tile in each cardinal direction on
+the viewed level. They never stack, bounce, travel between levels or compete
+with existing emitters, including Lua lights. The worker applies them after
+building the glow scene, so a metal floor adds no lights to the renderer.
+
+Existing luminous creatures keep their reach and use the caste's glow
+foreground and brightness when supplied, falling back to the species glow
+colour for a species glow symbol. Fire and magma keep their original colours.
 
 ## Glowing caverns
 
@@ -169,6 +235,8 @@ and point east in the evening. The penumbra widens with distance from the
 caster, fading through three bands into direct light. Shadows retain a cool
 skylight tint. Each visible ground level receives its own shadows, up to eight
 levels below the camera. Ramps limit the darkness at a wall base.
+On water, wall shadows have feathered edges even at bank corners and retain
+40% of their darkness. Tree shadows keep their usual strength.
 Cloud cover softens and fades the shadows, and they disappear under
 overcast skies, rain or fog. Wall tops and underground tiles are excluded.
 
@@ -255,6 +323,14 @@ This is a display effect only: visitors do not pick up, hold or carry a torch,
 the torch stays in your stock, and their sprites and behaviour do not change.
 The spare torch is just the condition that the fort has made torches. Visitors
 who are dwarves, citizens, hostile or good at seeing in the dark are left out.
+
+With `dflight dwarves on` (off by default, fortress mode only), the fort's own
+citizens (whatever race the fort plays) get a smaller, dim warm light in the
+same dark underground areas or outdoors at night. This is a display effect only,
+needs no torch in stock, and works on its own or alongside `dflight visitors`.
+Dead, caged, chained, hostile and hidden-tile citizens are left out, and
+crowded citizens share glow lights so a busy hall does not wash out.
+
 With burnout enabled, standing and wall
 torches go dark when their lifetime expires. After at least one game day a
 fixture can relight by consuming a spare torch from fort stock. Torch ages are
@@ -385,16 +461,35 @@ stall comes from the game itself.
     powershell -ExecutionPolicy Bypass -File tools\package-workshop.ps1 -Dll <dflight.plug.dll>
 
 This puts the mod folder in `dist/workshop/df_lighting`: the fixture mod, the
-Windows plugin, its images, `scripts_modinstalled/dflight-install.lua` and the `gui/dflight` window. To
+Windows plugin, its images, `plugin/dflight-uninstall.lua`,
+`scripts_modinstalled/dflight-install.lua` and the `gui/dflight` window. To
 publish, copy it to `<DF folder>/mods/mod_upload/` and upload it from the game.
 Players also need DFHack.
 
 DFHack only loads plugins from its own folder, so on startup the script copies
-the plugin, images and `gui/dflight` there and loads the plugin. It does nothing if the mod was built
-for another DFHack version (set with `-DFHackVersion` when packaging). If the
-player unsubscribes, the copied plugin stays on disk with lighting off. Delete
-`hack/plugins/dflight.plug.dll`, `hack/data/dflight` and
-`hack/scripts/gui/dflight.lua` to remove it.
+the plugin, images, `gui/dflight`, and `dflight-uninstall` there and loads the
+plugin. It does nothing if the mod was built for another DFHack version (set
+with `-DFHackVersion` when packaging).
+
+To remove the plugin cleanly, run `dflight uninstall` in the DFHack console (or
+`dflight-uninstall` if the plugin failed to load, e.g. after a DFHack update),
+then quit the game and unsubscribe. When installed from the mod, the
+uninstaller writes an override script at
+`dfhack-config/scripts/dflight-install.lua` so neither the current nor any older
+mod installer copies the files back while you are still subscribed; it then
+unloads the plugin, removes `hack/plugins/dflight.plug.dll` (or renames it to
+`dflight.plug.dll.removed` if Windows keeps it locked; DFHack does not load
+`.removed` files), and deletes only our installed data, config, and script files
+without touching saves, mod folders, or DFHack's own files. What stays on disk
+afterward is `dfhack-config/scripts/dflight-install.lua` (safe to delete after
+unsubscribing; it does nothing once the mod folder is gone), your saves, and the
+mod folders (Steam removes the Workshop copy when you unsubscribe). Run
+`dflight uninstall lights` while a fort is loaded to also delete our saved light
+settings and torch burn records in that fort, then save the game for that to
+stick. Typing `dflight-install` by hand, resubscribing, or receiving a mod
+update removes the override script and installs again. If you unsubscribe
+without running `dflight uninstall`, the copied plugin stays on disk and still
+loads at startup with lighting off.
 
 The installer checks the DLL and seven images and the window script before swapping files. A lock
 or failed swap stops the update. If a retry reports leftover `.dflight-old`
@@ -443,6 +538,8 @@ is required for that test. Additional checks from the repository root are
     tests\run.bat bench_compose
     powershell -ExecutionPolicy Bypass -File tools\check-plugin.ps1 -Project <path-to-dflight.vcxproj>
     lua tests\test_install.lua
+    lua tests\test_uninstall.lua
+    lua tests\test_presets.lua
     powershell -ExecutionPolicy Bypass -File tests\test_package.ps1 -Lua <path-to-lua.exe>
 
 The syntax check uses the generated Release x64 project, with this checkout's

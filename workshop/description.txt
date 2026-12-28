@@ -49,6 +49,8 @@ Your settings, saves and lights carry over, and no new world is needed for these
 
 [b]Use:[/b] install DFHack, subscribe, start the game. Tick the mod at world creation only for buildable torches and chandeliers. After a DFHack update the lighting stays off until the mod is updated.
 
+[b]Removing it:[/b] type [i]dflight uninstall[/i] in the DFHack console, then quit and unsubscribe. If you only unsubscribe, the copied plugin stays in DFHack and loads with lighting off.
+
 [url=https://www.youtube.com/watch?v=kMJy_BYEwpc]Video[/url] | [url=https://github.com/LucaSammartino/open-source-dwarf-fortress-dynamic-lighting]Source and bug reports[/url]
 
 Made entirely by AI, no human reviewed the code: use at your own risk. Open source (MIT). Unofficial fan project.

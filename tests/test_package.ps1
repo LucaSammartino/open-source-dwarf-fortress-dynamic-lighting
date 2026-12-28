@@ -20,7 +20,9 @@ foreach ($version in 'old','new') {
         (Get-FileHash "$out\info.txt").Hash -ne $before -or
         @(Get-ChildItem "$out\plugin\data\icons\*.png").Count -ne 25 -or
         !(Test-Path "$out\scripts_modinstalled\dflight-install.lua") -or
-        !(Test-Path "$out\scripts_modinstalled\gui\dflight.lua")) { throw 'Invalid package' }
+        !(Test-Path "$out\scripts_modinstalled\gui\dflight.lua") -or
+        !(Test-Path "$out\plugin\dflight-uninstall.lua") -or
+        (Test-Path "$out\scripts_modinstalled\dflight-uninstall.lua")) { throw 'Invalid package' }
 }
 $fresh = "$work\generated\mod"
 New-Item -ItemType Directory -Path $fresh -Force | Out-Null
