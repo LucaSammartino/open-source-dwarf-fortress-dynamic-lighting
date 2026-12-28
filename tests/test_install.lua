@@ -1,15 +1,17 @@
 -- Run from the repository root with Lua 5.3+. No real installation or disk writes.
 local source, hack = 'mods/light', 'hack'
 local plugin = source..'/plugin/'
-local dll = hack..'/plugins/dflight.plug.dll'
 local marker = hack..'/data/dflight/source.txt'
 local sprite = hack..'/data/dflight/chandelier.png'
 
-local function check(fault)
+local function check(platform, fault)
+    local linux = platform == 'linux'
+    local dll = hack..'/plugins/dflight.plug.'..(linux and 'so' or 'dll')
     local disk, commands, errors, success, writes = {}, {}, {}, 0, 0
     disk[source..'/info.txt'] = '[ID:df_lighting_fixtures][NUMERIC_VERSION:4]'
     disk[plugin..'manifest.txt'] = fault == 'version' and 'dfhack=other' or 'dfhack=53.18-r1\r\n'
     disk[plugin..'win64/dflight.plug.dll'] = 'new dll'
+    if linux and fault ~= 'no_linux' then disk[plugin..'linux64/dflight.plug.so'] = 'new so' end
     disk[plugin..'data/chandelier.png'] = 'new sprite'
     disk[plugin..'../scripts_modinstalled/gui/dflight.lua'] = 'new window'
     local icons = {'LIGHTING', 'STAND_TORCH', 'COPPER_TORCH', 'IRON_TORCH', 'TIN_TORCH',
@@ -37,7 +39,7 @@ local function check(fault)
     }
     local env = setmetatable({
         dfhack={
-            filesystem=fs, getOSType=function() return 'windows' end,
+            filesystem=fs, getOSType=function() return platform end,
             getDFHackVersion=function() return '53.18-r1' end, getHackPath=function() return hack end,
             printerr=function(msg) table.insert(errors, msg) end,
             run_command_silent=function(cmd, name)
@@ -51,7 +53,7 @@ local function check(fault)
         os={
             remove=function(path) disk[path]=nil return true end,
             rename=function(a,b)
-                if not exists(a) or exists(b) or (held and a == window) then return nil end
+                if not exists(a) or (not linux and (exists(b) or (held and a == window))) then return nil end
                 if fault == 'rename' and b == marker and a:match('new$') then return nil end
                 disk[b], disk[a] = disk[a], nil
                 return true
@@ -74,9 +76,10 @@ local function check(fault)
     local run = assert(loadfile('workshop/dflight-install.lua','t',env))
     run()
     for path in pairs(disk) do assert(not path:match('%.dflight%-'), path) end
+    if fault == 'no_linux' then assert(errors[1]:find('Linux plugin')) end
     local calls = table.concat(commands, ',')
-    if fault == 'fresh' or fault == 'update' or fault == 'load' then
-        assert(disk[dll]=='new dll' and disk[marker]==source..'\n' and disk[sprite]=='new sprite')
+    if fault == 'fresh' or fault == 'update' or fault == 'load' or (linux and fault == 'locked') then
+        assert(disk[dll]==(linux and 'new so' or 'new dll') and disk[marker]==source..'\n' and disk[sprite]=='new sprite')
         assert(disk[window]=='new window')
         assert(calls == (fault=='fresh' and 'load' or 'unload,load'))
         assert(success == (fault=='load' and 0 or 1))
@@ -94,6 +97,9 @@ local function check(fault)
     end
 end
 for _, fault in ipairs{'fresh','update','removed','version','missing','close','unload','locked','rename','load'} do
-    check(fault)
+    check('windows', fault)
+    check('linux', fault)
 end
+check('linux', 'no_linux')
+check('darwin', 'unsupported')
 print('Workshop installer tests passed')

@@ -69,6 +69,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 using namespace DFHack;
@@ -194,6 +195,7 @@ const void *test_lights_map = nullptr;
 mod_lights::Registry other_lights;
 
 bool load_sdl(color_ostream &out) {
+    // Reuse DFHack's handle (libSDL2-2.0.so.0 on Linux) for every pass.
     sdl = DFSDL::obtain_library_handle();
     if (!sdl) {
         out.printerr("dflight: could not open SDL2\n");
@@ -1111,8 +1113,14 @@ command_result change_setting(color_ostream &out, const std::string &name, const
         if (arg.empty()) next.glow = !config.glow || glow_failed;
         else if (arg == "off") next.glow = false;
         else if (arg == "sdl") next.backend = GlowBackend::Sdl;
-        else if (arg == "d3d9") next.backend = GlowBackend::D3D9;
-        else if (arg == "auto") next.backend = GlowBackend::Auto;
+        else if (arg == "d3d9") {
+#ifdef _WIN32
+            next.backend = GlowBackend::D3D9;
+#else
+            out.printerr("dflight: d3d9 glow is Windows only\n");
+            return CR_FAILURE;
+#endif
+        } else if (arg == "auto") next.backend = GlowBackend::Auto;
         else if (arg != "on") return CR_WRONG_USAGE;
         bool ready = next.backend != GlowBackend::D3D9 && sdl_glow_ready;
 #ifdef _WIN32
@@ -1475,6 +1483,11 @@ DFhackCExport command_result plugin_init(color_ostream &out, std::vector<PluginC
     settings::Values initial;
     if (!settings::load(config_path, initial))
         out.printerr("dflight: could not read dfhack-config/dflight.conf\n");
+#ifndef _WIN32
+    // A shared config may have forced Direct3D on Windows.
+    if (initial.backend == GlowBackend::D3D9)
+        initial.backend = GlowBackend::Auto;
+#endif
     apply_settings(initial);
     const auto marker = Core::getInstance().getHackPath() / "data" / "dflight" / "source.txt";
     if (config.enabled && !workshop::can_autostart(marker))

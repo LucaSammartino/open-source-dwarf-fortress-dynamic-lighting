@@ -2,7 +2,8 @@
 #   powershell -ExecutionPolicy Bypass -File tools\package-workshop.ps1 -Dll <path to dflight.plug.dll>
 param(
     [Parameter(Mandatory)][string]$Dll,
-    [string]$DFHackVersion = '53.18-r1'
+    [string]$DFHackVersion = '53.18-r1',
+    [string]$LinuxPlugin
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot
@@ -17,6 +18,11 @@ if ($description.Count -ne 1 -or $description[0] -cnotmatch '^\[STEAM_DESCRIPTIO
 if ($DFHackVersion -notmatch '^[a-zA-Z0-9._+-]+$') { throw 'Invalid DFHack version' }
 if (!(Test-Path -LiteralPath $Dll -PathType Leaf) -or !(Get-Item -LiteralPath $Dll).Length) {
     throw "Missing or empty plugin file $Dll"
+}
+
+if ($PSBoundParameters.ContainsKey('LinuxPlugin') -and
+    (!$LinuxPlugin -or !(Test-Path -LiteralPath $LinuxPlugin -PathType Leaf) -or !(Get-Item -LiteralPath $LinuxPlugin).Length)) {
+    throw "Missing or empty Linux plugin file $LinuxPlugin"
 }
 
 # Build beside the current package so a failed copy leaves it intact.
@@ -37,6 +43,10 @@ Copy-Item "$repo\workshop\preview.png", "$repo\LICENSE" $out
 Copy-Item "$repo\workshop\dflight-install.lua" "$out\scripts_modinstalled"
 Copy-Item "$repo\workshop\gui\dflight.lua" "$out\scripts_modinstalled\gui"
 Copy-Item -LiteralPath $Dll -Destination "$out\plugin\win64\dflight.plug.dll"
+if ($LinuxPlugin) {
+    New-Item -ItemType Directory "$out\plugin\linux64" | Out-Null
+    Copy-Item -LiteralPath $LinuxPlugin -Destination "$out\plugin\linux64\dflight.plug.so"
+}
 Copy-Item "$repo\data\chandelier.png" "$out\plugin\data"
 $icons = 'LIGHTING','STAND_TORCH','COPPER_TORCH','IRON_TORCH','TIN_TORCH','CHANDELIER','IRON_CHANDELIER'
 foreach ($prefix in '','COPPER_','IRON_','TIN_') {

@@ -10,8 +10,10 @@ On Windows use MSVC v143 (VS 2022), CMake, and Strawberry Perl. On Linux use
 DFHack's build toolchain and SDL2 headers. The plugin uses the C++ standard
 selected by DFHack 53.18-r1. The standalone solvers and harnesses use C++17.
 
-Native Linux support is possible future work: today it is not built, packaged or
-tested there, and the Workshop mod is Windows only.
+Linux support is new and has yet to be confirmed on a real Linux PC or Steam Deck.
+Please report any problems. On Linux, both `dflight glow auto` and `dflight glow sdl`
+use SDL. The Linux workflow builds `dflight.plug.so` with GCC 11 and tests it
+under Xvfb with software rendering.
 
 1. Clone DFHack at tag `53.18-r1` with submodules.
 2. Link this folder to `dfhack/plugins/external/df-lighting` and add
@@ -37,7 +39,7 @@ tested there, and the Workshop mod is Windows only.
     dflight night <0-100>             outdoor light level at night (default 38)
     dflight fungi on|off              glowing cavern plants (default on)
     dflight glow                     toggle glow (default on)
-    dflight glow auto                select Direct3D 9 when available, with SDL fallback
+    dflight glow auto                SDL on Linux, Direct3D 9 with SDL fallback on Windows
     dflight glow sdl                 force the SDL glow backend
     dflight glow d3d9                force the Direct3D 9 glow backend on Windows
     dflight glow on|off              switch glow on or off using the selected backend
@@ -378,19 +380,24 @@ stall comes from the game itself.
 
     powershell -ExecutionPolicy Bypass -File tools\package-workshop.ps1 -Dll <dflight.plug.dll>
 
+Add `-LinuxPlugin <path to dflight.plug.so>` to include the Linux build under
+`plugin/linux64/`. Without it, the package is Windows only and the installer
+leaves Linux installations untouched.
+
 This puts the mod folder in `dist/workshop/df_lighting`: the fixture mod, the
-Windows plugin, its images, `scripts_modinstalled/dflight-install.lua` and the `gui/dflight` window. To
+Windows plugin, optional Linux plugin, images, `scripts_modinstalled/dflight-install.lua` and the `gui/dflight` window. To
 publish, copy it to `<DF folder>/mods/mod_upload/` and upload it from the game.
 Players also need DFHack.
 
 DFHack only loads plugins from its own folder, so on startup the script copies
 the plugin, images and `gui/dflight` there and loads the plugin. It does nothing if the mod was built
 for another DFHack version (set with `-DFHackVersion` when packaging). If the
-player unsubscribes, the copied plugin stays on disk with lighting off. Delete
-`hack/plugins/dflight.plug.dll`, `hack/data/dflight` and
-`hack/scripts/gui/dflight.lua` to remove it.
+player unsubscribes, the copied plugin stays on disk with lighting off. After unsubscribing or
+removing the local mod, close DF. Delete `hack/plugins/dflight.plug.so` on Linux
+or `hack/plugins/dflight.plug.dll` on Windows. On either system, also delete
+`hack/data/dflight/` and `hack/scripts/gui/dflight.lua`.
 
-The installer checks the DLL and seven images and the window script before swapping files. A lock
+The installer checks the plugin and its images and the window script before swapping files. A lock
 or failed swap stops the update. If a retry reports leftover `.dflight-old`
 or `.dflight-new` files, close DF before inspecting them. The former are
 backups, the latter are staged files. Keep the backup if its live file is

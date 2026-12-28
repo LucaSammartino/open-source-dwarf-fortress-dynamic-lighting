@@ -1,0 +1,83 @@
+name: Linux
+on:
+  push:
+    paths: ['src/**', 'CMakeLists.txt', 'data/**', 'mod/**', 'workshop/**', 'tools/ci/**', '.github/workflows/linux.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: lighting
+      - uses: actions/checkout@v4
+        with:
+          repository: DFHack/dfhack
+          ref: 53.18-r1
+          path: dfhack
+          submodules: true
+          fetch-depth: 0
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-11 g++-11 ninja-build libxml-libxslt-perl ccache libsdl2-dev
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: linux-gcc11-53.18-r1-${{ github.sha }}
+          restore-keys: linux-gcc11-53.18-r1-
+      - name: Build external plugin
+        env:
+          CC: gcc-11
+          CXX: g++-11
+        run: |
+          mkdir -p dfhack/plugins/external
+          ln -s "$PWD/lighting" dfhack/plugins/external/df-lighting
+          echo 'add_subdirectory(df-lighting)' >> dfhack/plugins/external/CMakeLists.txt
+          cmake -S dfhack -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$PWD/build/image" \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DBUILD_LIBRARY=ON -DBUILD_PLUGINS=ON -DBUILD_STONESENSE=OFF \
+            -DBUILD_DFLAUNCH=OFF -DBUILD_DOCS=OFF -DBUILD_TESTS=OFF
+          ninja -C build -j2 dflight
+          ccache --show-stats
+          cp "$(find build -type f -name dflight.plug.so)" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dflight-linux64
+          path: dflight.plug.so
+          if-no-files-found: error
+
+  smoke:
+    needs: build
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: dflight-linux64
+          path: artifact
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth imagemagick p7zip-full libsdl2-2.0-0 libsdl2-image-2.0-0 libglu1-mesa
+      - name: Install DF, DFHack, Dreamfort and Dynamic Lighting
+        run: bash tools/ci/install-linux.sh
+      - name: Test the plugin and Workshop update
+        run: |
+          set -o pipefail
+          timeout -k 15s 8m xvfb-run -a -s '-screen 0 1440x900x24' bash tools/ci/smoke.sh 2>&1 | tee smoke.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dflight-linux-smoke
+          path: |
+            smoke.log
+            DF/screen.png
+            DF/**/*.log
+            DF/**/gamelog*
+            DF/**/errorlog*

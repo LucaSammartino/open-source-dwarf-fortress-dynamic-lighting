@@ -482,7 +482,7 @@ bool pin_module() {
 namespace glow {
 
 bool compile(std::string &error) {
-    error = "the glow pass is only supported on Windows (Direct3D 9)";
+    error = "d3d9 glow is Windows only";
     return false;
 }
 
