@@ -101,7 +101,7 @@ struct Projection {
     }
 };
 
-// Project a widening sash, lattice or set of bars. Coordinates are tile
+// Project a sash, lattice or set of bars. Coordinates are tile
 // fractions about the receiver centre, independent of camera and zoom.
 inline float shade(const Projection &p, float x, float y) {
     const int ax = p.ax || p.ay ? p.ax : p.dx, ay = p.ax || p.ay ? p.ay : p.dy;
@@ -112,20 +112,23 @@ inline float shade(const Projection &p, float x, float y) {
     y += p.dy;
     const float along = d ? (x * ax + y * ay) / d : y;
     const float across = d ? (x * ay - y * ax) / d : x;
-    const float width = d ? 0.45f + 0.11f * along : 0.5f;
+    const float width = d ? 0.36f : 0.5f;
     const auto line = [](float offset) {
-        return std::max(0.0f, 1 - std::abs(offset) * 7);
+        return std::max(0.0f, 1 - std::abs(offset) * 6);
     };
     const auto repeat = [&](float offset, float pitch) {
         return line(offset - pitch * std::round(offset / pitch));
     };
+    // Nothing outside the beam that the opening lets through.
+    if (d && (along < 0 || std::abs(across) > 0.5f))
+        return 1;
     float shadow = p.frame == Frame::Window ? 0 : repeat(across, width * 0.65f);
     if (p.frame == Frame::Grate)
         shadow = std::max(shadow, repeat(along, d ? 0.56f : 0.325f));
     if (p.frame == Frame::Window)
         shadow = std::max({line(across), line(std::abs(across) - width),
                            line(along - 1.35f), line(along - 2.75f)});
-    return 1 - 0.35f * std::min(p.strength, 1.0f) * shadow;
+    return 1 - 0.7f * std::min(2 * p.strength, 1.0f) * shadow;
 }
 
 struct Cell {
@@ -197,7 +200,16 @@ inline float line_of_sight(const Grid &g, int x0, int y0, int x1, int y1,
         const Pane &p = g.at(x, y).pane;
         if (p.frame != Frame::None) {
             *colour = p.filter(*colour);
-            *patch = {p.frame, x1 - x, y1 - y, 0, x - x0, y - y0};
+            // The shadow falls straight out of the wall the frame sits in, so
+            // that the many sources of daylight all draw the same pattern.
+            const int dx = x1 - x, dy = y1 - y;
+            bool along_y = std::abs(dy) >= std::abs(dx);
+            if (x > 0 && x + 1 < g.w && g.at(x - 1, y).opaque && g.at(x + 1, y).opaque)
+                along_y = true;
+            else if (y > 0 && y + 1 < g.h && g.at(x, y - 1).opaque && g.at(x, y + 1).opaque)
+                along_y = false;
+            *patch = {p.frame, dx, dy, 0, along_y ? 0 : (dx > 0) - (dx < 0),
+                      along_y ? (dy > 0) - (dy < 0) : 0};
         }
     };
     if constexpr (Glass)

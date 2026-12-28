@@ -107,8 +107,8 @@ at most about 6% per channel. Gem windows average the filters of their cut
 gems. Colours come from solid material colours, including modded materials
 marked `IS_GLASS`. Bars and non-glass grates cast shadows without tinting.
 
-On lit floors, the strongest direct ray through a frame projects a widening
-window sash, lattice or stripes. The drawing uses distances from the frame
+On lit floors, the strongest direct ray through a frame projects a
+window sash, lattice or stripes, straight out from the wall it sits in. The drawing uses distances from the frame
 in world tiles and fades with the light. It stays steady during flame flicker.
 Bounce and light carried through openings keep the colour. A floor grate
 or bars can project straight down onto the next floor. Diffuse bounce
