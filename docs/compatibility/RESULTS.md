@@ -1,0 +1,87 @@
+# Tests with real Workshop mods
+
+Played in separate test copies of the game on 2026-12-28: DF 53.18, DFHack 53.18-r1,
+Dynamic Lighting 0.18 with a build of `main` at a76c71a (after PR 15), one new world per race mod.
+The three fixes named below were tested again on a build that has them.
+"Seen" means it was on screen or printed by the game. Anything worked out from files
+or code is marked "inferred".
+
+## Race mods
+
+For each: create a world, embark as the race, let a citizen make torches at the
+carpenter's workshop, build one from **Build > Lighting**, look at it by night, save,
+return to the title and load again.
+
+| Mod (version) | Played as | Result |
+| --- | --- | --- |
+| Playable Races: Stella Elves (0.21) | `SM_CV_STELLA` | Works |
+| Intro's Kobold Civ (1.47) | `DRAGONY` | Works |
+| The Aeramore Expansion (7.41) | `AMAZON` | Works. It replaces the vanilla dwarf civilisation |
+| Forthammer Fantasy (0.1.8.0) | `TOMB_KINGS` | Lights work. The mod has a crash of its own, see below |
+| Topples' Lizardmen (1.2.2) | `TO_CV_LIZARDMAN` | Works. Needs a medium world to get a lizardman civilisation |
+| All Races Playable (50.03) | `EVIL`, goblins | Works |
+| Succubus Dungeon (20.2) | `SUCCUBUS` | Works |
+| All Animal People (1.8) | `GOOD_DOG_ANIMAL_PEOPLE` | Works |
+| Masterfork Overhaul (1.8.44) | `PLAINS`, humans | **Fixed.** Works with the change below |
+
+Seen in all of them: the console line that the lights are now available, 22 lights and
+the torch task permitted, a torch made and built by the race itself, and the torch
+still standing and lit after loading. For Aeramore the full list in the Build menu was
+not looked at separately.
+
+**Masterfork.** The game refused to create a world with both mods, because ours
+required `vanilla_entities` and `vanilla_items`, which Masterfork replaces. Those two
+lines are gone from `mod/info.txt`. A world with only the vanilla data and our
+mod is still accepted. Not tested: Dynamic Lighting placed before Masterfork.
+
+**Forthammer crash.** Loading a fort in the same game session in which it was saved
+crashed three times out of three. One of those was without our mod and with
+the plugin unloaded, so it is not ours. After restarting the game the save loads fine.
+
+## Art mods
+
+Compared with lighting off, by day and by night near a torch. No clash found.
+
+| Mod (version) | Result |
+| --- | --- |
+| See-Through Smoothing Designations (1.1), and the version with Priority (1.0) | Works. The thin outlines are faint in unlit rooms; they are subtle without our light too |
+| Rounded Hills (1.7.2) | Works |
+| Detailed Landscapes (2.4) | Works |
+| Reduced Z-Level Fog (1.0), Bourbon's Dark Depths (1.1) | Works. By day our sun shadow covers much of a deep pit |
+| Perspective Walls (1.16), Perspective Walls Rewalled (1.1.1) | Works. The front face of a wall takes the torch light |
+| Workshops without floors (1.1) | Works |
+| Transparent Glass Floors (1.0) | Works. A torch-lit room below a glass floor looks dark from above. Inferred: vanilla glass floors do the same |
+| Flowing Water (1.0), Water Flow Indicator Arrows (1.0) | **Not tested.** Neither mod's art appeared, on a river or in channels |
+| DFCN Chinese translation | **Not tested.** It installs its own compiled programs, which cannot be read before running them |
+
+Load order matters for these mods, with or without ours: both Perspective Walls mods go
+before `vanilla_environment`, the others after the vanilla data. Workshops without
+floors crashes world creation when it comes before the vanilla building art, also
+without our mod.
+
+## Lights and workshops from other mods
+
+| Mod (version) | Result |
+| --- | --- |
+| Candlelight for Dynamic Lighting (Workshop 3863994528) | **Fixed.** Works with the change below |
+| Crematorium (1.0) | Works. Dark when idle, a warm glow while it burns, dark afterwards. Seen with a real job that used fuel and made ash; the vanilla smelter looks the same |
+| Torchlight (Workshop 3864669189) | **Real conflict, as expected.** Our warning shows in the game and in the DFHack console |
+
+**Candlelight.** Plain, red, blue and purple candles light in their own colour, and
+removing a candle removes its light. After `reload dflight` the lights never came
+back, because the plugin dropped them and Candlelight cannot notice that. They now
+stay through a reload, and still go when the map unloads. Seen with the fix: the
+picture is the same before and after a reload, and the candles are lit again after
+saving and loading.
+
+**Torchlight.** Only its data files were loaded, not its program, so the double
+darkening is inferred. The console warning also came once too often, while the game
+was saving. It now comes once per load. When a fort is loaded a second time, DFHack
+counts the message in the game as a repeat of the first instead of adding a line.
+
+## One unexplained crash
+
+One embark crashed with a divide by zero while a script was moving the embark
+screen. Our plugin was in the call stack, as it is on every frame of a fort, and it did not
+happen again. The cause is not known.
+
