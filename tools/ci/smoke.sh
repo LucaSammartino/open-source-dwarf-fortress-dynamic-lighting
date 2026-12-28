@@ -259,8 +259,8 @@ EOF
 
         # Screenshots while Dreamfort remains paused: disabled, noon (0.5), midnight (0).
         # DFHack's crash handler keeps only one frame, so watch with gdb, which
-        # sees the signal first, for the whole off and on sequence.
-        sudo timeout -k 5 300 gdb -batch -iex 'set debuginfod enabled off' -p "$game" \
+        # sees the signal first, through the screenshots and reload stress test.
+        sudo timeout -k 5 450 gdb -batch -iex 'set debuginfod enabled off' -p "$game" \
             -ex 'handle SIGPIPE SIG32 SIG33 SIG34 nostop noprint pass' \
             -ex continue -ex 'thread apply all bt' -ex 'info sharedlibrary' -ex detach >gdb-plugin.log 2>&1 &
         sleep 8
@@ -294,6 +294,23 @@ EOF
         if ! compare_screenshots screen-disabled.png screen-midnight.png; then
             pre_quit_ok=0
         fi
+        local cycle status
+        for ((cycle = 1; cycle <= 15; ++cycle)); do
+            rpc disable dflight
+            rpc dflight | grep -F 'dflight is off'
+            rpc enable dflight
+            poll 30 'sdl, active sdl' dflight
+        done
+        for ((cycle = 1; cycle <= 5; ++cycle)); do
+            rpc unload dflight
+            rpc plug dflight | grep -E '^dflight[[:space:]]+unloaded[[:space:]]'
+            rpc load dflight
+            status=$(rpc dflight)
+            if [[ $status == *'dflight is off'* ]]; then
+                rpc enable dflight
+            fi
+            poll 30 'sdl, active sdl' dflight
+        done
         rpc dflight
     elif [[ "$mode" == "control" ]]; then
         poll 90 'Title ready' dflight-smoke title
