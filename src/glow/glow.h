@@ -396,6 +396,17 @@ inline float dither(float x, float y) {
     return v < 0.0f ? -tri : tri;
 }
 
+// How much bounce light reaches a floor d tiles from the nearest wall: less in the
+// crevice where they meet. It fades out well before the middle of a tile, so a
+// one-tile corridor keeps its full brightness there. Lamps and daylight are not
+// affected. The shader has the same constants.
+constexpr float CREVICE_REACH = 0.35f;
+constexpr float CREVICE_LEVEL = 0.6f; // at the wall
+inline float crevice(float d) {
+    const float t = std::min(1.0f, std::max(0.0f, d / CREVICE_REACH));
+    return CREVICE_LEVEL + (1.0f - CREVICE_LEVEL) * t * t * (3.0f - 2.0f * t);
+}
+
 // cells is row-major, w * h, with its corner at world tile (world_x0, world_y0).
 inline Scene build(int w, int h, const std::vector<light::Cell> &cells, int world_x0,
                    int world_y0) {

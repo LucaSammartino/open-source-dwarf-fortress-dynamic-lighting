@@ -22,6 +22,21 @@ int main() {
     CHECK(pixels.size() == 4 * w * h && pixels.size() == fill.size());
     CHECK(red(9, 5) > 100 && red(8, 5) == 0 && red(12, 5) == 0);
     CHECK((fill[10 * w * 2 + 24] & 0xffffff) == 0);
+
+    // Even bounce light in a closed corridor two tiles wide: the samples beside
+    // the walls get less of it than those along the middle, on both sides alike.
+    std::vector<light::Cell> hall(w * h);
+    for (int i = 0; i < w * h; ++i)
+        hall[i].opaque = i / w != 5 && i / w != 6;
+    auto even = glow::build(w, h, hall, 0, 0);
+    even.bounce.assign(w * h, 0);
+    for (int i = 5 * w; i < 7 * w; ++i)
+        even.bounce[i] = 0xff404040u;
+    glow_sdl::rasterize(even, 0, 0, 0, 0, w, h, 1, 0.5f, pixels, &fill);
+    const auto lift = [&](int row) { return static_cast<int>(fill[row * w * 2 + w] & 255); };
+    CHECK(lift(10) == lift(13) && lift(11) == lift(12));
+    CHECK(lift(10) > 0 && lift(10) < lift(11));
+
     glow_sdl::rasterize(scene, 0, 0, -5, 1, -2, 2, 1, 0, pixels, &fill);
     CHECK(pixels.empty() && fill.empty());
 
