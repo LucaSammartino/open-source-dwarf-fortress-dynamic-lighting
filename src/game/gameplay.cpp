@@ -13,6 +13,7 @@
 #include "df/building_def.h"
 #include "df/building_furnacest.h"
 #include "df/building_workshopst.h"
+#include "df/builtin_mats.h"
 #include "df/creature_raw.h"
 #include "df/diplomacy_statest.h"
 #include "df/flow_info.h"
@@ -23,6 +24,8 @@
 #include "df/job.h"
 #include "df/occupation.h"
 #include "df/plotinfost.h"
+#include "df/reaction.h"
+#include "df/reaction_product_itemst.h"
 #include "df/unit.h"
 #include "df/vermin.h"
 #include "df/world.h"
@@ -66,6 +69,7 @@ struct Site {
     std::unordered_map<int, PersistentDataItem> burns;
 };
 Site site;
+std::unordered_map<std::string, bool> burning_reactions; // by code, for this world
 
 bool load_site() {
     const int id = Maps::IsValid() && World::isFortressMode() ? World::GetCurrentSiteId() : -1;
@@ -247,13 +251,53 @@ void service_torches(Clock now) {
     }
 }
 
+// Whether a modded reaction burns something. Looked up once per reaction.
+bool burning_reaction(const std::string &code) {
+    const auto found = burning_reactions.find(code);
+    if (found != burning_reactions.end())
+        return found->second;
+    bool burns = false;
+    for (const auto *reaction : df::global::world->raws.reactions.reactions) {
+        if (!reaction || reaction->code != code)
+            continue;
+        bool ash = false, charcoal = false;
+        for (auto *product : reaction->products) {
+            const auto *item = virtual_cast<df::reaction_product_itemst>(product);
+            if (!item)
+                continue;
+            ash |= item->mat_type == static_cast<int>(df::builtin_mats::ASH);
+            charcoal |= item->mat_type == static_cast<int>(df::builtin_mats::COAL);
+        }
+        burns = reaction_burns(reaction->flags.is_set(df::reaction_flags::FUEL), ash, charcoal);
+        break;
+    }
+    burning_reactions.emplace(code, burns);
+    return burns;
+}
+
+bool active_job(const df::job *job) {
+    return job && workshop_job_active(job->flags.bits.working, job->flags.bits.suspend,
+        job->job_type == df::job_type::DestroyBuilding ||
+            job->job_type == df::job_type::ConstructBuilding, job->completion_timer);
+}
+
+// The light of another mod's workshop or furnace: none unless it is burning
+// something, or runs on magma.
+light::Emitter custom_light(df::building &building, int custom_type) {
+    if (building.jobs.empty() || !built(building))
+        return {};
+    const auto *def = df::building_def::find(custom_type);
+    const bool magma = def && def->needs_magma;
+    for (const auto *job : building.jobs)
+        if (active_job(job) && (magma || (job->job_type == df::job_type::CustomReaction &&
+                                          burning_reaction(job->reaction_name))))
+            return workshop_light(magma);
+    return {};
+}
+
 bool working(df::building &building) {
     return !building.jobs.empty() && built(building) &&
-           std::any_of(building.jobs.begin(), building.jobs.end(), [](const df::job *job) {
-               return job && workshop_job_active(job->flags.bits.working, job->flags.bits.suspend,
-                   job->job_type == df::job_type::DestroyBuilding ||
-                       job->job_type == df::job_type::ConstructBuilding, job->completion_timer);
-           });
+           std::any_of(building.jobs.begin(), building.jobs.end(), active_job);
 }
 
 Heat intrinsic_heat(const df::creature_raw &creature, const df::caste_raw &caste) {
@@ -366,7 +410,10 @@ bool hostile(df::unit *unit, const df::world &world, const df::historical_entity
 
 void set_options(const Options &options) { config = options; }
 
-void reset_site() { site = {}; }
+void reset_site() {
+    site = {};
+    burning_reactions.clear();
+}
 
 // Called on load, edits, before saving and when the building count changes.
 // Only expanded fixtures require a larger snapshot border.
@@ -518,6 +565,10 @@ Sources::Sources(int x0, int y0, int w, int h, int min_z, int max_z, bool night)
         if (b && in_bounds(b->centerx, b->centery, b->z) && working(*b))
             add(b->centerx, b->centery, b->z, workshop_light(magma));
     };
+    const auto custom = [&](df::building *b, int type) {
+        if (b && in_bounds(b->centerx, b->centery, b->z))
+            add(b->centerx, b->centery, b->z, custom_light(*b, type));
+    };
     for (auto *forge : world->buildings.other.WORKSHOP_FORGE_ANY)
         if (forge)
             workshop(forge, forge->type == df::workshop_type::MagmaForge);
@@ -536,10 +587,15 @@ Sources::Sources(int x0, int y0, int w, int h, int min_z, int max_z, bool night)
         case df::furnace_type::MagmaKiln:
             workshop(furnace, true);
             break;
+        case df::furnace_type::Custom:
+            custom(furnace, furnace->custom_type);
+            break;
         default:
             break;
         }
     }
+    for (auto *shop : world->buildings.other.WORKSHOP_CUSTOM)
+        custom(shop, shop ? shop->custom_type : -1);
 
     std::optional<bool> spare;
     const auto *plot = df::global::plotinfo;

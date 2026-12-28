@@ -32,6 +32,7 @@
 
 #include "clouds_sdl.h"
 #include "compose.h"
+#include "conflicts.h"
 #include "fixtures.h"
 #include "flames.h"
 #include "flame_logic.h"
@@ -1471,6 +1472,7 @@ DFhackCExport command_result plugin_onupdate(color_ostream &out) {
         }
     }
     if (is_enabled) {
+        conflicts::update(out);
         static size_t last_count = 0;
         if (Maps::IsValid() && last_count != world->buildings.other.WORKSHOP_CUSTOM.size()) {
             last_count = world->buildings.other.WORKSHOP_CUSTOM.size();
@@ -1511,6 +1513,7 @@ DFhackCExport command_result plugin_onstatechange(color_ostream &, state_change_
         other_lights.reset();
         gameplay::reset_site();
         permissions::reset();
+        conflicts::reset();
         if (Core::getInstance().isWorldLoaded())
             icons::disable();
         else

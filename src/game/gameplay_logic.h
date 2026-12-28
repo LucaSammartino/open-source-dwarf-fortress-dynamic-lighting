@@ -85,6 +85,12 @@ inline light::Emitter creature_light(Heat heat, bool burning, bool generates_lig
     return {};
 }
 
+// Other mods' workshops and furnaces have no common name for fire. What they do
+// tells: a job that uses up fuel, or leaves ash or charcoal, burns something.
+inline bool reaction_burns(bool uses_fuel, bool makes_ash, bool makes_charcoal) {
+    return uses_fuel || makes_ash || makes_charcoal;
+}
+
 inline light::Emitter workshop_light(bool magma) {
     return magma ? light::Emitter{{1.0f, 0.57f, 0.24f}, 7, light::Source::Candle}
                  : light::Emitter{{0.80f, 0.53f, 0.24f}, 5, light::Source::Candle};

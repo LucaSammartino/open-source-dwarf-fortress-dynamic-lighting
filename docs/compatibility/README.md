@@ -54,8 +54,14 @@ Emporium (356) and Ancestral Candles And Hird (14) have lights that stay dark to
 
 ### 3. Modded furnaces
 
-`gameplay.cpp` lights the vanilla forges and furnaces and skips custom ones, such
-as the Crematorium (4,662). Not every custom furnace burns, so this needs a rule.
+**Built, not yet checked in game.** Workshops and furnaces from other mods now light
+up while a job there uses fuel or makes ash or charcoal, or while a magma-powered one
+works. This goes by what the job does, so no list of mods is needed. The Crematorium
+(4,662) should light up, because its page says it turns remains into ash.
+
+To check: build a Crematorium in a dark room and cremate something. It should glow
+while the dwarf works there and go dark afterwards. A modded workshop that burns
+nothing should stay dark.
 
 ### 4. Mods that draw weather or water
 
@@ -80,8 +86,10 @@ effect and say so once. Until then, use `dflight rain off`, `fog off` or
 ## Real conflict
 
 [Torchlight](https://steamcommunity.com/sharedfiles/filedetails/?id=3864669189)
-(6) is a second full lighting mod. Running both should darken the map twice. Detect
-it and warn; do not try to combine them.
+(6) is a second full lighting mod. Running both should darken the map twice.
+**Built, not yet checked in game:** if a fort's world uses Torchlight while our
+lighting is on, a message in the game and in the DFHack console says how to turn one
+of them off. It recognises Torchlight by its mod ID, its name or its Workshop number.
 
 More Gore Expanded (22) takes over map drawing with its own plugin, so it may
 clash too. Check it if it grows.

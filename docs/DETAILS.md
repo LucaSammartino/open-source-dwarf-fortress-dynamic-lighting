@@ -83,7 +83,9 @@ tiles. It should stay stuck to the terrain while scrolling and zooming.
   fog affect outdoor color and direct sunlight. Daylight spills about six
   tiles indoors. Turning day/night off restores full outdoor light.
 - Magma (also seen through open space up to three levels down), fires, fire
-  creatures, and working furnaces and forges cast light. Water, smoke, steam,
+  creatures, and working furnaces and forges cast light. So do workshops and
+  furnaces from other mods while a job there uses fuel or makes ash or charcoal,
+  or while a magma-powered one works. Water, smoke, steam,
   and mist absorb light as it passes through them.
 - Walls are lit on their open faces, fading out within the tile, and cast shadows.
 - Undiscovered tiles never emit or pass light.
