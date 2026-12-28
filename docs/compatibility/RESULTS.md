@@ -51,7 +51,7 @@ Compared with lighting off, by day and by night near a torch. No clash found.
 | Perspective Walls (1.16), Perspective Walls Rewalled (1.1.1) | Works. The front face of a wall takes the torch light |
 | Workshops without floors (1.1) | Works |
 | Transparent Glass Floors (1.0) | Works. A torch-lit room below a glass floor looks dark from above. Inferred: vanilla glass floors do the same |
-| Flowing Water (1.0), Water Flow Indicator Arrows (1.0) | **Not tested.** Neither mod's art appeared, on a river or in channels |
+| Flowing Water (1.0), Water Flow Indicator Arrows (1.0) | Works. See [River art mods](#river-art-mods) |
 | DFCN Chinese translation | **Not tested.** It installs its own compiled programs, which cannot be read before running them |
 
 Load order matters for these mods, with or without ours: both Perspective Walls mods go
@@ -123,9 +123,43 @@ built from that source.
 
 Not tested: adventure mode, falling leaves and blossom, settled snow, and its lower quality profiles.
 
-## One unexplained crash
+## River art mods
 
-One embark crashed with a divide by zero while a script was moving the embark
-screen. Our plugin was in the call stack, as it is on every frame of a fort, and it did not
-happen again. The cause is not known.
+Tested later the same day with the plugin build used for the art mods above (older than PR 18), one world per mod because both replace the same art.
 
+| Mod (version) | Result |
+| --- | --- |
+| Flowing Water (1.0) | Works. Its pale waves are faint, and our ripples mostly cover them. `dflight water off` brings them back |
+| Water Flow Indicator Arrows (1.0) | Works. The arrows stay readable by day with our ripples on. They get dark at night like the rest, and a torch lights the water near it |
+
+**Why the art was missing before.** The first test looked at the water's own level. There the game
+draws only the water and its depth numbers, with no flow art. Seen now: the art shows on a
+river viewed from the ground level above it, where players normally look, also with our lighting off.
+Ponds show none. The channels dug for the first test had no lasting flow direction, which is
+probably why they showed none either (inferred). Both mods were loaded after the vanilla data.
+
+Seen: both mods with lighting off, by day and by night, with our ripples on and off. Only the Arrows
+were looked at beside a light, a test light and not a built torch. Not tested: brooks, which both
+mods also cover, and Flowing Water beside a torch.
+
+By day some water tiles in the corners of a river bank are dark squares with hard edges. That is our own
+sun shadow, not a clash: with the Arrows, `dflight shadows off` removed them.
+
+## A crash when starting a fort, not ours
+
+The embark crash with a divide by zero, first noted here as unexplained, came back. It stops at the
+same address inside the game each time, just after the map has loaded.
+
+| Fort started | Our plugin | Mods | Result |
+| --- | --- | --- | --- |
+| Right after creating the world | On | Ours and Flowing Water | Crash |
+| Right after creating the world | On | Ours and Arrows | Crash |
+| Right after creating the world | Unloaded | Arrows only | Crash |
+| Right after creating the world | Unloaded | None | Crash |
+| After restarting the game | Unloaded until the map loaded | Ours and Flowing Water | Fine |
+| After restarting the game | On | Ours and Flowing Water | Fine |
+| After restarting the game | On | Arrows only | Fine |
+
+So neither our mod nor the water mods cause it. DFHack was loaded every time, and a script chose the
+embark site, so the game alone was not tested. The cause is not known. Restarting the game between
+creating a world and starting the fort avoided it in all three tries.
