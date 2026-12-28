@@ -1508,6 +1508,12 @@ DFhackCExport command_result plugin_shutdown(color_ostream &out) {
         return CR_FAILURE;
     icons::disable();
     gameplay::reset_site();
+    // The library can stay in memory after this, and these would come back with it.
+    test_lights.clear();
+    other_lights.reset();
+    time_override.reset();
+    weather_override.reset();
+    test_pattern = false;
     glow_on = false;
     if (!release_render(true))
         return glow::pin_module() ? CR_OK : CR_FAILURE;
