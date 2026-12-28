@@ -25,14 +25,20 @@ end
 -- data/installed_mods does not count: it stays after the player unsubscribes.
 local function find_source()
     local best, best_version
-    for _, root in ipairs(ROOTS) do
-        local base = dfhack.filesystem.getBaseDir() .. root
-        for _, f in ipairs(dfhack.filesystem.listdir_recursive(base, 0) or {}) do
-            local info = f.isdir and read(f.path .. '/info.txt')
-            if info and info:find('[ID:' .. MOD_ID .. ']', 1, true) and
-                    dfhack.filesystem.isfile(f.path .. '/plugin/manifest.txt') then
-                local version = tonumber(info:match('%[NUMERIC_VERSION:(%d+)')) or 0
-                if not best or version > best_version then best, best_version = f.path, version end
+    -- The base dir holds the player's files. On Linux it can be under
+    -- ~/.local/share, away from the game folder that Steam's paths start from.
+    local bases = {dfhack.filesystem.getBaseDir()}
+    local game = tostring(dfhack.getDFPath()) .. '/'
+    if game ~= bases[1] then table.insert(bases, game) end
+    for _, home in ipairs(bases) do
+        for _, root in ipairs(ROOTS) do
+            for _, f in ipairs(dfhack.filesystem.listdir_recursive(home .. root, 0) or {}) do
+                local info = f.isdir and read(f.path .. '/info.txt')
+                if info and info:find('[ID:' .. MOD_ID .. ']', 1, true) and
+                        dfhack.filesystem.isfile(f.path .. '/plugin/manifest.txt') then
+                    local version = tonumber(info:match('%[NUMERIC_VERSION:(%d+)')) or 0
+                    if not best or version > best_version then best, best_version = f.path, version end
+                end
             end
         end
     end
@@ -40,8 +46,14 @@ local function find_source()
 end
 
 local function install()
-    if dfhack.getOSType() ~= 'windows' then
-        dfhack.printerr('dflight: this mod only has a Windows plugin.')
+    local platform = dfhack.getOSType()
+    local binary
+    if platform == 'windows' then
+        binary = {'win64/dflight.plug.dll', 'plugins/dflight.plug.dll'}
+    elseif platform == 'linux' then
+        binary = {'linux64/dflight.plug.so', 'plugins/dflight.plug.so'}
+    else
+        dfhack.printerr('dflight: this mod supports only Windows and Linux.')
         return
     end
     local source = find_source()
@@ -57,7 +69,7 @@ local function install()
     end
 
     local hack = tostring(dfhack.getHackPath()) .. '/'
-    local files = {{'win64/dflight.plug.dll', 'plugins/dflight.plug.dll'},
+    local files = {binary,
                    {'data/chandelier.png', 'data/dflight/chandelier.png'},
                    -- A world with this mod active only sees the scripts of the mod
                    -- version it was made with, so gui/dflight goes into DFHack too.
@@ -84,6 +96,10 @@ local function install()
     for _, f in ipairs(files) do
         local data = read(source .. '/plugin/' .. f[1])
         if not data or #data == 0 then
+            if f == binary and platform == 'linux' then
+                dfhack.printerr('dflight: this package has no usable Linux plugin (plugin/' .. f[1] .. ').')
+                return
+            end
             dfhack.printerr('dflight: missing or empty plugin/' .. f[1])
             return
         end
@@ -98,9 +114,9 @@ local function install()
         dfhack.printerr('dflight: '..action..' failed. '..message)
         return false
     end
-    local removed_dll = hack .. 'plugins/dflight.plug.dll.removed'
+    local removed_dll = platform == 'windows' and (hack .. 'plugins/dflight.plug.dll.removed')
     if #changes == 0 then
-        if fs.exists(removed_dll) then os.remove(removed_dll) end
+        if removed_dll and fs.exists(removed_dll) then os.remove(removed_dll) end
         command('load')
         return
     end
@@ -127,8 +143,7 @@ local function install()
         end
     end
 
-    local dll = hack .. files[1][2]
-    local updating = fs.isfile(dll)
+    local updating = fs.isfile(hack .. binary[2])
     if updating and not command('unload') then
         discard_stages()
         return
@@ -157,11 +172,13 @@ local function install()
 
     for _, c in ipairs(changes) do
         if c.old then
-            -- Some Windows locks permit rename but prohibit writing.
-            local probe = io.open(c.path, 'r+b')
-            if not probe or not probe:close() or not os.rename(c.path, c.backup) then
-                return rollback(c.path)
+            -- Windows locks can permit rename but prohibit writing. On Linux
+            -- the directory permissions govern replacement of a read-only file.
+            if platform == 'windows' then
+                local probe = io.open(c.path, 'r+b')
+                if not probe or not probe:close() then return rollback(c.path) end
             end
+            if not os.rename(c.path, c.backup) then return rollback(c.path) end
             c.saved = true
         end
         if not os.rename(c.stage, c.path) then return rollback(c.path) end
@@ -173,7 +190,7 @@ local function install()
             dfhack.printerr('dflight: could not remove backup '..c.backup)
         end
     end
-    if fs.exists(removed_dll) then os.remove(removed_dll) end
+    if removed_dll and fs.exists(removed_dll) then os.remove(removed_dll) end
     if command('load') then print('dflight: installed from the mod. Type "gui/dflight" for settings.') end
 end
 

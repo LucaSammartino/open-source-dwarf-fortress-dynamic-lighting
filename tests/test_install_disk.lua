@@ -3,6 +3,9 @@
 local source = 'dist/workshop/df_lighting'
 local target = 'fake-target'
 local mode = assert(arg[1])
+local platform = arg[2] or 'windows'
+local name = platform == 'linux' and 'dflight.plug.so' or 'dflight.plug.dll'
+local folder = platform == 'linux' and 'linux64' or 'win64'
 local function read(path)
     local f = io.open(path, 'rb')
     if not f then return nil end
@@ -14,7 +17,8 @@ assert(read(target..'/test-only') == 'dummy')
 local function exists(path) return read(path) ~= nil end
 local calls, errors = {}, {}
 dfhack = {
-    getOSType=function() return 'windows' end,
+    getOSType=function() return platform end,
+    getDFPath=function() return '.' end,
     getDFHackVersion=function() return '53.18-r1' end,
     getHackPath=function() return target end,
     getConfigPath=function() return target end,
@@ -34,13 +38,13 @@ dfhack = {
     },
 }
 dofile(source..'/scripts_modinstalled/dflight-install.lua')
-local dll = read(target..'/plugins/dflight.plug.dll')
+local dll = read(target..'/plugins/'..name)
 local marker = read(target..'/data/dflight/source.txt')
 local sprite = read(target..'/data/dflight/chandelier.png')
 if mode == 'locked' then
     assert(#errors > 0 and dll == 'old' and marker == 'previous' and sprite == 'old')
 else
-    assert(#errors == 0 and dll == read(source..'/plugin/win64/dflight.plug.dll'))
+    assert(#errors == 0 and dll == assert(read(source..'/plugin/'..folder..'/'..name)))
     assert(marker == source..'\n' and sprite == read(source..'/plugin/data/chandelier.png'))
     assert(read(target..'/scripts/dflight-uninstall.lua') == assert(read(source..'/plugin/dflight-uninstall.lua')))
     local icons = {'LIGHTING', 'STAND_TORCH', 'COPPER_TORCH', 'IRON_TORCH', 'TIN_TORCH',
@@ -56,4 +60,4 @@ else
     end
 end
 assert(table.concat(calls, ',') == (mode == 'repeat' and 'load' or 'unload,load'))
-print('Disk installer '..mode..' passed')
+print(platform..' disk installer '..mode..' passed')

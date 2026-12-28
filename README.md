@@ -34,7 +34,11 @@ with `dflight shadows on`. Run `dflight` to check the current settings and timin
 
 [Install, commands and technical details](docs/DETAILS.md)
 
-**Get it:** [Dynamic Lighting on the Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3854490667) (needs DFHack; Windows only). The newer torch colours, wall torches, iron chandelier, campfire, lantern and Lighting menu entries need a newly generated world.
+**Get it:** [Dynamic Lighting on the Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3854490667) (requires DFHack). The newer torch colours, wall torches, iron chandelier, campfire, lantern and Lighting menu entries need a newly generated world.
+
+Linux support is new and has yet to be confirmed on a real Linux PC or Steam Deck. Glow uses SDL on Linux. Please report any problems.
+
+To remove it on Linux, run `dflight uninstall` in the DFHack console (or `dflight-uninstall` if the plugin did not load), then quit and unsubscribe. To remove it by hand instead, unsubscribe or remove the local mod, close the game, then delete `hack/plugins/dflight.plug.so`, `hack/data/dflight/`, `hack/scripts/gui/dflight.lua` and `hack/scripts/dflight-uninstall.lua`.
 
 ## Video
 
@@ -71,7 +75,7 @@ No new world or building raws are needed for these panel-selected designs.
 
 ![The eight torch colours and designs](docs/screenshots/torch-designs.png)
 
-Original pixel art is authored in `mod/make_designs.py` and embedded in the DLL;
+Original pixel art is authored in `mod/make_designs.py` and embedded in the plugin;
 run `python mod/make_designs.py` after editing it. Add
 `docs/screenshots/torch-designs.png` to that command to redraw the sheet above.
 No additional runtime asset ships.

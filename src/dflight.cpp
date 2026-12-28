@@ -69,6 +69,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 using namespace DFHack;
@@ -196,6 +197,7 @@ const void *test_lights_map = nullptr;
 mod_lights::Registry other_lights;
 
 bool load_sdl(color_ostream &out) {
+    // Reuse DFHack's handle (libSDL2-2.0.so.0 on Linux) for every pass.
     sdl = DFSDL::obtain_library_handle();
     if (!sdl) {
         out.printerr("dflight: could not open SDL2\n");
@@ -289,17 +291,20 @@ void release_resources() {
 
 overlay::Cleanup cleanup;
 
-// Device resources belong to the render thread. Never wait on its own queue.
-// A timeout (including shutdown inside a pending batch) takes the pin path.
-bool release_render(bool wait) {
-    if (!render_used)
+void shutdown_render();
+
+// Even before the first draw, a renderer hook can be inside INTERPOSE_NEXT.
+// Never wait on the render thread's own queue.
+bool release_render(bool shutdown) {
+    if (!shutdown && !render_used)
         return true;
+    auto release = shutdown ? shutdown_render : release_resources;
     if (Core::getInstance().isRenderThread()) {
-        release_resources();
-        return !wait || cleanup.drained();
+        release();
+        return !shutdown || cleanup.drained();
     }
-    cleanup.enqueue(runOnRenderThread, release_resources);
-    if (!wait)
+    cleanup.enqueue(runOnRenderThread, release);
+    if (!shutdown)
         return true;
     if (!cleanup.wait(std::chrono::milliseconds(500)))
         return false;
@@ -489,6 +494,8 @@ struct fortress_hook : df::viewscreen_dwarfmodest {
     typedef df::viewscreen_dwarfmodest interpose_base;
 
     DEFINE_VMETHOD_INTERPOSE(void, render, (uint32_t tick)) {
+        if (!is_enabled)
+            return INTERPOSE_NEXT(render)(tick);
         // The priority-100 overlay draws after this render and registers
         // fresh bounds. Closing, disabling or falling back leaves none.
         light_cover = {};
@@ -516,7 +523,7 @@ struct fortress_hook : df::viewscreen_dwarfmodest {
     // and can suppress repeated mouse events. Catch any remaining click
     // inside the painted area after overlay input but before DF sees it.
     DEFINE_VMETHOD_INTERPOSE(void, feed, (std::set<df::interface_key> *input)) {
-        if (enabler->mouse_lbut && light_cover.contains(gps->mouse_x, gps->mouse_y)) {
+        if (is_enabled && enabler->mouse_lbut && light_cover.contains(gps->mouse_x, gps->mouse_y)) {
             auto *b = Gui::getAnyBuilding(this);
             if (b && b->id == light_cover.id) {
                 enabler->mouse_lbut = 0;
@@ -976,7 +983,7 @@ struct viewport_hook : df::renderer_2d {
 
     DEFINE_VMETHOD_INTERPOSE(void, update_full_viewport, (df::graphic_viewportst *vp)) {
         INTERPOSE_NEXT(update_full_viewport)(vp);
-        if (vp == gps->main_viewport && sdl_renderer && map_loaded)
+        if (map_loaded && vp == gps->main_viewport && sdl_renderer)
             pending_renderer = this;
     }
 };
@@ -1003,19 +1010,25 @@ IMPLEMENT_VMETHOD_INTERPOSE_PRIO(overlay_hook, update_all, -100);
 
 // ---- Control ----------------------------------------------------------------
 
+// remove() clears the next-method pointer. Only unlink between renderer calls,
+// including any partial installation left behind by a failed enable.
+void shutdown_render() {
+    INTERPOSE_HOOK(viewport_hook, update_full_viewport).remove();
+    INTERPOSE_HOOK(overlay_hook, update_all).remove();
+    if (render_used)
+        release_resources();
+}
+
 bool set_hook(color_ostream &out, bool enable) {
     if (enable == is_enabled)
         return true;
-    if (!INTERPOSE_HOOK(viewport_hook, update_full_viewport).apply(enable) ||
-        !INTERPOSE_HOOK(overlay_hook, update_all).apply(enable) ||
-        !INTERPOSE_HOOK(fortress_hook, render).apply(enable) ||
-        !INTERPOSE_HOOK(fortress_hook, feed).apply(enable)) {
-        if (enable) {
-            INTERPOSE_HOOK(viewport_hook, update_full_viewport).remove();
-            INTERPOSE_HOOK(overlay_hook, update_all).remove();
-            INTERPOSE_HOOK(fortress_hook, render).remove();
-        }
-        out.printerr("dflight: could not {} the lighting hooks\n", enable ? "install" : "remove");
+    // apply() is idempotent. Disabled renderer hooks pass through because
+    // unload() clears the atomic map_loaded flag.
+    if (enable && (!INTERPOSE_HOOK(viewport_hook, update_full_viewport).apply() ||
+                   !INTERPOSE_HOOK(overlay_hook, update_all).apply() ||
+                   !INTERPOSE_HOOK(fortress_hook, render).apply() ||
+                   !INTERPOSE_HOOK(fortress_hook, feed).apply())) {
+        out.printerr("dflight: could not install the lighting hooks\n");
         return false;
     }
     pending_renderer = nullptr;
@@ -1138,8 +1151,14 @@ command_result change_setting(color_ostream &out, const std::string &name, const
         if (arg.empty()) next.glow = !config.glow || glow_failed;
         else if (arg == "off") next.glow = false;
         else if (arg == "sdl") next.backend = GlowBackend::Sdl;
-        else if (arg == "d3d9") next.backend = GlowBackend::D3D9;
-        else if (arg == "auto") next.backend = GlowBackend::Auto;
+        else if (arg == "d3d9") {
+#ifdef _WIN32
+            next.backend = GlowBackend::D3D9;
+#else
+            out.printerr("dflight: d3d9 glow is Windows only\n");
+            return CR_FAILURE;
+#endif
+        } else if (arg == "auto") next.backend = GlowBackend::Auto;
         else if (arg != "on") return CR_WRONG_USAGE;
         bool ready = next.backend != GlowBackend::D3D9 && sdl_glow_ready;
 #ifdef _WIN32
@@ -1605,6 +1624,11 @@ DFhackCExport command_result plugin_init(color_ostream &out, std::vector<PluginC
     settings::Values initial;
     if (!settings::load(config_path, initial))
         out.printerr("dflight: could not read dfhack-config/dflight.conf\n");
+#ifndef _WIN32
+    // A shared config may have forced Direct3D on Windows.
+    if (initial.backend == GlowBackend::D3D9)
+        initial.backend = GlowBackend::Auto;
+#endif
     apply_settings(initial);
     const auto marker = Core::getInstance().getHackPath() / "data" / "dflight" / "source.txt";
     if (config.enabled && !workshop::can_autostart(marker))
@@ -1712,8 +1736,11 @@ DFhackCExport command_result plugin_onstatechange(color_ostream &, state_change_
 
 DFhackCExport command_result plugin_shutdown(color_ostream &out) {
     flames::restore();
-    if (!set_hook(out, false) || !INTERPOSE_HOOK(menu_hook, logic).apply(false))
-        return CR_FAILURE;
+    set_hook(out, false);
+    // DFHack holds the core for viewscreen input, logic and frame preparation.
+    INTERPOSE_HOOK(menu_hook, logic).remove();
+    INTERPOSE_HOOK(fortress_hook, feed).remove();
+    INTERPOSE_HOOK(fortress_hook, render).remove();
     icons::disable();
     gameplay::reset_site();
     // The library can stay in memory after this, and these would come back with it.
@@ -1725,8 +1752,11 @@ DFhackCExport command_result plugin_shutdown(color_ostream &out) {
     weather_override.reset();
     test_pattern = false;
     glow_on = false;
-    if (!release_render(true))
-        return glow::pin_module() ? CR_OK : CR_FAILURE;
+    // CR_FAILURE keeps the module resident and prevents a reload from racing
+    // a late shutdown callback.
+    if ((render_used || INTERPOSE_HOOK(viewport_hook, update_full_viewport).is_applied()) &&
+        !release_render(true))
+        return CR_FAILURE;
     sdl = nullptr;
     return CR_OK;
 }

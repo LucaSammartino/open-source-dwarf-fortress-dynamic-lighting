@@ -3,6 +3,8 @@ local hack, config = 'hack', 'dfhack-config'
 local default_source = 'mods/light'
 local dll = hack .. '/plugins/dflight.plug.dll'
 local dll_removed = dll .. '.removed'
+local so = hack .. '/plugins/dflight.plug.so'
+local so_removed = so .. '.removed'
 local source_file = hack .. '/data/dflight/source.txt'
 local override_dir = config .. '/scripts'
 local override = override_dir .. '/dflight-install.lua'
@@ -25,6 +27,9 @@ end
 
 local function make_state(opts)
     opts = opts or {}
+    local platform = opts.platform or 'windows'
+    local is_linux = platform == 'linux'
+    local plugin_bin = is_linux and so or dll
     local source = opts.source or default_source
     local disk = {}
     local dirs = {
@@ -37,9 +42,9 @@ local function make_state(opts)
     disk[save_file] = 'save data'
 
     if not opts.empty_install then
-        disk[dll] = 'dll bytes'
-        disk[dll .. '.dflight-new'] = 'staged dll'
-        disk[dll .. '.dflight-old'] = 'old dll'
+        disk[plugin_bin] = is_linux and 'so bytes' or 'dll bytes'
+        disk[plugin_bin .. '.dflight-new'] = is_linux and 'staged so' or 'staged dll'
+        disk[plugin_bin .. '.dflight-old'] = is_linux and 'old so' or 'old dll'
         disk[sprite] = 'chandelier'
         disk[sprite .. '.dflight-new'] = 'staged chandelier'
         for _, name in ipairs(ICONS) do
@@ -127,6 +132,7 @@ local function make_state(opts)
         COLOR_WHITE = 15, COLOR_LIGHTRED = 12, COLOR_YELLOW = 14,
         dfhack = {
             filesystem = fs,
+            getOSType = function() return platform end,
             getHackPath = function() return hack end,
             getConfigPath = function() return config end,
             printerr = function(msg) table.insert(errors, msg) end,
@@ -162,7 +168,9 @@ local function make_state(opts)
         os = {
             remove = function(path)
                 if not disk[path] then return nil end
-                if path == dll and (opts.dll_remove_fail or opts.dll_both_fail) then return nil end
+                if path == plugin_bin and (opts.dll_remove_fail or opts.dll_both_fail or opts.plugin_remove_fail) then
+                    return nil
+                end
                 if (path == window_script or path == self_script) and scripts_held then return nil end
                 table.insert(events, 'remove:' .. path)
                 disk[path] = nil
@@ -170,7 +178,7 @@ local function make_state(opts)
             end,
             rename = function(a, b)
                 if not disk[a] or disk[b] then return nil end
-                if a == dll and opts.dll_both_fail then return nil end
+                if a == plugin_bin and opts.dll_both_fail then return nil end
                 table.insert(events, 'rename:' .. a .. '->' .. b)
                 disk[b], disk[a] = disk[a], nil
                 return true
@@ -401,6 +409,15 @@ do
     assert(r.disk[override] == generated_override, 'override must stay when mtime matches')
 end
 
+-- 9a2. Linux file times are negative; the removal must still stick after a restart.
+do
+    local when = -4695000000000000000
+    local s = make_state{platform = 'linux', mtime = when}
+    s.run()
+    local r = run_override(assert(s.disk[override]), {flags = {module = true}, mtime = when})
+    assert(#r.errors == 0 and #r.dofiles == 0 and #r.prints == 1)
+end
+
 -- 9b. Startup (module = true), source missing (unsubscribed; mtime == -1) -> do nothing
 do
     local r = run_override(generated_override, {flags = {module = true}, source_gone = true})
@@ -446,6 +463,95 @@ do
     local r = run_override(assert(s.disk[override]), {source = tricky, flags = {module = true}, mtime = 1700000999})
     assert(r.disk[override] == nil)
     assert(#r.dofiles == 1 and r.dofiles[1] == tricky .. '/scripts_modinstalled/dflight-install.lua')
+end
+
+-- 10. Linux clean removal: removes .so and its leftovers, says nothing about DLLs or Windows
+local function assert_no_windows_wording(text)
+    local lower = text:lower()
+    assert(not lower:find('dll', 1, true), 'unexpected DLL mention on Linux: ' .. text)
+    assert(not lower:find('windows', 1, true), 'unexpected Windows mention on Linux: ' .. text)
+end
+
+do
+    local linux_source = '/home/user/.local/share/Bay 12 Games/Dwarf Fortress/mods/df_lighting'
+    local s = make_state{platform = 'linux', source = linux_source}
+    s.disk[dll] = 'unrelated dll'
+    s.disk[dll_removed] = 'unrelated removed dll'
+    s.run()
+    assert(not s.is_loaded(), 'Linux plugin should be unloaded')
+    assert(s.events[1] == 'mkdir:' .. override_dir)
+    assert(s.events[2] == 'write:' .. override)
+    assert(s.events[3] == 'unload')
+    assert(s.events[4] == 'remove:' .. so, 'Linux .so must be removed first')
+    assert(s.disk[so] == nil and s.disk[so_removed] == nil)
+    assert(s.disk[sprite] == nil and s.disk[source_file] == nil)
+    assert(s.disk[window_script] == nil and s.disk[self_script] == nil)
+    assert(s.disk[conf] == nil and s.disk[conf_tmp] == nil and s.disk[preset] == nil)
+    for _, name in ipairs(ICONS) do
+        assert(s.disk[hack .. '/data/dflight/icons/DFL_' .. name .. '.png'] == nil)
+    end
+    for path in pairs(s.disk) do
+        assert(not path:match('%.dflight%-'), 'Linux leftover remained: ' .. path)
+    end
+    assert(not s.dirs[hack .. '/data/dflight/icons'] and not s.dirs[hack .. '/data/dflight'])
+    assert(s.disk[dll] == 'unrelated dll' and s.disk[dll_removed] == 'unrelated removed dll',
+        'Linux uninstall must not touch Windows DLL files')
+    assert(s.disk[overlay_json] == '{"overlay":true}' and s.disk[save_file] == 'save data')
+    assert(#s.errors == 0 and #s.printed == 1 and #s.dialogs == 1)
+    assert_no_windows_wording(s.printed[1])
+    assert_no_windows_wording(s.dialogs[1].text)
+    for _, e in ipairs(s.events) do
+        assert(not e:match('^rename:'), 'Linux uninstall must not rename files: ' .. e)
+    end
+    local last_remove
+    for _, e in ipairs(s.events) do
+        if e:sub(1, 7) == 'remove:' then last_remove = e end
+    end
+    assert(last_remove == 'remove:' .. self_script, 'self script must be deleted last on Linux')
+
+    -- Generated override works with Linux source path
+    local r = run_override(assert(s.disk[override]), {source = linux_source, flags = {module = true}, mtime = 1700000999})
+    assert(r.disk[override] == nil)
+    assert(#r.dofiles == 1 and r.dofiles[1] == linux_source .. '/scripts_modinstalled/dflight-install.lua')
+end
+
+-- 11. Linux .so remove fails: do not rename to .removed, delete nothing else, no DLL/Windows text
+do
+    local s = make_state{platform = 'linux', plugin_remove_fail = true}
+    s.run()
+    assert(s.disk[override] ~= nil, 'override must be kept on Linux .so failure')
+    assert(s.disk[so] == 'so bytes' and s.disk[so_removed] == nil)
+    assert(s.disk[sprite] == 'chandelier' and s.disk[source_file] == default_source .. '\n')
+    assert(s.disk[window_script] == 'gui script' and s.disk[self_script] == 'uninstall script')
+    assert(s.disk[conf] == 'enabled 1\n' and s.disk[preset] == '{"preset":"warm"}')
+    assert(s.dirs[hack .. '/data/dflight/icons'] and s.dirs[hack .. '/data/dflight'])
+    for _, e in ipairs(s.events) do
+        assert(not e:match('^rename:'), 'Linux failure must not attempt rename: ' .. e)
+    end
+    assert(#s.errors == 1 and #s.dialogs == 1)
+    assert(s.errors[1]:find(so, 1, true))
+    assert(not s.errors[1]:lower():find('rename', 1, true), 'Linux error must not mention rename')
+    assert_no_windows_wording(s.errors[1])
+    assert_no_windows_wording(s.dialogs[1].text)
+end
+
+-- 12. Linux manual build (no source.txt) with lights-removed + repeated run
+do
+    local s = make_state{platform = 'linux', manual_build = true}
+    s.run('lights-removed')
+    assert(s.disk[override] == nil and s.disk[so] == nil and s.disk[self_script] == nil)
+    assert(#s.errors == 0 and #s.printed == 1 and #s.dialogs == 1)
+    assert(s.printed[1]:find('Save the game', 1, true))
+    assert_no_windows_wording(s.printed[1])
+
+    local before_events = #s.events
+    s.run()
+    assert(#s.errors == 0 and #s.printed == 2)
+    assert(s.printed[2]:find('already removed', 1, true))
+    assert_no_windows_wording(s.printed[2])
+    for i = before_events + 1, #s.events do
+        assert(s.events[i] ~= 'unload')
+    end
 end
 
 print('Uninstaller tests passed')

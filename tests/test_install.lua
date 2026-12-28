@@ -1,18 +1,20 @@
 -- Run from the repository root with Lua 5.3+. No real installation or disk writes.
 local source, hack = 'mods/light', 'hack'
 local plugin = source..'/plugin/'
-local dll = hack..'/plugins/dflight.plug.dll'
-local dll_removed = dll..'.removed'
+local dll_removed = hack..'/plugins/dflight.plug.dll.removed'
 local marker = hack..'/data/dflight/source.txt'
 local sprite = hack..'/data/dflight/chandelier.png'
 local uninstaller = hack..'/scripts/dflight-uninstall.lua'
 
-local function check(fault, opts)
+local function check(platform, fault, opts)
     opts = opts or {}
+    local linux = platform == 'linux'
+    local dll = hack..'/plugins/dflight.plug.'..(linux and 'so' or 'dll')
     local disk, commands, errors, prints, writes = {}, {}, {}, {}, 0
     disk[source..'/info.txt'] = '[ID:df_lighting_fixtures][NUMERIC_VERSION:4]'
     disk[plugin..'manifest.txt'] = fault == 'version' and 'dfhack=other' or 'dfhack=53.18-r1\r\n'
     disk[plugin..'win64/dflight.plug.dll'] = 'new dll'
+    if linux and fault ~= 'no_linux' then disk[plugin..'linux64/dflight.plug.so'] = 'new so' end
     disk[plugin..'data/chandelier.png'] = 'new sprite'
     disk[plugin..'../scripts_modinstalled/gui/dflight.lua'] = 'new window'
     disk[plugin..'dflight-uninstall.lua'] = 'new uninstaller'
@@ -40,14 +42,13 @@ local function check(fault, opts)
         getBaseDir=function() return '' end, exists=exists, isfile=exists,
         mkdir_recursive=function() end,
         listdir_recursive=function(path)
-            if fault ~= 'removed' and path == 'mods/' then return {{isdir=true, path=source}} end
+            if fault ~= 'removed' and path == (fault == 'gamedir' and './mods/' or 'mods/') then return {{isdir=true, path=source}} end
         end,
     }
     local env = setmetatable({
         dfhack={
-            filesystem=fs, getOSType=function() return 'windows' end,
-            getDFHackVersion=function() return '53.18-r1' end,
-            getHackPath=function() return hack end,
+            filesystem=fs, getOSType=function() return platform end, getDFPath=function() return '.' end,
+            getDFHackVersion=function() return '53.18-r1' end, getHackPath=function() return hack end,
             printerr=function(msg) table.insert(errors, msg) end,
             run_command_silent=function(cmd, name)
                 assert(name == 'dflight')
@@ -60,7 +61,7 @@ local function check(fault, opts)
         os={
             remove=function(path) disk[path]=nil return true end,
             rename=function(a,b)
-                if not exists(a) or exists(b) or (held and (a == window or a == uninstaller)) then return nil end
+                if not exists(a) or (not linux and (exists(b) or (held and (a == window or a == uninstaller)))) then return nil end
                 if fault == 'rename' and b == marker and a:match('new$') then return nil end
                 disk[b], disk[a] = disk[a], nil
                 return true
@@ -83,11 +84,16 @@ local function check(fault, opts)
     local run = assert(loadfile('workshop/dflight-install.lua','t',env))
     run()
     for path in pairs(disk) do assert(not path:match('%.dflight%-'), path) end
+    if fault == 'no_linux' then assert(errors[1]:find('Linux plugin')) end
     local calls = table.concat(commands, ',')
-    if fault == 'fresh' or fault == 'update' or fault == 'load' then
-        assert(disk[dll]=='new dll' and disk[marker]==source..'\n' and disk[sprite]=='new sprite')
+    if fault == 'fresh' or fault == 'update' or fault == 'load' or fault == 'gamedir' or (linux and fault == 'locked') then
+        assert(disk[dll]==(linux and 'new so' or 'new dll') and disk[marker]==source..'\n' and disk[sprite]=='new sprite')
         assert(disk[window]=='new window' and disk[uninstaller]=='new uninstaller')
-        assert(disk[dll_removed] == nil, 'leftover .removed DLL should be cleaned up')
+        if not linux then
+            assert(disk[dll_removed] == nil, 'leftover .removed DLL should be cleaned up')
+        elseif opts.leftover_dll then
+            assert(disk[dll_removed] == 'old locked dll', 'Linux installer must not touch Windows .removed DLL')
+        end
         assert(calls == (fault=='fresh' and 'load' or 'unload,load'))
         assert(#prints == (fault=='load' and 0 or 1))
         if fault == 'load' then assert(#errors > 0) return end
@@ -95,7 +101,11 @@ local function check(fault, opts)
         if opts.leftover_dll then disk[dll_removed] = 'another leftover' end
         run()
         assert(writes==prev and #prints==1 and #errors==0)
-        assert(disk[dll_removed] == nil, 'leftover .removed DLL should be cleaned up on repeat')
+        if not linux then
+            assert(disk[dll_removed] == nil, 'leftover .removed DLL should be cleaned up on repeat')
+        elseif opts.leftover_dll then
+            assert(disk[dll_removed] == 'another leftover', 'Linux repeat must not touch Windows .removed DLL')
+        end
     else
         assert(#prints==0 and disk[dll]=='0.4' and disk[marker]=='old\n' and disk[sprite]=='old')
         assert(disk[uninstaller] == 'old uninstaller')
@@ -106,9 +116,13 @@ local function check(fault, opts)
         assert((#errors==0) == (fault=='removed'))
     end
 end
-for _, fault in ipairs{'fresh','update','removed','version','missing','close','unload','locked','rename','load'} do
-    check(fault)
+for _, fault in ipairs{'fresh','update','removed','version','missing','close','unload','locked','rename','load','gamedir'} do
+    check('windows', fault)
+    check('linux', fault)
 end
-check('fresh', {leftover_dll=true})
-check('update', {leftover_dll=true})
+check('linux', 'no_linux')
+check('darwin', 'unsupported')
+check('windows', 'fresh', {leftover_dll=true})
+check('windows', 'update', {leftover_dll=true})
+check('linux', 'fresh', {leftover_dll=true})
 print('Workshop installer tests passed')

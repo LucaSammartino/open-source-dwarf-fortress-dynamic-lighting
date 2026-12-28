@@ -120,7 +120,9 @@ local function uninstall()
         local mtime = -1
         if fs.mtime then
             local t = fs.mtime(source .. '/info.txt')
-            if type(t) == 'number' and t >= 0 then mtime = math.floor(t) end
+            -- On Linux the file clock counts from the year 2174, so times are
+            -- negative. Only -1 means the file is missing.
+            if type(t) == 'number' and t ~= -1 then mtime = math.floor(t) end
         end
         fs.mkdir_recursive(override_dir)
         if not write(override, make_override(source, mtime)) then
@@ -150,33 +152,46 @@ local function uninstall()
         end
     end
 
-    -- 3. Remove the DLL first, or rename it out of DFHack's way if Windows locks it.
-    local dll = hack .. 'plugins/dflight.plug.dll'
-    local dll_removed = dll .. '.removed'
+    -- 3. Remove the plugin binary first (on Windows, rename it out of DFHack's way if locked).
+    local platform = dfhack.getOSType and dfhack.getOSType() or 'windows'
+    local is_linux = platform == 'linux'
+    local plugin = hack .. 'plugins/dflight.plug.' .. (is_linux and 'so' or 'dll')
+    local dll_removed = not is_linux and (plugin .. '.removed') or nil
     local removed, failed = {}, {}
     local dll_renamed = false
 
-    if fs.exists(dll) then
-        if os.remove(dll) then
-            table.insert(removed, dll)
-        else
+    if fs.exists(plugin) then
+        if os.remove(plugin) then
+            table.insert(removed, plugin)
+        elseif not is_linux then
             if fs.exists(dll_removed) then os.remove(dll_removed) end
-            if os.rename(dll, dll_removed) then
+            if os.rename(plugin, dll_removed) then
                 dll_renamed = true
             else
                 local kept = override_present
                     and (' The override ' .. override .. ' was kept so the mod will not reinstall on next start.')
                     or ''
                 notify('dflight uninstall',
-                    'dflight uninstall stopped: could not remove or rename ' .. dll .. '.\n' ..
+                    'dflight uninstall stopped: could not remove or rename ' .. plugin .. '.\n' ..
                     'Nothing else was deleted.' .. kept .. '\n\n' ..
-                    'Next step: close the game, delete ' .. dll .. ' by hand, and unsubscribe ' ..
+                    'Next step: close the game, delete ' .. plugin .. ' by hand, and unsubscribe ' ..
                     'from the mod (or run dflight-uninstall after restarting).',
                     COLOR_LIGHTRED, true)
                 return
             end
+        else
+            local kept = override_present
+                and (' The override ' .. override .. ' was kept so the mod will not reinstall on next start.')
+                or ''
+            notify('dflight uninstall',
+                'dflight uninstall stopped: could not remove ' .. plugin .. '.\n' ..
+                'Nothing else was deleted.' .. kept .. '\n\n' ..
+                'Next step: close the game, delete ' .. plugin .. ' by hand, and unsubscribe ' ..
+                'from the mod (or run dflight-uninstall after restarting).',
+                COLOR_LIGHTRED, true)
+            return
         end
-    elseif fs.exists(dll_removed) then
+    elseif dll_removed and fs.exists(dll_removed) then
         if os.remove(dll_removed) then
             table.insert(removed, dll_removed)
         else
@@ -204,7 +219,7 @@ local function uninstall()
         remove_leftovers(path)
     end
 
-    remove_leftovers(dll)
+    remove_leftovers(plugin)
     remove_managed(hack .. 'data/dflight/chandelier.png')
 
     local icons = {'LIGHTING', 'STAND_TORCH', 'COPPER_TORCH', 'IRON_TORCH', 'TIN_TORCH',

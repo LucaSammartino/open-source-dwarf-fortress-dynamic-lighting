@@ -24,6 +24,18 @@ foreach ($version in 'old','new') {
         !(Test-Path "$out\plugin\dflight-uninstall.lua") -or
         (Test-Path "$out\scripts_modinstalled\dflight-uninstall.lua")) { throw 'Invalid package' }
 }
+if (Test-Path "$out\plugin\linux64") { throw 'Unexpected Linux plugin' }
+$so = "$work\dummy.so"
+foreach ($problem in 'missing','empty') {
+    if ($problem -eq 'empty') { New-Item -ItemType File -Path $so | Out-Null }
+    $rejected = $false
+    try { & $package -Dll $dll -LinuxPlugin $so } catch { $rejected = $true }
+    if (!$rejected) { throw "Accepted $problem Linux plugin" }
+}
+Set-Content -LiteralPath $so -Value 'linux'
+& $package -Dll $dll -LinuxPlugin $so
+if ((Get-Content "$out\plugin\linux64\dflight.plug.so") -ne 'linux' -or
+    (Get-Content "$out\plugin\win64\dflight.plug.dll") -ne 'new') { throw 'Invalid dual package' }
 $fresh = "$work\generated\mod"
 New-Item -ItemType Directory -Path $fresh -Force | Out-Null
 Copy-Item -LiteralPath "$work\mod\make_art.py", $info -Destination $fresh
@@ -52,6 +64,11 @@ if ($Lua) {
         foreach ($mode in 'update','repeat') {
             & $exe "$PSScriptRoot\test_install_disk.lua" $mode
             if ($LASTEXITCODE) { throw "Disk installer $mode failed" }
+        }
+        [IO.File]::WriteAllText("$target\plugins\dflight.plug.so", 'old')
+        foreach ($mode in 'update','repeat') {
+            & $exe "$PSScriptRoot\test_install_disk.lua" $mode linux
+            if ($LASTEXITCODE) { throw "Linux disk installer $mode failed" }
         }
     } finally {
         Pop-Location
