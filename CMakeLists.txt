@@ -9,6 +9,7 @@ dfhack_plugin(dflight
     src/game/flames.cpp
     src/game/icons.cpp
     src/game/map_reader.cpp
+    src/game/permissions.cpp
     src/glow/glow_d3d9.cpp
     src/glow/glow_sdl.cpp
     src/sky/sun_shadow_sdl.cpp

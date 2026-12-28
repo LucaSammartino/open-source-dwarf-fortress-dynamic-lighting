@@ -201,6 +201,13 @@ come first, then wall torches by colour, then chandeliers. Pick the side with
 the supporting wall. For example, place a **Red Wall Torch (N)** on the floor
 immediately south of the wall. Smelt cassiterite for tin bars.
 
+Any civilisation can use them. The raws give the lights to the vanilla dwarves
+only, so when a fort loads, the plugin permits them for the fort's own
+civilisation, modded ones included, whether the lighting is on or off. This
+stays in memory: neither the save nor any raw file is edited. The world still
+has to be created with the fixture mod.
+Status: unit tests only, not yet checked in game.
+
 | Building | Materials | Light | Radius |
 | --- | --- | --- | --- |
 | Amber Wood Torch | 1 torch | amber | 7 |

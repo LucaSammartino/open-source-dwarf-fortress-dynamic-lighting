@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -220,6 +221,18 @@ void test_media() {
           "Overlapping water and smoke compound attenuation");
 }
 
+void test_permissions() {
+    const std::vector<int> wanted{7, 8, 9};
+    std::vector<int> none, some{3, 8}, all{9, 7, 8, 1};
+    check(fixtures::add_missing(none, wanted) == 3 && none == wanted, "A modded race gets every light");
+    check(fixtures::add_missing(some, wanted) == 2 && some == std::vector<int>{3, 8, 7, 9},
+          "A race keeps its own buildings and gets only what it lacks");
+    check(fixtures::add_missing(all, wanted) == 0 && all == std::vector<int>{9, 7, 8, 1},
+          "The vanilla dwarves are left alone");
+    check(fixtures::add_missing(some, wanted) == 0, "A second run changes nothing");
+    check(fixtures::add_missing(none, {}) == 0, "A world without the mod adds nothing");
+}
+
 } // namespace
 
 int main() {
@@ -229,5 +242,6 @@ int main() {
     test_visitors_and_walls();
     test_emitters();
     test_media();
+    test_permissions();
     std::cout << "gameplay tests passed\n";
 }

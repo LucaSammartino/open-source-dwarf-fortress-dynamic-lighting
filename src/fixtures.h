@@ -4,6 +4,7 @@
 
 #include "light.h"
 
+#include <algorithm>
 #include <optional>
 #include <string>
 
@@ -69,6 +70,18 @@ inline Kind from_code(const std::string &code) {
         if (code == INFO[k].code)
             return static_cast<Kind>(k);
     return KINDS;
+}
+
+// Appends the ids that a list lacks, in order. Returns how many were added.
+template <typename Ids>
+int add_missing(Ids &ids, const Ids &wanted) {
+    int added = 0;
+    for (const auto id : wanted)
+        if (std::find(ids.begin(), ids.end(), id) == ids.end()) {
+            ids.push_back(id);
+            ++added;
+        }
+    return added;
 }
 
 inline Kind from_command(const std::string &name) {
