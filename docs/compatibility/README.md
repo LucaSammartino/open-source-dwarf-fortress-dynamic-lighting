@@ -59,10 +59,10 @@ Not checked: a modded workshop that burns nothing should stay dark.
 
 ### 4. Mods that draw weather or water
 
-Rain Visuals (2,642), Detailed Weather (1,500), Flowing Waves (1,446) and Improved
-Water (38) draw what we also draw. Idea: when one is active, turn off our matching
-effect and say so once. Until then, use `dflight rain off`, `fog off` or
-`water off`.
+**Checked in game, nothing built.** Only Rain Visuals (2,642) really doubles an effect:
+its rain and ours both show. Flowing Waves (1,446) and Improved Water (38) go well
+together with our water. Detailed Weather (1,500) was not tested. Idea: turn off our
+rain when Rain Visuals is active and say so once. Until then, use `dflight rain off`.
 
 ## Still to check in game
 
@@ -70,6 +70,7 @@ effect and say so once. Until then, use `dflight rain off`, `fog off` or
 | --- | --- | --- |
 | Flowing Water, Water Flow Indicator Arrows | 22,112 and 6,610 | flow still visible under our water |
 | DFCN Chinese translation | 5,009 | the light panel opens |
+| Detailed Weather | 1,500 | rain, snow and fog drawn twice |
 | Stone Tint, Dwarf Walking, Dwarf Actions, Better Bedrock | 1,724 and fewer | their drawing is lit, not full bright |
 
 ## Real conflict

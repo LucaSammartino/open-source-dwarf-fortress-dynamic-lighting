@@ -79,6 +79,21 @@ darkening is inferred. The console warning also came once too often, while the g
 was saving. It now comes once per load. When a fort is loaded a second time, DFHack
 counts the message in the game as a repeat of the first instead of adding a line.
 
+## Rain and water mods
+
+Looked at by day and by night with both effects on, only theirs, only ours, and neither.
+Rain Visuals was only looked at by day. All of this was seen.
+
+| Mod (version) | Result |
+| --- | --- |
+| Rain Visuals (2.10.0) | **Rain is drawn twice:** its blue drops and our streaks and rings. `dflight rain off` or `overlay disable rain-visuals.rain` leaves a good picture |
+| Improved Water (1.0) | Works, on a pond and at the sea. Its fine lines and waves lie together with our soft ripples, and get dark at night like the rest |
+| Flowing Waves (1.3) | Works. Its waves run up the beach and get dark at night. We draw no waves on the beach, so nothing is doubled there |
+| Detailed Weather | **Not tested.** It installs its own compiled program, which cannot be read before running it |
+
+For the two water mods, `dflight water off` removes only our ripples, for players who prefer the
+mod's look alone.
+
 ## One unexplained crash
 
 One embark crashed with a divide by zero while a script was moving the embark
