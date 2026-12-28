@@ -123,7 +123,53 @@ static void check_local_mist() {
     CHECK(!compose::run(job, cache)->atmosphere);
 }
 
+static void check_dwarves() {
+    for (const bool bouncing : {false, true}) {
+        compose::Cache cache;
+        compose::Job job{};
+        job.w = 20;
+        job.h = 8;
+        job.epoch = 7;
+        job.ambient = light::ambient_color(0.25f);
+        job.glowing = true;
+        job.bounce_strength = bouncing ? 0.5f : 0.0f;
+        job.cells.resize(job.inner_size());
+        job.cells[2 * job.w + 2].emitter = light::torch(7); // lit on left
+        // One dwarf beside the torch (4, 2) and one in darkness (16, 4).
+        const auto tile = [&](int x, int y) { return static_cast<std::size_t>(y * job.w + x); };
+        job.dwarves = {{tile(4, 2), false}, {tile(16, 4), false}};
+
+        auto run1 = job;
+        const auto s1 = compose::run(run1, cache);
+        CHECK(s1->light[tile(16, 4)].r > 0.5f);
+        CHECK(s1->light[tile(14, 4)].r > job.ambient.r); // dim warm pool reaches neighbours
+        CHECK(s1->glow.lights.size() == 2); // torch + 1 dark dwarf (near-torch dwarf skipped)
+
+        // Move the dark dwarf: bounce cache stays valid while light & glow follow.
+        const auto prev_bounce = s1->glow.bounce;
+        auto run2 = job;
+        run2.dwarves = {{tile(4, 2), false}, {tile(17, 4), false}};
+        const auto s2 = compose::run(run2, cache);
+        CHECK(s2->light[tile(17, 4)].r > 0.5f && s2->glow.lights.size() == 2);
+        CHECK(s2->glow.lights[1].x != s1->glow.lights[1].x);
+        CHECK(s2->glow.bounce == prev_bounce);
+
+        // Vertical light from above suppresses a dwarf directly under the opening.
+        auto run3 = job;
+        run3.cells[tile(2, 2)].emitter = {};
+        run3.openings.above.emplace_back(job.inner_size(), char{0});
+        run3.openings.above[0][tile(16, 4)] = 1;
+        run3.levels[1].resize(job.inner_size());
+        run3.levels[1][tile(16, 4)].emitter = light::torch(7);
+        run3.dwarves = {{tile(16, 4), false}};
+        const auto s3 = compose::run(run3, cache);
+        CHECK(s3->glow.lights.size() == 1 && s3->glow.lights[0].steady &&
+              s3->glow.lights[0].radius != 4.0f);
+    }
+}
+
 int main() {
+    check_dwarves();
     check_local_mist();
     check_deferred_zoom();
     check_outside_light();

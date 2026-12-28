@@ -16,8 +16,8 @@ struct Rgb {
 
 // Natural: magma and fire, which fill their tile. Torch and Candle are fixtures,
 // point lights standing on a tile. Shaft is light arriving through an opening
-// from another level (vertical.h).
-enum class Source { Natural, Torch, Candle, Shaft, TintedCandle, FilteredShaft, FilteredMagma };
+// from another level (vertical.h). Dwarf is a dim warm light on a citizen.
+enum class Source { Natural, Torch, Candle, Shaft, TintedCandle, FilteredShaft, FilteredMagma, Dwarf };
 
 inline bool filtered(Source source) {
     return source == Source::FilteredShaft || source == Source::FilteredMagma;
