@@ -2,6 +2,17 @@
 #include "Core.h"
 #include "TileTypes.h"
 #include "modules/Maps.h"
+#include "modules/Materials.h"
+#include "df/building_bars_floorst.h"
+#include "df/building_bars_verticalst.h"
+#include "df/building_grate_floorst.h"
+#include "df/building_grate_wallst.h"
+#include "df/building_windowst.h"
+#include "df/buildingitemst.h"
+#include "df/builtin_mats.h"
+#include "df/descriptor_color.h"
+#include "df/item.h"
+#include "df/material.h"
 #include "modules/World.h"
 
 #include "df/building_bridgest.h"
@@ -252,6 +263,8 @@ light::Cell read_cell(BlockStack &blocks, const df::map_block *above, int x, int
     const df::tiletype tt = block->tiletype[x & 15][y & 15];
     const auto shape = shape_of(tt);
     cell.opaque = vertical::opaque(shape);
+    if (shape == vertical::Shape::Open)
+        cell.floor = light::Floor::Open;
     cell.sky = open_sky(des, tt, x, y, above);
     cell.transmission = gameplay::water_transmission(des);
     const auto material = tileMaterial(tt);
@@ -689,11 +702,84 @@ void add_mod_lights(std::vector<light::Cell> &cells, const Area &s,
         cell->emitter = emitter;
 }
 
+// Index just the relevant building lists once per snapshot, including grates
+// between the camera and a visible pool of magma. No pointers leave the core.
+using Panes = std::map<int, std::vector<std::pair<int, light::Pane>>>;
+
+Panes read_panes(const Area &a, int span) {
+    Panes panes;
+    using light::Frame;
+    struct Material {
+        light::Rgb rgb;
+        bool glass = false, pale = false, valid = false;
+    };
+    std::map<std::pair<int16_t, int32_t>, Material> materials;
+    const auto lookup = [&](int16_t type, int32_t index) {
+        auto [it, fresh] = materials.try_emplace({type, index});
+        if (fresh) {
+            MaterialInfo info(type, index);
+            if (info.material) {
+                const auto &m = *info.material;
+                const auto &colors = world->raws.descriptors.colors;
+                const int id = m.state_color[df::matter_state::Solid];
+                light::Rgb rgb{m.mat_rgb[0], m.mat_rgb[1], m.mat_rgb[2]};
+                if (id >= 0 && static_cast<size_t>(id) < colors.size() && colors[id])
+                    rgb = {colors[id]->red, colors[id]->green, colors[id]->blue};
+                const bool pale = type == df::builtin_mats::GLASS_CLEAR ||
+                                  type == df::builtin_mats::GLASS_CRYSTAL;
+                const bool glass = pale || type == df::builtin_mats::GLASS_GREEN ||
+                                   m.flags.is_set(df::material_flags::IS_GLASS);
+                it->second = {rgb, glass, pale, true};
+            }
+        }
+        return it->second;
+    };
+    const auto add = [&](df::building_actual *b, Frame frame) {
+        const int x = b->x1 - a.x0, y = b->y1 - a.y0;
+        if (std::abs(b->z - a.z) > span || x < 0 || y < 0 || x >= a.w || y >= a.h)
+            return;
+        const auto *des = Maps::getTileDesignation(df::coord(b->x1, b->y1, b->z));
+        if (!des || des->bits.hidden || !is_built(b))
+            return;
+        light::Pane p{frame};
+        if (frame != Frame::Bars) {
+            // A gem window can contain several different cut gems.
+            light::PaneMix mix;
+            const auto include = [&](Material m) {
+                if (m.valid)
+                    mix.add(frame == Frame::Window || m.glass ?
+                            light::pane(frame, m.rgb, m.pale) : light::Pane{frame});
+            };
+            for (auto *part : b->contained_items)
+                if (part && part->item && part->use_mode == df::building_item_role_type::PERM)
+                    include(lookup(part->item->getActualMaterial(), part->item->getActualMaterialIndex()));
+            if (!mix.count)
+                include(lookup(b->mat_type, b->mat_index));
+            p = mix.finish(frame);
+        }
+        panes[b->z].emplace_back(y * a.w + x, p);
+    };
+    const auto &other = world->buildings.other;
+    for (auto *b : other.WINDOW_ANY)
+        if (b) add(b, Frame::Window);
+    const auto gates = [&](const auto &list, Frame frame) {
+        for (auto *b : list)
+            if (b && b->gate_flags.bits.closed)
+                add(b, frame);
+    };
+    gates(other.GRATE_WALL, Frame::Grate);
+    gates(other.GRATE_FLOOR, Frame::Grate);
+    gates(other.BARS_VERTICAL, Frame::Bars);
+    gates(other.BARS_FLOOR, Frame::Bars);
+    return panes;
+}
+
 // Only the viewed level collects overhead sprites and local mist.
 std::vector<light::Cell> read_level(const Area &a, const Inputs &inputs,
                                     const std::set<df::coord> &covers,
                                     compose::Job *viewed,
-                                    const gameplay::Sources &sources, const sky::State &sun) {
+                                    const gameplay::Sources &sources, const sky::State &sun,
+                                    const Panes &panes) {
     std::vector<light::Cell> cells(static_cast<size_t>(a.w) * a.h);
     FlowFactors below_factors;
     const auto outside = sky::outdoor_color(sun);
@@ -721,6 +807,23 @@ std::vector<light::Cell> read_level(const Area &a, const Inputs &inputs,
                 }
             }
     });
+    for (const auto &[z, level] : panes) {
+        const int depth = a.z - z;
+        if (depth < 0 || depth > (viewed ? MAGMA_LOOK_DOWN : 0))
+            continue;
+        for (const auto &[i, pane] : level) {
+            auto &c = cells[i];
+            if (c.hidden)
+                continue;
+            if (!depth)
+                c.pane = pane;
+            else if ((pane.r || pane.g || pane.b) && c.emitter.radius &&
+                     c.emitter.radius <= light::MAGMA_RADIUS - depth) {
+                c.emitter.color = pane.filter(c.emitter.color);
+                c.emitter.source = light::Source::FilteredMagma;
+            }
+        }
+    }
     add_flows(cells, a, inputs.clouds_ready && inputs.config.fog ? viewed : nullptr);
     visit_blockers(a.z, [&](int x, int y) {
         if (auto *cell = cell_at(cells, a, x, y))
@@ -1122,9 +1225,10 @@ compose::Job read_job(const View &view, const Inputs &inputs) {
         a.z = z;
         return a;
     };
+    const auto panes = config.glass ? read_panes(area, span) : Panes{};
     const auto read = [&](int z) {
         return read_level(level(z), inputs, covers, z == area.z ? &job : nullptr,
-                          sources, sun);
+                          sources, sun, panes);
     };
     using Cells = std::vector<light::Cell>;
     Cells &cells = job.cells;

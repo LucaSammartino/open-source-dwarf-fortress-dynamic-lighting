@@ -659,6 +659,28 @@ void draw_lighting(SDL_Renderer *target, const overlay::Viewport &view,
             }
     }
 
+    // A second multiplicative mesh only on floors reached through a frame.
+    if (s && !pattern) {
+        constexpr int n = 8;
+        for (const auto &[i, patch] : s->patches) {
+            const int x = s->x0 + i % s->w - world_x, y = s->y0 + i / s->w - world_y;
+            if (x < 0 || y < 0 || x >= nx || y >= ny)
+                continue;
+            const int base = static_cast<int>(vertices.size());
+            for (int v = 0; v <= n; ++v)
+                for (int u = 0; u <= n; ++u) {
+                    const float a = float(u) / n, b = float(v) / n;
+                    const float k = light::shade(patch, a - 0.5f, b - 0.5f);
+                    vertices.push_back(vertex(screen_x(x) + a * tile_px, screen_y(y) + b * tile_px,
+                                              {k, k, k}));
+                    if (u && v) {
+                        const int q = base + (v - 1) * (n + 1) + u - 1;
+                        add_quad(indices, q, q + 1, q + n + 1, q + n + 2);
+                    }
+                }
+        }
+    }
+
     SDL_BlendMode mode;
     if (get_blend_mode(target, &mode) != 0 || set_blend_mode(target, SDL_BLENDMODE_MOD) != 0)
         return;
@@ -1301,6 +1323,7 @@ command_result dflight(color_ostream &out, std::vector<std::string> &params) {
     out.print("time {}, weather {}\n",
               time_override ? fmt::format("{}", *time_override) : "auto",
               weather_override ? sky::weather_name(weather_override->kind) : "auto");
+    out.print("glass {}\n", config.glass ? "on" : "off");
     out.print("day/night {}, cycle {} game days, visitors {}, burnout {} game days (0 off)\n",
               config.daynight ? "on" : "off",
               sky::cycle_length(World::isAdventureMode(), config.daylength),
@@ -1534,7 +1557,7 @@ DFhackCExport command_result plugin_init(color_ostream &out, std::vector<PluginC
         "Map lighting. Usage: enable dflight; disable dflight; dflight ambient <0-100>; "
         "dflight night <0-100>; dflight fungi <on|off>; dflight glows <on|off>; dflight test; dflight glow [auto|d3d9|sdl|on|off]; dflight bounce <0-100>; "
         "dflight daynight <on|off>; dflight shadows <on|off>; dflight daylength <game days>; dflight time <0-1|auto>; "
-        "dflight weather <clear|cloudy|rain|snow|fog|auto>; dflight visitors <on|off>; "
+        "dflight weather <clear|cloudy|rain|snow|fog|auto>; dflight glass <on|off>; dflight visitors <on|off>; "
         "dflight <rain|fog> <on|off|auto>; dflight <clouds|fireflies|water> <on|off>; "
         "dflight burnout <on|off|days>; dflight fixtures; "
         "dflight testlight <stand|copper|iron|tin|[copper_|iron_|tin_]wall_{n,s,e,w}|chandelier|iron_chandelier> <x> <y> <z>; "
