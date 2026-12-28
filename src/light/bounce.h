@@ -52,13 +52,13 @@ inline float daylit(const light::Rgb &d) {
 }
 
 // How far indoors each tile is: 0 on outdoor tiles and the first tile in, rising to
-// 1 over the next light::SKY_RADIUS tiles of open path. The first tile must be 0:
+// 1 at light::SKY_RADIUS tiles of open path, where daylight ends. The first tile is 0:
 // the shader blends towards it, so anything more shows as a line at the entrance.
 // Unlike daylit() it works for every sky, which is yellow in summer, orange at dusk
 // and blue at night.
 inline std::vector<float> indoors(int w, int h, const std::vector<light::Cell> &cells) {
     constexpr float DEEP = static_cast<float>(light::SKY_RADIUS);
-    std::vector<float> path(cells.size(), DEEP + 1.0f);
+    std::vector<float> path(cells.size(), DEEP);
     const auto passable = [&](int x, int y) {
         return x >= 0 && y >= 0 && x < w && y < h && open(cells[y * w + x]);
     };
@@ -88,8 +88,12 @@ inline std::vector<float> indoors(int w, int h, const std::vector<light::Cell> &
             queue.push_back(ny * w + nx);
         }
     }
-    for (float &p : path)
-        p = std::max(0.0f, p - 1.0f) / DEEP;
+    // Ease in and out: a straight ramp is too steep at one end or the other under an
+    // orange sky, which bounces the most, and the floor would brighten going in.
+    for (float &p : path) {
+        const float t = std::max(0.0f, p - 1.0f) / (DEEP - 1.0f);
+        p = t * t * (3.0f - 2.0f * t);
+    }
     return path;
 }
 
