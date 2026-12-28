@@ -106,6 +106,8 @@ void settings_compatibility() {
     CHECK(!old.rain && !old.clouds && !old.fog && !old.fireflies && !old.water);
     CHECK(settings::find_switch(old, "shadows") == &old.shadows);
     CHECK(!settings::find_switch(old, "enabled") && !settings::find_switch(old, "glow"));
+    CHECK(old.glows && settings::find_switch(old, "glows") == &old.glows);
+    old.glows = false;
     old.shadows = false;
     settings::Values loaded;
     CHECK(settings::save(path, old) && settings::load(path, loaded));
