@@ -725,7 +725,7 @@ void tone_and_dither() {
 void crevices() {
     CHECK(glow::crevice(0) == glow::CREVICE_LEVEL && glow::crevice(-1) == glow::CREVICE_LEVEL);
     CHECK(glow::crevice(glow::CREVICE_REACH) == 1.0f && glow::crevice(1) == 1.0f);
-    CHECK(glow::CREVICE_REACH < 0.5f); // the middle of a one-tile corridor
+    static_assert(glow::CREVICE_REACH < 0.5f); // the middle of a one-tile corridor
     float last = 0;
     for (int i = 0; i <= 100; ++i) {
         const float k = glow::crevice(i * 0.01f);

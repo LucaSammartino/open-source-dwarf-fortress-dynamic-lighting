@@ -68,7 +68,8 @@ tested there, and the Workshop mod is Windows only.
 The plugin starts enabled with automatic glow on a first install. It saves
 the enable state, lighting settings, and effect switches in `dfhack-config/dflight.conf`. The
 time and weather overrides, alignment pattern, and test fixtures last for
-the current session. Test fixtures are cleared when the map unloads.
+the current session. Test fixtures are cleared when the map unloads, but stay when
+the plugin is reloaded.
 
 Run `dflight` to see whether a time or weather preview is still active.
 Restore the simulation with `dflight time auto` and `dflight weather auto`.

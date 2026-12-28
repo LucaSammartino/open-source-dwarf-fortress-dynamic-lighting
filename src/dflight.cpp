@@ -185,6 +185,10 @@ std::uint64_t input_revision = 0; // advances on lighting changes, independently
 // Core thread only: fixtures made by "dflight testlight", kept in memory.
 using map_reader::TestLight;
 std::vector<TestLight> test_lights;
+// The loaded map they were on at shutdown. The library usually stays in memory
+// after an unload, and mods that use the command (Candlelight, Workshop 3863994528)
+// cannot tell that the plugin was reloaded, so their lights must outlast a reload.
+const void *test_lights_map = nullptr;
 // Core thread only: lights other mods added through Lua, also kept in memory.
 mod_lights::Registry other_lights;
 
@@ -503,6 +507,10 @@ struct menu_hook : df::viewscreen_dwarfmodest {
         INTERPOSE_NEXT(logic)();
         permissions::update(Core::getInstance().getConsole());
         icons::update(Core::getInstance().getConsole());
+        // Here and not in plugin_onupdate, which also runs while DF loads the map
+        // once more to save it, and would warn a second time.
+        if (is_enabled)
+            conflicts::update(Core::getInstance().getConsole());
     }
 };
 IMPLEMENT_VMETHOD_INTERPOSE(menu_hook, logic);
@@ -1383,6 +1391,13 @@ int clearModLights(lua_State *L) {
 
 } // namespace
 
+namespace {
+// Tells one loaded map from the next; null without a map.
+const void *current_map() {
+    return Maps::IsValid() ? static_cast<const void *>(world->map.map_blocks.data()) : nullptr;
+}
+} // namespace
+
 DFHACK_PLUGIN_LUA_COMMANDS {
     DFHACK_LUA_COMMAND(lightPanel),
     DFHACK_LUA_COMMAND(modLightsVersion),
@@ -1412,6 +1427,8 @@ DFhackCExport command_result plugin_init(color_ostream &out, std::vector<PluginC
     const auto path =
         (Core::getInstance().getHackPath() / "data" / "dflight" / "chandelier.png").u8string();
     chandelier_path.assign(path.begin(), path.end());
+    if (!test_lights_map || test_lights_map != current_map())
+        test_lights.clear();
     icons::init();
     if (!Lua::SafeCallString(out, Core::getInstance().getLuaState(), PANEL_MODULE,
                              0, 0, true, "@dflight-panel"))
@@ -1472,7 +1489,6 @@ DFhackCExport command_result plugin_onupdate(color_ostream &out) {
         }
     }
     if (is_enabled) {
-        conflicts::update(out);
         static size_t last_count = 0;
         if (Maps::IsValid() && last_count != world->buildings.other.WORKSHOP_CUSTOM.size()) {
             last_count = world->buildings.other.WORKSHOP_CUSTOM.size();
@@ -1535,7 +1551,8 @@ DFhackCExport command_result plugin_shutdown(color_ostream &out) {
     icons::disable();
     gameplay::reset_site();
     // The library can stay in memory after this, and these would come back with it.
-    test_lights.clear();
+    // Test lights stay for plugin_init, which drops them if the map changed.
+    test_lights_map = current_map();
     other_lights.reset();
     time_override.reset();
     weather_override.reset();
