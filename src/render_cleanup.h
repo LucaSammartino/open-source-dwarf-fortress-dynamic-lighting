@@ -1,7 +1,10 @@
 #pragma once
 
 #include <chrono>
+#include <atomic>
+#include <cstdint>
 #include <memory>
+#include <mutex>
 #include <thread>
 
 namespace overlay {
@@ -23,8 +26,26 @@ bool try_draw(Draw draw, Reset reset) noexcept {
 // Only the owner thread queues work and waits. The render thread drops tickets.
 class Cleanup {
     std::shared_ptr<int> ticket = std::make_shared<int>(0);
+    std::mutex hooks;
+    std::atomic<uint64_t> generation{0};
 
 public:
+    // Keep counting outstanding callbacks across reloads. Only hook removal
+    // must finish before restart returns; never hold this lock while waiting.
+    void restart() {
+        std::lock_guard<std::mutex> lock(hooks);
+        ++generation;
+    }
+
+    uint64_t current() const { return generation.load(); }
+
+    template<class Remove>
+    void remove_if_current(uint64_t id, Remove remove) {
+        std::lock_guard<std::mutex> lock(hooks);
+        if (id == current())
+            remove();
+    }
+
     template<class Queue, class Release>
     void enqueue(Queue queue, Release release) {
         queue([keep = ticket, release] { release(); });

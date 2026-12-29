@@ -101,6 +101,13 @@ local function check(platform, fault, opts)
         if opts.leftover_dll then disk[dll_removed] = 'another leftover' end
         run()
         assert(writes==prev and #prints==1 and #errors==0)
+        if fault == 'update' then
+            disk[uninstaller] = 'old uninstaller'
+            commands = {}
+            run()
+            assert(table.concat(commands, ',') == 'load')
+            assert(disk[uninstaller] == 'new uninstaller' and #errors == 0)
+        end
         if not linux then
             assert(disk[dll_removed] == nil, 'leftover .removed DLL should be cleaned up on repeat')
         elseif opts.leftover_dll then

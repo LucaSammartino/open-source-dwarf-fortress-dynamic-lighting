@@ -88,8 +88,10 @@ local function install()
     end
 
     local changes = {}
+    local updating = false
     local function queue(path, data)
         if read(path) == data then return end
+        if path == hack .. binary[2] then updating = fs.isfile(path) end
         table.insert(changes, {path=path, data=data, old=fs.exists(path),
                                stage=path..'.dflight-new', backup=path..'.dflight-old'})
     end
@@ -143,7 +145,6 @@ local function install()
         end
     end
 
-    local updating = fs.isfile(hack .. binary[2])
     if updating and not command('unload') then
         discard_stages()
         return
