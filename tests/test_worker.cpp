@@ -193,6 +193,22 @@ int main() {
     queue.clear();
     CHECK(cleanup.wait(0ms));
 
+    int removals = 0;
+    for (int i = 0; i < 3; ++i) {
+        cleanup.restart();
+        cleanup.enqueue([&](auto fn) { queue.emplace_back(fn); },
+                        [&, id = cleanup.current()] {
+                            cleanup.remove_if_current(id, [&] { ++removals; });
+                        });
+    }
+    queue.back()();
+    queue.pop_back();
+    CHECK(removals == 1 && !cleanup.drained());
+    for (auto &fn : queue)
+        fn();
+    queue.clear();
+    CHECK(removals == 1 && cleanup.drained());
+
     compose::Worker worker;
     CHECK(!worker.take() && !worker.wait(1, 0ms));
     for (int i = 0; i < 100; ++i)

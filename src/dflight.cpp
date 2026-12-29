@@ -290,15 +290,23 @@ void release_resources() {
 }
 
 overlay::Cleanup cleanup;
+uint64_t resource_generation = 0; // render thread only
 
-void shutdown_render();
+void remove_renderer_hooks();
 
 // Even before the first draw, a renderer hook can be inside INTERPOSE_NEXT.
 // Never wait on the render thread's own queue.
 bool release_render(bool shutdown) {
     if (!shutdown && !render_used)
         return true;
-    auto release = shutdown ? shutdown_render : release_resources;
+    auto release = [shutdown, id = cleanup.current()] {
+        if (shutdown)
+            cleanup.remove_if_current(id, remove_renderer_hooks);
+        // A pinned reload can leave old resources even if it never draws.
+        // Never discard caches already created by a newer instance.
+        if (render_used && resource_generation <= id)
+            release_resources();
+    };
     if (Core::getInstance().isRenderThread()) {
         release();
         return !shutdown || cleanup.drained();
@@ -905,6 +913,10 @@ bool renderer_lost(SDL_Renderer *target) {
 
 void draw_frame(df::renderer_2d *renderer, df::graphic_viewportst *vp) {
     auto *target = reinterpret_cast<SDL_Renderer *>(renderer->sdl_renderer);
+    const auto id = cleanup.current();
+    if (render_used && resource_generation != id)
+        release_resources(); // first draw beat the old queued cleanup
+    resource_generation = id;
     render_used = true;
     if (renderer_lost(target)) {
         release_resources(); // SDL cannot reset the device while we hold some of these
@@ -1012,11 +1024,9 @@ IMPLEMENT_VMETHOD_INTERPOSE_PRIO(overlay_hook, update_all, -100);
 
 // remove() clears the next-method pointer. Only unlink between renderer calls,
 // including any partial installation left behind by a failed enable.
-void shutdown_render() {
+void remove_renderer_hooks() {
     INTERPOSE_HOOK(viewport_hook, update_full_viewport).remove();
     INTERPOSE_HOOK(overlay_hook, update_all).remove();
-    if (render_used)
-        release_resources();
 }
 
 bool set_hook(color_ostream &out, bool enable) {
@@ -1596,6 +1606,7 @@ DFhackCExport command_result plugin_save_site_data(color_ostream &) {
 }
 
 DFhackCExport command_result plugin_init(color_ostream &out, std::vector<PluginCommand> &commands) {
+    cleanup.restart();
     commands.push_back(PluginCommand(
         "dflight",
         "Map lighting. Usage: enable dflight; disable dflight; dflight ambient <0-100>; "
@@ -1610,16 +1621,23 @@ DFhackCExport command_result plugin_init(color_ostream &out, std::vector<PluginC
         dflight));
     const auto path =
         (Core::getInstance().getHackPath() / "data" / "dflight" / "chandelier.png").u8string();
-    chandelier_path.assign(path.begin(), path.end());
+    if (!sdl)
+        chandelier_path.assign(path.begin(), path.end());
     if (!test_lights_map || test_lights_map != current_map())
         test_lights.clear();
     icons::init();
     if (!Lua::SafeCallString(out, Core::getInstance().getLuaState(), PANEL_MODULE,
                              0, 0, true, "@dflight-panel"))
         out.printerr("dflight: could not register the light panel\n");
-    if (!load_sdl(out))
-        return CR_FAILURE;
-    init_glow(out);
+    // A pinned module still has DFHack's SDL bindings. An in-flight draw
+    // or queued resource release may still be reading them.
+    if (!sdl) {
+        if (!load_sdl(out)) {
+            sdl = nullptr;
+            return CR_FAILURE;
+        }
+        init_glow(out);
+    }
     config_path = Core::getInstance().getConfigPath() / "dflight.conf";
     settings::Values initial;
     if (!settings::load(config_path, initial))
@@ -1752,11 +1770,10 @@ DFhackCExport command_result plugin_shutdown(color_ostream &out) {
     weather_override.reset();
     test_pattern = false;
     glow_on = false;
-    // CR_FAILURE keeps the module resident and prevents a reload from racing
-    // a late shutdown callback.
-    if ((render_used || INTERPOSE_HOOK(viewport_hook, update_full_viewport).is_applied()) &&
+    if ((render_used || INTERPOSE_HOOK(viewport_hook, update_full_viewport).is_applied() ||
+         !cleanup.drained()) &&
         !release_render(true))
-        return CR_FAILURE;
+        return glow::pin_module() ? CR_OK : CR_FAILURE;
     sdl = nullptr;
     return CR_OK;
 }
