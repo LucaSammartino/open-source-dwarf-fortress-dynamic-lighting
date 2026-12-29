@@ -1,3 +1,9 @@
+The complete list of compatibility of the mods I tried out:
+
+[url=https://github.com/LucaSammartino/open-source-dwarf-fortress-dynamic-lighting/blob/main/docs/COMPATIBLE-MODS.md]List of compatible mods[/url]
+
+[b]New world recommended for 0.20![/b]
+
 Torchlight, magma glow and soft shadows, day and night, weather, water and glowing caverns for Dwarf Fortress.
 
 [b]Needs DFHack[/b] (free on Steam). Built for DF 53.18 with DFHack 53.18-r1.
