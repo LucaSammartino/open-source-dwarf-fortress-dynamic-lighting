@@ -1029,13 +1029,17 @@ void remove_renderer_hooks() {
     INTERPOSE_HOOK(overlay_hook, update_all).remove();
 }
 
+// Even unused renderer hooks require a render-thread shutdown barrier.
+// Leave them uninstalled until the core sees a map. Reapplying is safe.
+bool apply_renderer_hooks() {
+    return INTERPOSE_HOOK(viewport_hook, update_full_viewport).apply() &&
+           INTERPOSE_HOOK(overlay_hook, update_all).apply();
+}
+
 bool set_hook(color_ostream &out, bool enable) {
     if (enable == is_enabled)
         return true;
-    // apply() is idempotent. Disabled renderer hooks pass through because
-    // unload() clears the atomic map_loaded flag.
-    if (enable && (!INTERPOSE_HOOK(viewport_hook, update_full_viewport).apply() ||
-                   !INTERPOSE_HOOK(overlay_hook, update_all).apply() ||
+    if (enable && ((Maps::IsValid() && !apply_renderer_hooks()) ||
                    !INTERPOSE_HOOK(fortress_hook, render).apply() ||
                    !INTERPOSE_HOOK(fortress_hook, feed).apply())) {
         out.printerr("dflight: could not install the lighting hooks\n");
@@ -1697,7 +1701,13 @@ DFhackCExport command_result plugin_onupdate(color_ostream &out) {
     }
     if (is_enabled) {
         static size_t last_count = 0;
-        if (Maps::IsValid() && last_count != world->buildings.other.WORKSHOP_CUSTOM.size()) {
+        const bool valid = Maps::IsValid();
+        if (valid && !map_loaded && !apply_renderer_hooks()) {
+            out.printerr("dflight: could not install the lighting hooks\n");
+            set_hook(out, false); // retry only on explicit enable
+            return CR_OK;
+        }
+        if (valid && last_count != world->buildings.other.WORKSHOP_CUSTOM.size()) {
             last_count = world->buildings.other.WORKSHOP_CUSTOM.size();
             gameplay::prune_controls();
         }
